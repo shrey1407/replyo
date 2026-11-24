@@ -1,0 +1,224 @@
+import type { Server as HttpServer } from 'node:http';
+import { createAuthService, type AuthService } from '@replyo/auth';
+import { loadDashboardConfig, loadOrExit, type DashboardConfig } from '@replyo/config';
+import {
+  createSmtpMailer,
+  dashboardLinks,
+  FILE_LIMITS,
+  passwordResetEmail,
+  type Mailer,
+} from '@replyo/core';
+import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
+import type { Db } from '@replyo/db';
+import type { Logger } from '@replyo/observability';
+import { createPrivacyQueue, enqueueIngest, type Queues } from '@replyo/queue';
+import express, { Router, type RequestHandler } from 'express';
+import type { Redis } from 'ioredis';
+import type pg from 'pg';
+import { clientIp, createAccess, signedIn } from './access.js';
+import type { DashboardContext, RouteSpec } from './context.js';
+import { dashboardErrors } from './http.js';
+import { createLive } from './live.js';
+import { createRateLimiter } from './rate-limit.js';
+import { botRoutes } from './routes/bots.js';
+import { contentRoutes } from './routes/content.js';
+import { conversationRoutes } from './routes/conversations.js';
+import { privacyRoutes } from './routes/privacy.js';
+import { sessionRoutes, type SignInLimiter } from './routes/session.js';
+import { teamRoutes } from './routes/team.js';
+
+/**
+ * The dashboard's API (Phase 4), mounted under /api, and its live updates (Socket.IO). Track C
+ * of docs/TRACKS.md: the api's entry point only mounts it.
+ */
+
+export interface DashboardDependencies {
+  pool: pg.Pool;
+  db: Db;
+  /** The api's Redis connection: rate limits, queues, Socket.IO's adapter. */
+  redis: Redis;
+  queues: Pick<Queues, 'prefix' | 'ingest' | 'events' | 'ai' | 'outbound'>;
+  logger: Logger;
+  /** Defaults to the environment (loadDashboardConfig). */
+  config?: DashboardConfig;
+  /** Defaults to SMTP. Tests pass one that keeps the messages. */
+  mailer?: Mailer;
+  /** How often open sockets re-check their session. */
+  socketRecheckMs?: number;
+}
+
+export interface Dashboard {
+  router: Router;
+  /** Every route with who may call it: the role × route test walks this list. */
+  routes: readonly RouteSpec[];
+  auth: AuthService;
+  attach(server: HttpServer): void;
+  close(): Promise<void>;
+}
+
+const PER_USER = { max: 600, windowSeconds: 60 };
+
+export function createDashboard(deps: DashboardDependencies): Dashboard {
+  const config = deps.config ?? loadOrExit(() => loadDashboardConfig());
+  const { pool, db, redis, logger } = deps;
+  const mailer =
+    deps.mailer ?? createSmtpMailer({ smtpUrl: config.SMTP_URL, from: config.EMAIL_FROM });
+  const links = dashboardLinks(config.DASHBOARD_URL);
+  const allowedOrigins = new Set([
+    ...config.DASHBOARD_ORIGINS,
+    new URL(config.DASHBOARD_URL).origin,
+  ]);
+
+  const auth = createAuthService({
+    pool,
+    secret: config.AUTH_SECRET,
+    baseUrl: config.DASHBOARD_URL,
+    trustedOrigins: [...allowedOrigins],
+    secureCookies: config.NODE_ENV === 'production',
+    // Not awaited: answering at once, whether or not the address has an account, gives
+    // nothing away through timing.
+    sendPasswordReset: ({ user, token }) => {
+      void mailer
+        .send(
+          passwordResetEmail({
+            to: user.email,
+            name: user.name,
+            link: links.passwordReset(token),
+          }),
+        )
+        .catch((err: unknown) => logger.warn({ err }, 'password reset email failed'));
+      return Promise.resolve();
+    },
+    logger,
+  });
+
+  const limiter = createRateLimiter(redis, {
+    prefix: config.DASHBOARD_REDIS_PREFIX,
+    secret: config.AUTH_SECRET,
+  });
+  const access = createAccess({
+    db,
+    pool,
+    auth,
+    limiter,
+    allowedOrigins,
+    secret: config.AUTH_SECRET,
+    logger,
+  });
+  // Erasure jobs the dashboard asks for (the worker runs them, D-075).
+  const privacyQueue = createPrivacyQueue(redis, deps.queues.prefix);
+  const live = createLive({
+    auth,
+    db,
+    redis,
+    prefix: config.DASHBOARD_REDIS_PREFIX,
+    queues: { ...deps.queues, privacy: privacyQueue },
+    allowedOrigins,
+    logger,
+    ...(deps.socketRecheckMs ? { recheckMs: deps.socketRecheckMs } : {}),
+  });
+
+  const ctx: DashboardContext = {
+    db,
+    pool,
+    auth,
+    access,
+    config,
+    mailer,
+    keyring: createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS)),
+    async queueRead(source) {
+      try {
+        await enqueueIngest(deps.queues, {
+          tenantId: source.tenantId,
+          sourceId: source.id,
+          revision: source.revision,
+        });
+        return true;
+      } catch (err) {
+        // Saved is what matters: the reconciler queues it within about two minutes.
+        logger.warn({ err, source_id: source.id }, 'source saved but not queued');
+        return false;
+      }
+    },
+    live: live.events,
+    logger,
+  };
+
+  const quietly =
+    <T>(fallback: T, work: () => Promise<T>) =>
+    async () => {
+      try {
+        return await work();
+      } catch (err) {
+        logger.warn({ err }, 'rate limit store unavailable');
+        return fallback;
+      }
+    };
+  const signInLimiter: SignInLimiter = {
+    lockedFor: (email) => quietly(0, () => limiter.lockedFor('sign-in', email))(),
+    failed: (email) =>
+      quietly(undefined, async () => void (await limiter.recordFailure('sign-in', email)))(),
+    succeeded: (email) => quietly(undefined, () => limiter.clearFailures('sign-in', email))(),
+    allowResetEmail: (email) =>
+      quietly(
+        true,
+        async () => (await limiter.hit('reset-email', email, { max: 3, windowSeconds: 3_600 })).ok,
+      )(),
+  };
+
+  const routes: RouteSpec[] = [
+    ...sessionRoutes(ctx, signInLimiter),
+    ...teamRoutes(ctx),
+    ...botRoutes(ctx),
+    ...contentRoutes(ctx),
+    ...conversationRoutes(ctx),
+    ...privacyRoutes(ctx, privacyQueue),
+  ];
+
+  const parsers: Record<NonNullable<RouteSpec['body']>, RequestHandler> = {
+    json: express.json({ limit: '100kb' }),
+    'large-json': express.json({ limit: '2mb' }),
+    file: express.raw({ type: () => true, limit: FILE_LIMITS.maxBytes }),
+  };
+  const byUser = access.limit('api', (_req, res) => signedIn(res).user.id, PER_USER);
+
+  const router = Router();
+  for (const spec of routes) {
+    const chain: RequestHandler[] = [access.sameOrigin];
+    if (spec.limit?.by === 'ip') {
+      chain.push(
+        access.limit(
+          spec.limit.bucket,
+          (req) => clientIp(req, config.TRUSTED_PROXY_HOPS),
+          spec.limit.rule,
+        ),
+      );
+    }
+    if (spec.access !== 'public') {
+      chain.push(access.requireSession, byUser);
+      if (spec.access !== 'session') chain.push(access.requireMember(spec.access));
+      if (spec.limit?.by === 'user') {
+        chain.push(
+          access.limit(spec.limit.bucket, (_req, res) => signedIn(res).user.id, spec.limit.rule),
+        );
+      }
+    }
+    // Bodies are read only after the checks above: a stranger's upload is never parsed.
+    if (spec.body) chain.push(parsers[spec.body]);
+    chain.push((req, res) => spec.handler(req, res));
+    router[spec.method](spec.path, ...chain);
+  }
+  router.use(dashboardErrors);
+
+  return {
+    router,
+    routes,
+    auth,
+    attach: (server) => live.attach(server),
+    close: async () => {
+      await live.close();
+      await privacyQueue.close();
+      await mailer.close();
+    },
+  };
+}

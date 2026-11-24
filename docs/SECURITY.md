@@ -419,3 +419,43 @@ unreachable for more than 24 hours (Telegram drops older updates).
 | Manual review | End of Phases 3, 5 and 6 | OWASP ASVS Level 2 (relevant sections) |
 | Restore drill | Phase 7, then quarterly | Restore staging from backup, re-apply the erasure log, time it |
 | Key rotation drill | Phase 7 | Rotate the Meta app secret, a Telegram bot token and webhook secret, a bot's identity secret and secret API key, and the LLM key without downtime |
+
+## 10. Phase 4: the builder dashboard (track C)
+
+Added 25 Nov 2026 with the dashboard (D-070 – D-077). Threats in track C's block, then what
+the §5 checklist now has behind it.
+
+| ID | Threat | Defence | Phase | Test |
+|---|---|---|---|---|
+| T-70 | A stolen session (a copied cookie, a database read) | `HttpOnly`, `SameSite=Lax`, signed cookie, `Secure` in production; the token never in a response body; 24 h idle, 14 days at most; sign-out, password change, reset and removal end sessions at once; Better Auth keeps session tokens in Postgres, so database access stays least-privilege (T-22) | 4 | Auto |
+| T-71 | A forwarded or intercepted invitation link | Secret after `#` (never sent to a server or in a `Referer`); only its SHA-256 stored; 7 days, once; bound to the invited address: someone with a login must be signed in as it, a new person sets a password for exactly it | 4 | Auto |
+| T-72 | Climbing roles: an admin making themselves or others owners, an agent changing settings | One permission table checked on every route, after the session and before the body is read; admins can't invite, change or remove owners; an account always keeps an owner; the role is read again on every request | 4 | Auto (role × route matrix) |
+| T-73 | Someone else deletes a person's data, or a forged tap does | Code handles it, never the AI; the person confirms; Telegram buttons carry one random nonce that works once, for 30 minutes, only for the person it was sent to; the dashboard needs owner or admin, a typed confirmation, and writes the audit log | 4 | Auto |
+| T-74 | Erasure misses data in a table another track adds | Contract 5: tables link to a contact or conversation with `ON DELETE CASCADE`; a test fails if any foreign key to `contacts` or `conversations` neither cascades nor clears | 4 | Auto |
+| T-75 | A bot token or WhatsApp secret leaks through the builder | Typed into password fields, cleared as soon as it's sent, never returned, logged or written to the audit log (a test searches the logs for it); stored envelope-encrypted (D-044); WhatsApp's verify token is shown once and only its hash is kept | 4 | Auto |
+| T-76 | Cross-account reads through the dashboard API or its WebSocket | The account comes from the session and the role from RLS on every request; other accounts' IDs answer `404`; the WebSocket's rooms are chosen by the server from the session; the only cross-account reads are narrow `SECURITY DEFINER` functions revoked from `PUBLIC` | 4 | Auto |
+| T-77 | Brute force and email flooding through the public routes | Per-IP limits on sign-in, resets, invitations and privacy pages; per-address lockouts after failed sign-ins (1 → 60 minutes); three reset emails an hour per address; one answer for every failure | 4 | Auto |
+
+**The §5 checklist, as of Phase 4** (the boxes above are left for the merge; this is what now
+has code and tests behind it):
+
+- *API and dashboard:* strict input schemas, unknown fields refused · tenant from the session,
+  `404` for other accounts' IDs · role checks in one place, tested as a role × route matrix ·
+  `HttpOnly` / `Secure` / `SameSite=Lax` cookies, a new session on every sign-in · CSRF token +
+  Origin check on every change · WebSocket Origin check · generic errors to clients · customer
+  content rendered as text, links only `http`/`https` with `rel="noopener noreferrer"`. The
+  dashboard and API share one origin, so no CORS is needed (D-072). The nginx CSP has no inline
+  scripts and `frame-ancestors 'none'`.
+- *Authentication:* scrypt (Better Auth) · reset tokens single-use, 30 minutes, stored hashed ·
+  growing lockouts, one generic message · server-side sessions, 24 h idle, 14 days at most ·
+  removing a member ends their sessions and sockets at once. Email verification: an invitation
+  link proves the address. Not yet: re-authentication for dangerous actions (deleting the
+  business, exporting all data, transferring ownership — none exists yet) and 2FA (Phase 6).
+- *Database:* `audit_logs` is append-only for the app role.
+- *Erasure (§7.3):* as written, through one job (D-075). Redis never held anything personal
+  (job data and keys are IDs), and no customer media is stored yet (Phase 5), so the database
+  is the whole of it.
+- *Not done by track C:* the narrow lookups from migrations 0002–0009 are still executable by
+  `PUBLIC` (PostgreSQL's default for new functions, which `ALTER DEFAULT PRIVILEGES IN SCHEMA`
+  can't revoke). Track C's own functions revoke it explicitly; fixing the older ones is for the
+  merge.

@@ -123,6 +123,9 @@ services:
       DEV_TELEGRAM_BOT_TOKENS: ${DEV_TELEGRAM_BOT_TOKENS:-}
       # Queues the reading of content added with `pnpm replyo content:…`.
       REDIS_URL: redis://redis:6379
+      # `pnpm replyo invite` emails the link (Phase 4); Mailpit shows it at localhost:8025.
+      SMTP_URL: smtp://mailpit:1025
+      DASHBOARD_URL: http://localhost:5173
     depends_on:
       postgres:
         condition: service_healthy
@@ -148,11 +151,18 @@ services:
       DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
       REDIS_URL: redis://redis:6379
       SENTRY_DSN: ${SENTRY_DSN:-}
-      <<: *secrets-env
+      <<: [*secrets-env, *telegram-env]
       # The web chat (Phase 3): the notice links the privacy page; visitors' IPs are counted as
       # keyed hashes. Turnstile uses Cloudflare's public test keys unless .env sets real ones.
       PRIVACY_POLICY_URL: ${PRIVACY_POLICY_URL:-http://localhost:5173/privacy}
       IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER:-replyo-dev-only-pepper-do-not-use-in-production}
+      # The dashboard's API (Phase 4): sign-in, email, privacy pages, connecting bots.
+      DASHBOARD_URL: http://localhost:5173
+      AUTH_SECRET: ${AUTH_SECRET:-replyo-dev-only-auth-secret-do-not-use-in-production}
+      SMTP_URL: smtp://mailpit:1025
+      # The dashboard's nginx sits in front of /api (D-072): rate limits use the address before it.
+      # The web chat (/v1, /c/) is reached directly, so its own TRUST_PROXY_HOPS stays 0.
+      TRUSTED_PROXY_HOPS: '1'
     ports:
       - 127.0.0.1:3000:3000
     depends_on:

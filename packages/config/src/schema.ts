@@ -316,3 +316,43 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     }
   });
 }
+
+// ---- Phase 4: the dashboard (sign-in, email, live updates) ----
+
+/** Public development value for signing sessions; production refuses it (D-070). */
+export const DEV_AUTH_SECRET = 'replyo-dev-only-auth-secret-do-not-use-in-production';
+
+/** Signs the session cookie and each session's CSRF token (D-070, D-071). */
+export const authSection = z.object({
+  AUTH_SECRET: required().min(32, 'must be at least 32 characters'),
+});
+
+/** Email over SMTP — Mailpit locally: invitations and password resets. */
+export const mailSection = z.object({
+  SMTP_URL: urlWith(['smtp:', 'smtps:'], 'smtp:// or smtps://'),
+  EMAIL_FROM: required()
+    .regex(
+      /^[^<>\r\n]{0,100}<?[^\s<>@]+@[^\s<>@]+>?$/,
+      'must be an address like Replyo <no-reply@example.com>',
+    )
+    .default('Replyo <no-reply@replyo.local>'),
+});
+
+/** Where people use the dashboard. Links in emails point here. */
+export const dashboardSection = z.object({
+  DASHBOARD_URL: httpUrl(),
+  /**
+   * Prefix for the dashboard's Redis keys (rate limits) and Socket.IO channels, so two
+   * deployments sharing one Redis never see each other's.
+   */
+  DASHBOARD_REDIS_PREFIX: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,32}$/, 'must be 1–32 lowercase letters, digits, - or _')
+    .default('replyo'),
+  /**
+   * How many proxies in front of the api add to X-Forwarded-For (nginx in Docker: 1; the CDN and
+   * load balancer in production). The client's address, for rate limits, is the one before
+   * them. 0 trusts nobody and uses the connection's own address.
+   */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+});

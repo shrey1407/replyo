@@ -20,7 +20,14 @@ import {
 const { bots, channels, telegramBots, tenants } = schema;
 
 /** Tables with no tenant (ARCHITECTURE §9 "Global tables"). Everything else must have RLS. */
-const GLOBAL_TABLES = ['schema_migrations'];
+const GLOBAL_TABLES = [
+  'schema_migrations',
+  // The sign-in library's tables: a person exists before any account does (D-070).
+  'auth_users',
+  'auth_sessions',
+  'auth_accounts',
+  'auth_verifications',
+];
 
 const noop = () => undefined;
 // One connection only: proves the tenant context can't leak between transactions on it.

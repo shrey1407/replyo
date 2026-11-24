@@ -198,3 +198,4 @@ export function retryBackoffMs(attemptsMade: number, err?: Error): number {
   const exponential = Math.min(5_000 * 2 ** Math.max(0, attemptsMade - 1), 600_000);
   return Math.round(exponential * jitter);
 }
+export * from './privacy.js';

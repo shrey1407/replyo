@@ -1,0 +1,242 @@
+import { identityHash } from '@replyo/crypto';
+import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
+import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import type pg from 'pg';
+import { auditIn } from '../accounts/audit.js';
+
+const { channels, contacts, conversations, erasureRequests, messages, webhookEvents } = schema;
+
+/**
+ * Deleting a person's data (D-018, D-075, SECURITY.md §7.3). However the person asks — the
+ * Telegram command, a WhatsApp keyword, or the business on their behalf from the dashboard —
+ * it becomes one erasure request, and one job does the deleting:
+ *
+ * - the contact goes, and with it, by `ON DELETE CASCADE`, their conversations, messages and
+ *   pending buttons — and every other track's table that hangs off a contact or conversation
+ *   (contract 5 in docs/TRACKS.md: leads, tickets and the like);
+ * - their raw webhook events go too, found by their ID anywhere in the payload;
+ * - another contact of the same account with the same *verified* phone number or email is the
+ *   same person, and goes too (EC-O03);
+ * - what stays: the request itself, with keyed hashes and counts, the opt-out list (so a STOP
+ *   is still honoured, EC-J05), and cost records, which never held text.
+ *
+ * A table that holds a person's data but does NOT hang off a contact or conversation needs
+ * its own delete step below, with a comment (a test fails if a foreign key to contacts or
+ * conversations neither cascades nor clears). Today there is none: knowledge gaps hold
+ * questions with phone numbers, emails and card numbers already masked, and no link to anyone.
+ */
+
+/** Unsent messages to a person are given this long to go out before their data is deleted. */
+const FINAL_MESSAGE_GRACE_MS = 10 * 60_000;
+
+type Contact = typeof contacts.$inferSelect;
+
+export interface ErasureIdentity {
+  identityHash: Buffer;
+  phoneHash: Buffer | null;
+}
+
+/** Keyed hashes of who a contact is (D-018): the same pepper as the opt-out list. */
+export function erasureIdentity(
+  pepper: string,
+  channelType: string,
+  contact: Pick<Contact, 'externalId' | 'phoneE164'>,
+): ErasureIdentity {
+  return {
+    identityHash: identityHash(pepper, channelType, contact.externalId),
+    phoneHash: contact.phoneE164 ? identityHash(pepper, 'phone', contact.phoneE164) : null,
+  };
+}
+
+/** Other contacts of the account who are provably the same person (EC-O03). */
+async function sameVerifiedPerson(tx: TenantTx, contact: Contact): Promise<Contact[]> {
+  const matches = [
+    contact.phoneE164 && contact.phoneVerifiedAt
+      ? and(eq(contacts.phoneE164, contact.phoneE164), isNotNull(contacts.phoneVerifiedAt))
+      : undefined,
+    contact.email && contact.emailVerifiedAt
+      ? and(eq(contacts.email, contact.email), isNotNull(contacts.emailVerifiedAt))
+      : undefined,
+  ].filter((m) => m !== undefined);
+  if (matches.length === 0) return [];
+  const rows = await tx
+    .select()
+    .from(contacts)
+    .where(or(...matches));
+  return rows.filter((row) => row.id !== contact.id);
+}
+
+/**
+ * Records a request inside the caller's transaction (the chat flow, or the dashboard). Returns
+ * how many other contacts it will also erase, so the person can be told (EC-O03).
+ */
+export async function requestErasureIn(
+  tx: TenantTx,
+  input: {
+    tenantId: string;
+    contact: Contact;
+    channelType: string;
+    pepper: string;
+    source: 'customer' | 'dashboard';
+    requestedBy?: string | null;
+    notBefore?: Date;
+  },
+): Promise<{ requestId: string; alsoErases: number }> {
+  const identity = erasureIdentity(input.pepper, input.channelType, input.contact);
+  const [request] = await tx
+    .insert(erasureRequests)
+    .values({
+      tenantId: input.tenantId,
+      contactId: input.contact.id,
+      channelType: input.channelType,
+      identityHash: identity.identityHash,
+      phoneHash: identity.phoneHash,
+      source: input.source,
+      requestedBy: input.requestedBy ?? null,
+      notBefore: input.notBefore ?? new Date(),
+    })
+    .returning({ id: erasureRequests.id });
+  const others = await sameVerifiedPerson(tx, input.contact);
+  return { requestId: request!.id, alsoErases: others.length };
+}
+
+/** The dashboard's "Delete data" for one contact (owner or admin, on the person's behalf). */
+export async function requestContactErasure(
+  db: Db,
+  input: { tenantId: string; contactId: string; pepper: string; requestedBy: string },
+): Promise<{ requestId: string; alsoErases: number } | undefined> {
+  return withTenant(db, input.tenantId, async (tx) => {
+    const [row] = await tx
+      .select({ contact: contacts, channelType: channels.type })
+      .from(contacts)
+      .innerJoin(channels, eq(channels.id, contacts.channelId))
+      .where(eq(contacts.id, input.contactId));
+    if (!row) return undefined;
+    const result = await requestErasureIn(tx, {
+      tenantId: input.tenantId,
+      contact: row.contact,
+      channelType: row.channelType,
+      pepper: input.pepper,
+      source: 'dashboard',
+      requestedBy: input.requestedBy,
+    });
+    await auditIn(tx, {
+      tenantId: input.tenantId,
+      actorUserId: input.requestedBy,
+      action: 'contact.erase_requested',
+      targetType: 'erasure',
+      targetId: result.requestId,
+    });
+    return result;
+  });
+}
+
+/** Requests due now, across accounts (a narrow lookup: IDs only). */
+export async function findPendingErasures(
+  pool: pg.Pool,
+  limit = 50,
+): Promise<{ tenantId: string; requestId: string }[]> {
+  const { rows } = await pool.query<{ tenant_id: string; request_id: string }>(
+    'SELECT tenant_id, request_id FROM pending_erasures($1)',
+    [limit],
+  );
+  return rows.map((r) => ({ tenantId: r.tenant_id, requestId: r.request_id }));
+}
+
+export interface ErasureCounts {
+  contacts: number;
+  conversations: number;
+  messages: number;
+  events: number;
+}
+
+/**
+ * Carries out one request. Safe to run twice: a finished request is left alone. Says
+ * `not_yet` while the person's last message is still on its way, for up to ten minutes.
+ */
+export async function processErasure(
+  db: Db,
+  job: { tenantId: string; requestId: string },
+): Promise<{ status: 'done' | 'not_yet' | 'gone'; counts?: ErasureCounts }> {
+  return withTenant(db, job.tenantId, async (tx) => {
+    const [request] = await tx
+      .select()
+      .from(erasureRequests)
+      .where(eq(erasureRequests.id, job.requestId))
+      .for('update');
+    if (!request || request.status === 'done') return { status: 'gone' };
+    if (request.notBefore.getTime() > Date.now()) return { status: 'not_yet' };
+
+    const [contact] = request.contactId
+      ? await tx.select().from(contacts).where(eq(contacts.id, request.contactId))
+      : [];
+    const people = contact ? [contact, ...(await sameVerifiedPerson(tx, contact))] : [];
+    const ids = people.map((p) => p.id);
+    const counts: ErasureCounts = { contacts: 0, conversations: 0, messages: 0, events: 0 };
+
+    if (ids.length > 0) {
+      const chats = await tx
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(inArray(conversations.contactId, ids));
+      const chatIds = chats.map((c) => c.id);
+      if (chatIds.length > 0) {
+        const [unsent] = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(messages)
+          .where(
+            and(
+              inArray(messages.conversationId, chatIds),
+              inArray(messages.status, ['queued', 'sending']),
+            ),
+          );
+        const age = Date.now() - request.requestedAt.getTime();
+        if ((unsent?.n ?? 0) > 0 && age < FINAL_MESSAGE_GRACE_MS) return { status: 'not_yet' };
+        const [messageCount] = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(messages)
+          .where(inArray(messages.conversationId, chatIds));
+        counts.messages = messageCount?.n ?? 0;
+        counts.conversations = chatIds.length;
+      }
+
+      // Raw webhook events (14 days at most) with the person's ID anywhere in them. Telegram
+      // IDs are numbers in the payload, WhatsApp IDs strings: both forms are looked for.
+      for (const person of people) {
+        const asNumber = /^\d{1,18}$/.test(person.externalId) ? person.externalId : null;
+        const removed = await tx
+          .delete(webhookEvents)
+          .where(
+            and(
+              eq(webhookEvents.channelId, person.channelId),
+              sql`(jsonb_path_exists(${webhookEvents.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', ${person.externalId}::text))
+                   OR (${asNumber}::text IS NOT NULL AND jsonb_path_exists(${webhookEvents.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', ${asNumber}::numeric))))`,
+            ),
+          )
+          .returning({ id: webhookEvents.id });
+        counts.events += removed.length;
+      }
+
+      // The contact, and by cascade everything that hangs off it (see the comment above).
+      const deleted = await tx
+        .delete(contacts)
+        .where(inArray(contacts.id, ids))
+        .returning({ id: contacts.id });
+      counts.contacts = deleted.length;
+    }
+    await tx
+      .update(erasureRequests)
+      .set({ status: 'done', completedAt: new Date(), counts: { ...counts } })
+      .where(eq(erasureRequests.id, request.id));
+    // "Customer data erased on {date}" in the business's audit log (SECURITY.md §7.3).
+    await auditIn(tx, {
+      tenantId: job.tenantId,
+      actorUserId: null,
+      action: 'contact.erased',
+      targetType: 'erasure',
+      targetId: request.id,
+      details: { source: request.source, ...counts },
+    });
+    return { status: 'done', counts };
+  });
+}

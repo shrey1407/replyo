@@ -175,3 +175,109 @@ export {
 } from './knowledge/gaps.js';
 // The web chat (Phase 3, ARCHITECTURE §18.10): keys, identity, sessions and messages.
 export * as webChat from './web/index.js';
+// ---- Phase 4: the dashboard (accounts, roles, the builder's views) ----
+export {
+  AccountError,
+  accountsOfUser,
+  addMember,
+  changeRole,
+  createAccount,
+  getAccountSettings,
+  listMembers,
+  ownerCount,
+  removeMember,
+  RETENTION_CHOICES,
+  roleIn,
+  ROLES,
+  updateAccountSettings,
+  type AccountErrorCode,
+  type AccountSettings,
+  type Member,
+  type Role,
+  type UserAccount,
+} from './accounts/members.js';
+export {
+  acceptInvitation,
+  createInvitation,
+  findInvitation,
+  INVITATION_LIFETIME_MS,
+  listOpenInvitations,
+  normalizeEmail,
+  revokeInvitation,
+  type FoundInvitation,
+  type Invitation,
+} from './accounts/invitations.js';
+export {
+  auditIn,
+  listAudit,
+  recordAudit,
+  type AuditAction,
+  type AuditDetails,
+  type AuditEntry,
+  type AuditView,
+} from './accounts/audit.js';
+export {
+  createMemoryMailer,
+  createSmtpMailer,
+  dashboardLinks,
+  invitationEmail,
+  passwordResetEmail,
+  type MailMessage,
+  type Mailer,
+} from './mail.js';
+export {
+  BotAppearance,
+  deleteBot,
+  getLiveBot,
+  listBotSummaries,
+  updateBotAppearance,
+  type BotSummary,
+} from './dashboard/bots.js';
+export {
+  disconnectChannel,
+  disconnectChannelsIn,
+  finishCleanup,
+  listBotChannels,
+  type ChannelView,
+  type CleanupDependencies,
+  type PendingCleanup,
+} from './dashboard/channels.js';
+export {
+  getConversation,
+  listConversations,
+  listMessages,
+  type ConversationDetail,
+  type ConversationItem,
+  type MessageView,
+} from './dashboard/conversations.js';
+export { costsByDay, type BotBudget, type CostDay } from './dashboard/costs.js';
+export { listFaqs, removeFaq, type Faq } from './dashboard/faqs.js';
+export { botPrivacyUrl, privacyFacts, type PrivacyFacts } from './privacy/page.js';
+export {
+  erasureIdentity,
+  findPendingErasures,
+  processErasure,
+  requestContactErasure,
+  requestErasureIn,
+  type ErasureCounts,
+  type ErasureIdentity,
+} from './privacy/erasure.js';
+export {
+  askToErase,
+  confirmErasure,
+  confirmErasureByKeyword,
+  ERASE_AFTER_MS,
+  ERASE_CONFIRM_MS,
+  honourStoredOptOut,
+  takeEraseButton,
+  type ChatErasureContext,
+} from './privacy/chat.js';
+export {
+  COST_RECORD_MONTHS,
+  HEALTH_TOPICS_MAX_MONTHS,
+  purgeAccount,
+  purgeRetention,
+  RAW_EVENT_DAYS,
+  type PurgeCounts,
+} from './privacy/retention.js';
+export { exportContact, type ContactExport } from './privacy/export.js';

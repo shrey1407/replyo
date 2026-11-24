@@ -1426,3 +1426,109 @@ those rows by channel and `payload->'sender'->>'externalId'`, and the 14-day ret
 them anyway. Redis holds only message and contact IDs and keyed IP hashes, which expire within a
 day; the opt-out list keeps a keyed hash by design (D-018). In the visitor's own browser, the kit
 keeps a visitor ID and a session token.
+
+## 19. The builder dashboard, as built (Phase 4)
+
+Track C of [TRACKS.md](TRACKS.md) built this on 24–25 Nov 2026; it changes nothing above, and
+says where it went further or differently. Decisions: D-070 – D-077.
+
+**Who you are, and what you may do (D-070, D-071).** Better Auth runs as a library inside the
+api (`packages/auth`), behind six routes of our own; none of its own endpoints is mounted. Its
+four tables are global, in migration 0012 with our names: `auth_users`, `auth_sessions` (with
+`active_tenant_id`, the account the session works in), `auth_accounts` (scrypt password hashes)
+and `auth_verifications` (reset tokens, stored only as hashes). What someone may do lives in
+tenant tables behind RLS: `memberships` (owner / admin / agent), `invitations` (only the SHA-256
+of the link's secret; bound to one email address; 7 days, once) and `audit_logs` (append-only:
+the app role can't update or delete). Two narrow `SECURITY DEFINER` lookups cross accounts:
+`user_accounts(user)` and `resolve_invitation(hash)`; like every function added by track C,
+they are revoked from `PUBLIC` explicitly.
+
+**Every request** to `/api` passes, in this order (`apps/api/src/dashboard/access.ts`):
+
+1. the Origin check — every change must come from `DASHBOARD_ORIGINS` and not be
+   `Sec-Fetch-Site: cross-site`;
+2. per-IP limits on the public routes (sign-in, invitations, resets, privacy pages);
+3. the session — read from Postgres through the signed `HttpOnly`, `SameSite=Lax` cookie; 24
+   hours idle (refreshed hourly), 14 days at most;
+4. the CSRF token on every change: `HMAC(AUTH_SECRET, session ID)`, from `/api/me`, sent back in
+   `x-csrf-token`;
+5. 600 requests a minute per user;
+6. the account from the session, and the role from `memberships`, read inside that account's
+   RLS scope on every request;
+7. the permission, from one table (`ROLE_PERMISSIONS`); a test calls every route as every role;
+8. only then is the body read (JSON up to 100 KB, 2 MB for text and Q&A pairs, raw files up to
+   20 MB) and checked against a strict schema.
+
+Sign-in failures are counted per email (as a keyed hash, never the address): from the fifth in an
+hour, the address is locked for 1, 2, 4 … 60 minutes. Reset emails: three an hour per address.
+
+**Routes** (all under `/api`; `apps/api/src/dashboard/routes/`):
+
+| Area | Routes | Who |
+|---|---|---|
+| Session | `POST session/sign-in`, `POST session/sign-out`, `GET me`, `POST me/account` | anyone / signed in |
+| Passwords | `POST password/forgot`, `POST password/reset`, `POST password/change` | anyone / signed in |
+| Invitations | `POST invitations/lookup`, `POST invitations/accept` | anyone with the link |
+| Team | `GET team`, `POST team/invitations`, `DELETE team/invitations/:id`, `PATCH/DELETE team/members/:userId` | owner, admin (not owners) |
+| Account | `GET account` (all), `PATCH account`, `GET audit` | owner, admin |
+| Bots | `GET bots`, `GET bots/:id` (all), `POST bots`, `PATCH bots/:id` | owner, admin |
+| | `DELETE bots/:id` (D-074) | owner |
+| Channels | `GET bots/:id/channels` (all); `POST …/channels/telegram`, `POST …/channels/whatsapp`, `DELETE …/channels/:id` | owner |
+| Content | `GET/POST bots/:id/sources/{text,faqs,file,website}`, `POST …/sources/:id/resync`, `DELETE …/sources/:id`, `GET/DELETE bots/:id/faqs/:id` | owner, admin |
+| Gap list | `GET bots/:id/gaps`, `POST …/gaps/:id/answer`, `POST …/gaps/:id/dismiss` | owner, admin |
+| Conversations | `GET conversations?botId&q&cursor`, `GET conversations/:id`, `GET conversations/:id/messages?before` | everyone |
+| Costs | `GET costs?days&botId` | owner, admin |
+| Privacy | `GET contacts/:id/export`, `POST contacts/:id/erase` | owner, admin |
+| Public | `GET public/bots/:handle/privacy` | anyone |
+
+Another account's IDs answer `404`, exactly like IDs that don't exist (EC-I01). Messages are
+returned without their button data (single-use nonces), and everything people wrote is plain
+text; the dashboard shows it as text, and reduces our own HTML replies to text with an inert
+parser.
+
+**One origin (D-072).** The dashboard's server passes `/api` and `/socket.io` to the api: Vite
+locally, nginx in Docker, the CDN in production. Webhooks still go to `APP_BASE_URL`.
+
+**Live updates (D-020, D-073).** Socket.IO on the api, WebSocket only, Redis adapter under
+`DASHBOARD_REDIS_PREFIX`. The handshake needs the session cookie and an allowed Origin; the
+server puts each socket in `tenant:<id>`, `session:<id>` and `member:<tenant>:<user>`. Hints
+carry IDs only. The api sends its own (`bot.updated`, `source.updated`, `gap.updated`) through
+the adapter; the worker's progress comes from BullMQ's event stream (`QueueEvents` on `ingest`,
+`events`, `ai`, `outbound` and `privacy`), which every api instance reads and passes to its own
+sockets. Sign-out, switching account and removal close sockets at once; open sockets re-check
+their session every 5 minutes.
+
+**Privacy (D-075 – D-077).** A new `privacy` queue (`packages/queue/src/privacy.ts`):
+
+| Job | When | What |
+|---|---|---|
+| `erase` | queued by the dashboard; job ID `erase_<request>` | deletes one request's person (`processErasure`) |
+| `erasure-sweep` | every 30 s | queues due requests (`pending_erasures()`), e.g. a chat's confirmation |
+| `purge-retention` | 03:30 Asia/Kolkata | the retention purge, account by account (`retention_accounts()`) |
+
+`erasure_requests` (migration 0013) holds `identity_hash`, `phone_hash`, the source, the status,
+`not_before` (the last message goes out first) and counts. In the chat, `/delete_my_data` (now in
+the Telegram command menu) and the keywords DELETE MY DATA / "mera data hatao" / "मेरा डेटा हटाओ"
+ask first; Telegram's buttons are `v1:erase:<nonce>` and `v1:keep:<nonce>` on one pending
+action; WhatsApp confirms with DELETE EVERYTHING. Each bot's notice is at
+`PRIVACY_POLICY_URL/<handle>` (`botPrivacyUrl`), used by the first-contact notice, `/privacy`
+and the Telegram bot's description.
+
+**Configuration added** (the api reads it with `loadDashboardConfig`; `.env.example` lists it):
+
+| Variable | Example / default | Notes |
+|---|---|---|
+| `DASHBOARD_URL` | `http://localhost:5173` | Links in emails; its origin is always allowed |
+| `AUTH_SECRET` | *(secret)* | Signs session cookies and CSRF tokens; 32+ characters; the public dev value is refused in production |
+| `SMTP_URL`, `EMAIL_FROM` | `smtp://mailpit:1025` | Invitations and password resets; Mailpit locally |
+| `DASHBOARD_REDIS_PREFIX` | `replyo` | Rate-limit keys and Socket.IO channels |
+| `TRUSTED_PROXY_HOPS` | `1` in Docker | Proxies in front of the api; the client's address for rate limits is the `X-Forwarded-For` entry just before theirs |
+
+The api also reads `IDENTITY_HASH_PEPPER`, `PRIVACY_POLICY_URL` and the Telegram and Meta
+settings now, to connect bots and record erasures. The `migrate` container gets `SMTP_URL` and
+`DASHBOARD_URL` for `pnpm replyo invite`.
+
+**Trying it on track C's own ports.** `pnpm --filter @replyo/dashboard stack` runs the dashboard
+(3200), api (3201), fake Telegram and WhatsApp (3202) and worker (3203) against the
+`<test database>_e2e` database and Redis database 12; `pnpm --filter @replyo/dashboard e2e` runs
+Playwright against it.

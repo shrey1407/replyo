@@ -430,3 +430,31 @@ The public chat API, `@replyo/client` and `@replyo/react` (D-052, ARCHITECTURE Â
 | EC-R70 | A message is refused for good (too long, the web chat switched off) | It stays on screen as "Not sent", with Retry; other messages keep going | 3 | Auto |
 | EC-R71 | An app passes a theme value containing CSS (`#000;} body{display:none`) | `;`, braces and angle brackets are removed: a theme can't add CSS rules | 3 | Auto |
 
+
+## Phase 4 additions (track C)
+
+New cases found while building the dashboard, numbered from 70 within their sections (see
+[TRACKS.md](TRACKS.md)). They join the counts above at the merge.
+
+| ID | Situation | What Replyo does | Phase | Test |
+|---|---|---|---|---|
+| EC-I70 | Someone has used the dashboard every day for two weeks | Signed out at 14 days however active; sign in again | 4 | Auto |
+| EC-I71 | A person in two accounts switches account in one tab while another tab is open | The session now works in the chosen account; live updates restart there; the other tab's requests for the old account's IDs answer `404` until it reloads | 4 | Auto (switch) Â· Manual (tabs) |
+| EC-I72 | Someone keeps a stolen copy of a cookie after its owner signs out | The session is gone from Postgres: the copy answers `401` | 4 | Auto |
+| EC-I73 | An invitation to someone already in the account | Refused: "already in this account" | 4 | Auto |
+| EC-I74 | The same address is invited twice | The first link stops working; only the newest invitation is open | 4 | Auto |
+| EC-I75 | Two owners demote each other at the same moment | The members are locked during each change: one change waits, and the account keeps an owner | 4 | Manual |
+| EC-I76 | Redis is down | Sign-in and the API keep working; rate limits are skipped (and logged) until it's back; live updates pause and the page refetches when they return | 4 | Manual |
+| EC-I77 | A request comes from another site with the victim's cookie | `403`: wrong Origin, cross-site Fetch Metadata, or no CSRF token | 4 | Auto |
+| EC-J70 | DELETE EVERYTHING on WhatsApp without being asked first | An ordinary message: nothing is deleted | 4 | Auto |
+| EC-J71 | "Cancel" is tapped, then "Delete everything" on the same question | The first tap uses the nonce up; the second does nothing | 4 | Auto |
+| EC-J72 | The erasure job runs while the goodbye is still queued | It waits (up to 10 minutes) for the goodbye to go out, then deletes | 4 | Auto |
+| EC-J73 | Someone who sent STOP asks to delete their data | The question and the goodbye still go out (they answer the person's own request); after erasure they stay opted out | 4 | Auto |
+| EC-J74 | An erasure job is lost (Redis restarted) | The request is saved in Postgres; the sweep queues it again within 30 seconds | 4 | Auto |
+| EC-J75 | The business deletes a person's data from the dashboard | Owner or admin, after typing "delete"; queued at once; the audit log records the request and the erasure | 4 | Auto |
+| EC-J76 | A person asks "what do you have about me?" | An admin exports a JSON file of their details and messages (our replies as plain text) to share with them; the export is in the audit log | 4 | Auto |
+| EC-K70 | An AI call with a model missing from the price table | Counted as "unpriced" on the costs page, never as $0 | 4 | Auto |
+| EC-Q70 | A deleted bot's handle | Freed at once for another bot; its privacy page stops existing | 4 | Auto |
+| EC-Q71 | An owner goes live with no content ready | A warning first; if they go ahead, the bot says it doesn't know yet and shares their contact | 4 | Manual |
+| EC-Q72 | An uploaded file's name looks like a path (`../../etc/notes.pdf`) | The name is only a label (`.._.._etc_notes.pdf`); the bytes decide the type | 4 | Auto |
+| EC-Q73 | A Telegram token is pasted with a typo | A clear reason ("does not look like a bot token"); the field is emptied, and nothing is logged | 4 | Auto |

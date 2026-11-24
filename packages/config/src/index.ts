@@ -20,3 +20,10 @@ export {
   TURNSTILE_TEST_SECRET_KEY,
   TURNSTILE_TEST_SITE_KEY,
 } from './schema.js';
+export {
+  loadDashboardConfig,
+  loadMailConfig,
+  type DashboardConfig,
+  type MailConfig,
+} from './dashboard.js';
+export { DEV_AUTH_SECRET } from './schema.js';

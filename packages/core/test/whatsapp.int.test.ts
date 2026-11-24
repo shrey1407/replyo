@@ -148,8 +148,12 @@ describe('a WhatsApp conversation', () => {
     expect(result.ai[0]?.status).toBe('replied');
 
     const [notice, reply] = sentTo(shop, waId);
+    // Each bot links to its own privacy page (EC-J14).
+    const [bot] = await shop.query((tx) =>
+      tx.select({ handle: schema.bots.handle }).from(schema.bots),
+    );
     expect(notice?.text).toBe(
-      "*Hi! I'm the assistant for Chai Point.*\n\nI use AI to answer your questions, and a person from Chai Point can take over at any time.\n\nThis chat is kept for up to 12 months to help you. Privacy notice: https://replyo.example/privacy\n\nSend STOP at any time to turn off automated replies.",
+      `*Hi! I'm the assistant for Chai Point.*\n\nI use AI to answer your questions, and a person from Chai Point can take over at any time.\n\nThis chat is kept for up to 12 months to help you. Privacy notice: https://replyo.example/privacy/${bot!.handle}\n\nSend STOP at any time to turn off automated replies.`,
     );
     expect(notice?.params).not.toHaveProperty('interactive');
     expect(reply?.text).toContain('(mock AI)');

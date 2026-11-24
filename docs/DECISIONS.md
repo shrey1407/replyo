@@ -1525,3 +1525,208 @@ D-030.*
 - **Say it like this:** "The SDK ships from CI with npm trusted publishing and provenance —
   no stored tokens — and CI enforces a bundle-size budget and runs Playwright on every PR."
 
+---
+
+## Phase 4 — the builder dashboard (track C: D-070 – D-079)
+
+### D-070 · Sign-in with Better Auth; roles and invitations in our own tables
+**Phase 4 · Accepted** · *24 Nov 2026, milestone 1. Settles D-019's re-check.*
+
+- **Problem:** Owners, admins and agents need to sign in, and each can belong to several
+  accounts with a different role in each. D-019 picked Better Auth and asked us to re-check it
+  when the dashboard started.
+- **Options:**
+  - (a) Better Auth for everything, including its organisation plugin (accounts, members,
+    invitations, roles);
+  - (b) Better Auth for *who you are* (users, passwords, sessions, reset tokens), and our own
+    tables for *what you may do* (memberships, invitations, the audit log);
+  - (c) hand-rolled sessions with scrypt or argon2id, the fallback D-019 named.
+- **Decision:** (b).
+  - The re-check passed: Better Auth 1.7 is mature, keeps its data in our Postgres, hashes with
+    scrypt, stores reset tokens only as hashes (`storeIdentifier: 'hashed'`), and has no
+    telemetry unless switched on.
+  - Its four tables are global (`auth_users`, `auth_sessions`, `auth_accounts`,
+    `auth_verifications`), in our own SQL migration with snake_case names; Better Auth is told
+    the mapping. IDs are UUIDv7 (D-027).
+  - `memberships`, `invitations` and `audit_logs` are tenant tables behind Row-Level Security,
+    like everything an account owns. The organisation plugin was ruled out because its member
+    table would sit outside RLS.
+  - Two narrow lookups cross accounts, like the webhook lookups: `user_accounts(user)` for the
+    account switcher, and `resolve_invitation(hash of the link's secret)`.
+  - The session row carries the account it works in (`active_tenant_id`, EC-I11). It is only a
+    pointer: every request reads the role again, inside that account's RLS scope, so removing
+    someone or changing their role works on their very next request.
+  - Accounts are created by invitation (Phase 6 brings open sign-up). A command-line `invite`
+    makes the first owner. An invitation is bound to its email address: a new person sets a
+    password for exactly that address, and someone with a login must be signed in as it
+    (EC-I10).
+- **Why:** sign-in is easy to get subtly wrong, so a maintained library does it; but who may see
+  which account is the heart of tenant isolation (D-009), so it stays where RLS and our tests
+  already guard everything else.
+- **Trade-off:** two places to look — the library's tables and ours — and an extra query per
+  request to read the role. Session tokens sit in the database as Better Auth stores them (the
+  cookie carries a signed copy).
+- **Say it like this:** "Authentication came from a library; authorization stayed in our own
+  tables behind row-level security, so the same isolation guarantees cover who can see what."
+
+### D-071 · Better Auth as a library, not a router
+**Phase 4 · Accepted** · *24 Nov 2026, milestone 1.*
+
+- **Problem:** Better Auth usually mounts its own HTTP handler with about 30 endpoints (sign-up,
+  social sign-in, account linking, email change, session updates…). We need six of them, and
+  every route must pass the same checks: Origin, CSRF token, rate limits, generic errors.
+- **Options:** (a) mount its handler and disable what we don't use; (b) mount nothing and call
+  its functions (`auth.api.*`) from routes of our own.
+- **Decision:** (b). Our routes — sign-in, sign-out, forgot and reset password, change password,
+  invitations — call Better Auth server-side and pass its cookies on. The library sits behind a
+  small interface in `packages/auth`, so the rest of the code never sees its types.
+  - **CSRF (T-11):** cookies are `HttpOnly` and `SameSite=Lax`; every state-changing request
+    must come from the dashboard's origin (and not be `Sec-Fetch-Site: cross-site`), and a
+    signed-in one must also carry a token tied to its session (`HMAC(AUTH_SECRET, session ID)`)
+    in a header a cross-site form can't set.
+  - **Rate limits (EC-I08):** in Redis, keyed by hashes (never a raw email or IP): per IP, per
+    user, and per email address for sign-in, where the fifth failure in an hour locks the address
+    for 1 minute, then 2, 4 … up to an hour. Reset emails: three an hour per address.
+  - **Sessions:** 24 hours idle, refreshed hourly; 14 days at most, however active.
+  - **Leaks:** the session token Better Auth returns for bearer clients never leaves the server;
+    request bodies are parsed only after the checks pass, and never logged.
+- **Why:** the smallest surface: nothing reachable that we haven't read, and one place where
+  every request is checked.
+- **Trade-off:** we write thin routes the library would have given us, and follow its function
+  API across upgrades.
+- **Say it like this:** "We used the auth library's functions, not its router, so our API
+  surface stayed six routes that all pass the same CSRF, origin and rate-limit checks."
+
+### D-072 · The dashboard and its API share one origin
+**Phase 4 · Accepted** · *24 Nov 2026, milestone 2.*
+
+- **Problem:** The dashboard is static files (a CDN in production) and the API is a separate
+  service. If the browser calls the API on another origin, the sign-in cookie crosses origins:
+  CORS with credentials, `SameSite` subtleties, and a CSRF story that depends on both.
+- **Options:** (a) the API on its own origin with CORS and credentials; (b) one origin: the
+  dashboard's server passes `/api` and `/socket.io` on to the api.
+- **Decision:** (b). Locally Vite's dev server proxies them; in Docker, nginx does
+  (`apps/dashboard/nginx.conf`, resolving the api per request so it can start first); in
+  production the CDN routes those paths to the api (Phase 7). Telegram and WhatsApp webhooks
+  still go to the api's own address (`APP_BASE_URL`).
+- **Why:** the cookie stays first-party and `HttpOnly`; no CORS rules to get wrong; the CSP can
+  say `connect-src 'self'`; the Origin check has one origin to compare with.
+- **Trade-off:** the dashboard's server must know where the api is, and long-lived WebSockets
+  pass through one more hop.
+- **Say it like this:** "The dashboard and its API share an origin through a reverse proxy, so
+  the session cookie never has to cross sites."
+
+### D-073 · Live updates come from the job queues' own events
+**Phase 4 · Accepted** · *24 Nov 2026, milestone 1. Changes how D-020's events reach Socket.IO.*
+
+- **Problem:** The browser should hear when a source is read or a message arrives, and those
+  happen in the worker. D-020 planned a Socket.IO emitter inside the worker. But the worker's
+  job handlers belong to all three tracks, and adding socket code there touches everyone's files.
+- **Options:** (a) emit from inside each job handler; (b) let the api listen to BullMQ's own
+  event stream (`QueueEvents`: a job became active, completed or failed) and turn those into
+  hints.
+- **Decision:** (b). Each api instance reads the stream and tells only its own sockets
+  (`io.local`), so nobody gets a hint twice. Changes the api makes itself (content added, a bot
+  updated) go through Socket.IO's Redis adapter to every instance. Events carry IDs only; the
+  browser refetches through REST, which stays the truth (D-020).
+  - The WebSocket handshake carries the session cookie, must come from the dashboard's origin
+    (EC-I07), and the server picks the rooms: the session's account, the user, the session
+    (EC-I06). Signing out, switching account and removal from the team close the socket at once
+    (EC-G10); an open socket re-checks its session every 5 minutes.
+- **Why:** the worker needs no socket code at all, and every queue — today's and the other
+  tracks' — can be relayed without touching its handler.
+- **Trade-off:** one Redis read per relayed job (to find its account), and only events that
+  pass through a queue can be relayed from the worker.
+- **Say it like this:** "The job queue already announces every job's progress, so the API turns
+  those announcements into socket hints and the workers never learn about WebSockets."
+
+### D-074 · Deleting a bot keeps its conversations until retention ends
+**Phase 4 · Accepted** · *24 Nov 2026, milestone 1. EC-Q06.*
+
+- **Problem:** People may be chatting with a bot when its owner deletes it. Their conversations
+  are the business's records (and the customers'), with their own retention period.
+- **Options:** (a) delete everything at once; (b) a `deleted_at` mark: the bot is paused and
+  hidden, its channels disconnected and its content removed, while its conversations stay until
+  retention ends.
+- **Decision:** (b). Deleting is for owners only, since it cuts off live chats. The bot's handle
+  is freed, its Telegram webhook removed (best effort, after the database says
+  "disconnected"), its tokens wiped, and its content and gap list deleted. The nightly purge
+  (milestone 3) removes the bot itself once its last conversation is gone.
+- **Why:** deleting a bot shouldn't silently delete customers' history ahead of the retention
+  the business promised them.
+- **Trade-off:** a deleted bot's row lingers, hidden, until its last conversation expires.
+- **Say it like this:** "Deleting a bot stops it at once, but its conversations follow the same
+  retention rules as everything else."
+
+### D-075 · Every "delete my data" becomes one request, and one job deletes
+**Phase 4 · Accepted** · *25 Nov 2026, milestone 3. Builds on D-018.*
+
+- **Problem:** A person can ask in three places — Telegram's `/delete_my_data`, a WhatsApp
+  message, or the business on their behalf in the dashboard — and the deleting must reach every
+  table that holds their data, including tables the other tracks are adding right now.
+- **Options:** (a) delete on the spot, inside the chat's own processing; (b) save a request,
+  then let one job do the deleting for every way of asking.
+- **Decision:** (b).
+  - **Asking:** code, not the AI, handles it (D-016). On Telegram: "Delete everything" /
+    "Cancel" buttons sharing one random nonce that works once, for 30 minutes, and only for the
+    person it was sent to (EC-N34). On WhatsApp, with no buttons: reply DELETE EVERYTHING within
+    30 minutes. Each says it can't be undone; "yes" gets one last message — "this is our last
+    message about it" — sent even after an opt-out, since it answers their own request.
+  - **Recording:** `erasure_requests` keeps only keyed hashes (HMAC with the pepper) of the
+    person's app ID and verified phone, plus counts afterwards (D-018).
+  - **Deleting:** the job deletes the contact, and `ON DELETE CASCADE` takes their
+    conversations, messages and buttons — and every other track's table that links to a contact
+    or conversation (contract 5; a test fails if a foreign key there neither cascades nor
+    clears). Their raw webhook events go too, found by their ID anywhere in the payload. Another
+    contact of the account with the same *verified* phone or email is the same person and goes
+    too, and the last message says so (EC-O03). The opt-out list keeps its hash, so a returning
+    person who had said STOP stays opted out (EC-J05).
+  - **Running:** requests are saved first; a sweep every 30 seconds turns due ones into jobs
+    (so a lost job can't lose a request, D-003), and the dashboard's are queued at once. A job
+    waits while the last message is still on its way, then deletes, then writes "erased" to the
+    audit log.
+- **Why:** one path to get right and test, whoever asks; the database's own cascade rules mean
+  a table added by another track is covered without changing this code.
+- **Trade-off:** deletion happens seconds to a minute after the request rather than instantly;
+  the promise to people is "within minutes, at most 72 hours".
+- **Say it like this:** "Every erasure request becomes one row and one idempotent job; cascading
+  foreign keys make sure tables added later are erased too, and only keyed hashes remain."
+
+### D-076 · The retention purge runs inside each account's own scope
+**Phase 4 · Accepted** · *25 Nov 2026, milestone 3.*
+
+- **Problem:** Every night, data past its retention period must go, for every account. The plan
+  gave this job the maintenance role (`replyo_ops`), which sees every account.
+- **Options:** (a) one big delete as the maintenance role; (b) a narrow database function lists
+  the accounts (IDs only), and the purge runs as the app role inside each account's RLS scope.
+- **Decision:** (b), like the reconciler's lookups. Per account, in batches of 500: conversations
+  quiet for longer than the account's retention (3, 6, 12 or 24 months; 6 at most for bots with
+  health topics), contacts with no conversation left, raw webhook events after 14 days, used or
+  expired buttons after a day, AI cost records after 12 months, old gap-list questions, and
+  deleted bots once their last conversation has gone (D-074). Then expired sessions and
+  one-time tokens. It runs at 03:30 India time.
+- **Why:** the purge can't touch another account even by mistake, and the worker needs no
+  second, more powerful database connection.
+- **Trade-off:** one transaction per batch per account, slower than one sweeping statement.
+- **Say it like this:** "Even housekeeping runs inside each tenant's row-level security scope;
+  only the list of tenants comes through a narrow function."
+
+### D-077 · Every bot gets its own privacy notice, written from what it does
+**Phase 4 · Accepted** · *25 Nov 2026, milestone 3. EC-J14.*
+
+- **Problem:** Telegram requires a privacy policy for every bot, and DPDP requires a notice.
+  Until now every bot linked to one global `PRIVACY_POLICY_URL`.
+- **Options:** (a) one generic page; (b) the owner writes their own; (c) a page per bot,
+  generated from its real settings, at `PRIVACY_POLICY_URL/<handle>`.
+- **Decision:** (c). The dashboard serves it at `/privacy/<handle>`, public and without sign-in,
+  from a public API route that finds the bot through the same narrow handle lookup as the
+  shareable link. It says who the business is, that AI answers (and whether a person can take
+  over), what is collected and why, that messages pass through an AI provider that may be
+  abroad and doesn't train on them, how long chats are kept, and how to stop or delete
+  everything. The first-contact notice, `/privacy` and the Telegram bot's description all link
+  to it; the builder shows the link to paste into @BotFather.
+- **Why:** a notice that matches what the bot really does, with no legal homework for the owner.
+- **Trade-off:** the text is ours, not a lawyer's (SECURITY.md §7 says so); owners can't yet
+  write their own.
+- **Say it like this:** "Each bot's privacy notice is generated from its actual configuration,
+  so it can't drift from what the bot does."

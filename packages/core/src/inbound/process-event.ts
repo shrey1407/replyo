@@ -5,6 +5,15 @@ import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { complianceIntent } from '../compliance.js';
 import { hasConsent } from '../consent.js';
 import { queueReply } from '../outbound/queue.js';
+import {
+  askToErase,
+  confirmErasure,
+  confirmErasureByKeyword,
+  honourStoredOptOut,
+  takeEraseButton,
+  type ChatErasureContext,
+} from '../privacy/chat.js';
+import { botPrivacyUrl } from '../privacy/page.js';
 import { telegramTokenContext } from '../telegram/connect.js';
 import * as texts from '../texts.js';
 
@@ -57,7 +66,7 @@ export interface ProcessEventResult {
   aiTurns: AiTurnRequest[];
 }
 
-const BUTTON_DATA = /^v1:(consent|handoff):([A-Za-z0-9_-]{22,43})$/;
+const BUTTON_DATA = /^v1:(consent|handoff|erase|keep):([A-Za-z0-9_-]{22,43})$/;
 const CONSENT_PROMPT_EVERY_MS = 24 * 3_600_000;
 const BUTTON_LIFETIME_MS = 24 * 3_600_000;
 const DEEP_LINK_PAYLOAD = /^[A-Za-z0-9_-]{1,64}$/;
@@ -134,6 +143,7 @@ export async function processEvent(
         bot: {
           id: bots.id,
           name: bots.name,
+          handle: bots.handle,
           skills: bots.skills,
           fallbackContact: bots.fallbackContact,
         },
@@ -156,7 +166,8 @@ export async function processEvent(
       handoff: channel.bot.skills.handoff === true,
       fallbackContact: channel.bot.fallbackContact,
       retentionMonths: Number.isInteger(retention) && retention > 0 ? retention : 12,
-      privacyUrl: deps.privacyUrl,
+      // Each bot's own privacy page (EC-J14).
+      privacyUrl: botPrivacyUrl(deps.privacyUrl, channel.bot.handle),
       sends: [],
       aiTurns: [],
       afterCommit: [],
@@ -241,7 +252,7 @@ async function handle(ctx: Context, event: AnyEvent, deps: ProcessEventDependenc
       return updated.length > 0;
     }
     case 'button_tap':
-      return handleButton(ctx, event);
+      return handleButton(ctx, event, deps);
     case 'membership':
       return handleMembership(ctx, event);
     case 'ignored':
@@ -305,7 +316,10 @@ async function upsertConversation(
 }
 
 async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessEventDependencies) {
-  const contact = await upsertContact(ctx, event);
+  const contact = await honourStoredOptOut(ctx.tx, await upsertContact(ctx, event), {
+    pepper: deps.pepper,
+    channelType: ctx.channelType,
+  });
   const conversation = await upsertConversation(ctx, contact, event);
 
   const [stored] = await ctx.tx
@@ -406,8 +420,23 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       await reply(texts.handoffText(lang, ctx.business), 'command');
       return true;
     case 'privacy':
-      await reply(texts.privacyText(lang, ctx.business, deps.privacyUrl), 'command');
+      await reply(texts.privacyText(lang, ctx.business, ctx.privacyUrl), 'command');
       return true;
+    case 'delete_my_data':
+      // Telegram's /delete_my_data or a WhatsApp keyword: ask first (SECURITY.md §7.3).
+      await askToErase(erasureChat(ctx, deps, conversation.id, event.threadId), contact, lang);
+      return true;
+    case 'delete_confirm':
+      if (
+        await confirmErasureByKeyword(
+          erasureChat(ctx, deps, conversation.id, event.threadId),
+          contact,
+          lang,
+        )
+      ) {
+        return true;
+      }
+      break; // nothing was asked: an ordinary message
     default:
       if (event.command) {
         await reply(texts.helpText(lang, ctx.business, ctx.handoff), 'command'); // unknown command
@@ -521,7 +550,11 @@ async function optIn(ctx: Context, contact: Contact, deps: ProcessEventDependenc
     );
 }
 
-async function handleButton(ctx: Context, event: Extract<InboundEvent, { type: 'button_tap' }>) {
+async function handleButton(
+  ctx: Context,
+  event: Extract<InboundEvent, { type: 'button_tap' }>,
+  deps: ProcessEventDependencies,
+) {
   let toast: string | undefined = texts.BUTTON_EXPIRED;
   const answer = () => {
     const text = toast;
@@ -534,6 +567,12 @@ async function handleButton(ctx: Context, event: Extract<InboundEvent, { type: '
     return false;
   }
   const [, action, nonce] = match;
+  if (action === 'erase' || action === 'keep') {
+    const handled = await handleEraseButton(ctx, event, action, nonce!, deps);
+    if (handled) toast = undefined;
+    answer();
+    return handled;
+  }
   // A real, unused, unexpired button that belongs to the customer who tapped it (EC-N34).
   const [pending] = await ctx.tx
     .select({ id: pendingActions.id, contact: contacts })
@@ -757,4 +796,58 @@ async function runAfterCommit(
   } catch (err) {
     deps.logger.warn({ err }, 'telegram follow-up failed');
   }
+}
+
+/** The two-way bridge from an event's context to the erasure chat flow (privacy/chat.ts). */
+function erasureChat(
+  ctx: Context,
+  deps: ProcessEventDependencies,
+  conversationId: string,
+  threadId?: number,
+): ChatErasureContext {
+  return {
+    tx: ctx.tx,
+    tenantId: ctx.tenantId,
+    channelType: ctx.channelType,
+    business: ctx.business,
+    pepper: deps.pepper,
+    reply: (text, buttons) =>
+      queueReply(ctx.tx, {
+        tenantId: ctx.tenantId,
+        conversationId,
+        channelId: ctx.channelId,
+        text,
+        // Sent even to someone who opted out: it answers their own request.
+        purpose: 'compliance',
+        buttons,
+        threadId,
+        sourceEventId: ctx.eventId,
+      }).then((id) => void ctx.sends.push(id)),
+  };
+}
+
+/** "Delete everything" or "Cancel" under the erasure question (EC-J04, EC-N34). */
+async function handleEraseButton(
+  ctx: Context,
+  event: Extract<InboundEvent, { type: 'button_tap' }>,
+  verb: 'erase' | 'keep',
+  nonce: string,
+  deps: ProcessEventDependencies,
+): Promise<boolean> {
+  const contact = await takeEraseButton(ctx.tx, {
+    nonce,
+    channelId: ctx.channelId,
+    senderExternalId: event.sender.externalId,
+  });
+  if (!contact) return false;
+  const [conversation] = await ctx.tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(eq(conversations.contactId, contact.id));
+  if (!conversation) return false;
+  const chat = erasureChat(ctx, deps, conversation.id);
+  const lang = texts.languageOf(contact.languageCode);
+  if (verb === 'keep') await chat.reply(texts.eraseCancelled(lang));
+  else await confirmErasure(chat, contact, lang);
+  return true;
 }

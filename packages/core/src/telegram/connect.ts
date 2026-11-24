@@ -4,6 +4,7 @@ import { isUniqueViolation, schema, withTenant, type Db } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { getBot } from '../bots.js';
+import { botPrivacyUrl } from '../privacy/page.js';
 import { botCommands, botDescription } from '../texts.js';
 
 const { channels, conversations, telegramBots } = schema;
@@ -39,6 +40,7 @@ export interface ConnectTelegramOptions {
   transport: 'polling' | 'webhook';
   /** The api's public base URL (webhook mode only). */
   webhookBaseUrl?: string;
+  /** PRIVACY_POLICY_URL: the bot's own page is this plus its handle (EC-J14). */
   privacyUrl: string;
 }
 
@@ -109,7 +111,7 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
   const secret = transport === 'webhook' ? randomToken(32) : null;
 
   // 1. Save the bot, paused.
-  let saved: { channelId: string; business: string; handoff: boolean };
+  let saved: { channelId: string; business: string; handle: string; handoff: boolean };
   try {
     saved = await withTenant(db, tenantId, async (tx) => {
       const bot = await getBot(tx, botId);
@@ -192,7 +194,12 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
       } else {
         await tx.insert(telegramBots).values({ ...fields, tenantId, channelId, botUserId: me.id });
       }
-      return { channelId, business: bot.name, handoff: bot.skills.handoff === true };
+      return {
+        channelId,
+        business: bot.name,
+        handle: bot.handle,
+        handoff: bot.skills.handoff === true,
+      };
     });
   } catch (err) {
     if (isUniqueViolation(err, 'telegram_bots_bot_user_id_key')) {
@@ -224,7 +231,11 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
     }
     await client.setMyCommands(botCommands('en', saved.handoff));
     await client.setMyCommands(botCommands('hi', saved.handoff), 'hi');
-    const description = botDescription(saved.business, privacyUrl, saved.handoff);
+    const description = botDescription(
+      saved.business,
+      botPrivacyUrl(privacyUrl, saved.handle),
+      saved.handoff,
+    );
     await client.setMyDescription(description.long);
     await client.setMyShortDescription(description.short);
   } catch (err) {

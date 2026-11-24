@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ConfigError,
+  DEV_AUTH_SECRET,
+  DEV_IDENTITY_HASH_PEPPER,
+  loadDashboardConfig,
+  loadMailConfig,
+} from '../src/index.js';
+
+const local = {
+  NODE_ENV: 'development',
+  APP_ENV: 'local',
+  APP_BASE_URL: 'http://localhost:3000',
+  DASHBOARD_ORIGINS: 'http://localhost:5173',
+  DASHBOARD_URL: 'http://localhost:5173',
+  AUTH_SECRET: DEV_AUTH_SECRET,
+  SMTP_URL: 'smtp://127.0.0.1:1025',
+  IDENTITY_HASH_PEPPER: DEV_IDENTITY_HASH_PEPPER,
+  PRIVACY_POLICY_URL: 'http://localhost:5173/privacy',
+  ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 3).toString('base64')}`,
+};
+
+const production = {
+  ...local,
+  NODE_ENV: 'production',
+  APP_ENV: 'production',
+  APP_BASE_URL: 'https://api.replyo.example',
+  DASHBOARD_ORIGINS: 'https://app.replyo.example',
+  DASHBOARD_URL: 'https://app.replyo.example',
+  AUTH_SECRET: 'a-real-secret-0123456789-0123456789-xyz',
+  SMTP_URL: 'smtps://email-smtp.ap-south-1.amazonaws.com:465',
+  IDENTITY_HASH_PEPPER: 'a-real-pepper-0123456789-0123456789-xyz',
+  PRIVACY_POLICY_URL: 'https://app.replyo.example/privacy',
+  ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 9).toString('base64')}`,
+};
+
+const problems = (load: () => unknown) => {
+  try {
+    load();
+  } catch (err) {
+    if (err instanceof ConfigError) return err.problems.join('\n');
+    throw err;
+  }
+  return '';
+};
+
+describe('dashboard settings', () => {
+  it('works locally with the public development values, with sensible defaults', () => {
+    const config = loadDashboardConfig(local);
+    expect(config.EMAIL_FROM).toBe('Replyo <no-reply@replyo.local>');
+    expect(config.DASHBOARD_REDIS_PREFIX).toBe('replyo');
+    expect(config.TELEGRAM_TRANSPORT).toBe('webhook');
+  });
+
+  it('refuses the development secret and http links in production', () => {
+    expect(problems(() => loadDashboardConfig(production))).toBe('');
+    expect(
+      problems(() => loadDashboardConfig({ ...production, AUTH_SECRET: DEV_AUTH_SECRET })),
+    ).toMatch(/AUTH_SECRET is the public development value/);
+    expect(
+      problems(() =>
+        loadDashboardConfig({ ...production, DASHBOARD_URL: 'http://app.replyo.example' }),
+      ),
+    ).toMatch(/DASHBOARD_URL must be https/);
+  });
+
+  it('names every problem without echoing a value', () => {
+    const text = problems(() =>
+      loadDashboardConfig({
+        ...local,
+        AUTH_SECRET: 'short',
+        SMTP_URL: 'http://mail',
+        DASHBOARD_REDIS_PREFIX: 'BAD PREFIX',
+      }),
+    );
+    expect(text).toMatch(/AUTH_SECRET must be at least 32 characters/);
+    expect(text).toMatch(/SMTP_URL must be a valid smtp:\/\//);
+    expect(text).toMatch(/DASHBOARD_REDIS_PREFIX/);
+    expect(text).not.toContain('short');
+  });
+
+  it('gives the command line only what email needs', () => {
+    const mail = loadMailConfig({
+      NODE_ENV: 'development',
+      APP_ENV: 'local',
+      SMTP_URL: 'smtp://mailpit:1025',
+      DASHBOARD_URL: 'http://localhost:5173',
+    });
+    expect(mail.DASHBOARD_URL).toBe('http://localhost:5173');
+  });
+});

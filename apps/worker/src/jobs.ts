@@ -34,6 +34,7 @@ import {
 import { DelayedError, Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
+import { startPrivacyJobs } from './privacy.js';
 
 export interface JobWorkers {
   close(): Promise<void>;
@@ -230,6 +231,15 @@ export function startJobWorkers(options: {
       )
     : undefined;
 
+  // Privacy (Phase 4): erasure requests and the nightly retention purge (privacy.ts).
+  const privacy = startPrivacyJobs({
+    connection,
+    prefix,
+    db: core.db,
+    pool: options.maintenance?.pool,
+    logger,
+  });
+
   for (const [name, worker] of [
     ['events', events],
     ['ai', ai],
@@ -252,6 +262,7 @@ export function startJobWorkers(options: {
         outbound.close(),
         ingest.close(),
         maintenance?.close(),
+        privacy.close(),
       ]);
     },
   };

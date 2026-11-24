@@ -1,20 +1,69 @@
-/** Placeholder until Phase 3 builds the real dashboard (inbox, knowledge, analytics, settings). */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createBrowserRouter } from 'react-router';
+import { RouterProvider } from 'react-router/dom';
+import { ApiError } from './api';
+import { AccountPage, Audit, Costs, Team } from './pages/account';
+import { ChooseAccount, ForgotPassword, Invite, ResetPassword, SignIn } from './pages/auth';
+import { BotLayout } from './pages/bot';
+import { Content } from './pages/bot-content';
+import { Gaps } from './pages/bot-gaps';
+import { Publish } from './pages/bot-publish';
+import { Settings } from './pages/bot-settings';
+import { Bots, NewBot } from './pages/bots';
+import { Conversations } from './pages/conversations';
+import { Layout, NotFound } from './pages/layout';
+import { PrivacyPage } from './pages/privacy';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // "No" answers (not found, not allowed) are final; network blips get one more try.
+      retry: (count, err) =>
+        !(err instanceof ApiError && err.status > 0 && err.status < 500) && count < 1,
+      staleTime: 5_000,
+    },
+  },
+});
+
+const router = createBrowserRouter([
+  { path: '/sign-in', element: <SignIn /> },
+  { path: '/forgot-password', element: <ForgotPassword /> },
+  { path: '/reset-password', element: <ResetPassword /> },
+  { path: '/invite', element: <Invite /> },
+  // Public: each bot's privacy notice (no sign-in).
+  { path: '/privacy/:handle', element: <PrivacyPage /> },
+  {
+    path: '/',
+    element: <Layout />,
+    children: [
+      { index: true, element: <Bots /> },
+      { path: 'choose-account', element: <ChooseAccount /> },
+      { path: 'bots/new', element: <NewBot /> },
+      {
+        path: 'bots/:botId',
+        element: <BotLayout />,
+        children: [
+          { index: true, element: <Content /> },
+          { path: 'settings', element: <Settings /> },
+          { path: 'publish', element: <Publish /> },
+          { path: 'gaps', element: <Gaps /> },
+        ],
+      },
+      { path: 'conversations', element: <Conversations /> },
+      { path: 'conversations/:conversationId', element: <Conversations /> },
+      { path: 'costs', element: <Costs /> },
+      { path: 'team', element: <Team /> },
+      { path: 'account', element: <AccountPage /> },
+      { path: 'audit', element: <Audit /> },
+    ],
+  },
+  { path: '*', element: <NotFound /> },
+]);
+
 export function App() {
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        maxWidth: 640,
-        margin: '4rem auto',
-        padding: '0 1rem',
-        lineHeight: 1.5,
-      }}
-    >
-      <h1>Replyo</h1>
-      <p>
-        <strong>Every customer, answered.</strong>
-      </p>
-      <p>The dashboard arrives in Phase 3: inbox, knowledge base, analytics and settings.</p>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   );
 }
