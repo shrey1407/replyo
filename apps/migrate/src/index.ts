@@ -404,6 +404,15 @@ try {
             // The same tools as a chat; tools that act for a customer say there's none here.
             tools: createToolbox({ plugins }),
           }),
+          skillServices: () => ({
+            ...(config.ENCRYPTION_KEYS
+              ? { keyring: createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS)) }
+              : {}),
+            ...(config.IDENTITY_HASH_PEPPER ? { pepper: config.IDENTITY_HASH_PEPPER } : {}),
+            ...(config.SHOPIFY_API_BASE_URL
+              ? { shopify: { baseUrl: (shop: string) => `${config.SHOPIFY_API_BASE_URL}/${shop}` } }
+              : {}),
+          }),
         });
       }
   }

@@ -1,0 +1,4 @@
+Order Number,Phone,Email,Status,Tracking URL,Courier,Expected Delivery,Items,Order Date
+#1042,+91 98765 43210,asha@example.in,Shipped,https://track.example/AWB1042,Delhivery,2026-11-28,Blue cotton kurta,2026-11-20
+#1043,+91 98111 11111,ravi@example.in,Packed,,,,Cotton t-shirt,2026-11-21
+#1044,+91 98765 43210,asha@example.in,COD pending,,,,Red dupatta,2026-11-22

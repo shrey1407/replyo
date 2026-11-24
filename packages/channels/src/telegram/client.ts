@@ -30,12 +30,20 @@ export interface InlineButton {
   callback_data: string;
 }
 
+/**
+ * The keyboard under the typing field (Phase 5): one "Share my phone number" button that sends
+ * the account's own number (request_contact, D-036), or the instruction to remove it.
+ */
+export type ReplyKeyboard = { requestPhone: string } | { remove: true };
+
 export interface SendMessageParams {
   chatId: string;
   text: string;
   parseMode?: 'HTML';
   threadId?: number;
   buttons?: InlineButton[][];
+  /** Ignored when there are inline buttons: a message carries one keyboard. */
+  replyKeyboard?: ReplyKeyboard;
 }
 
 export interface TelegramApi {
@@ -177,14 +185,24 @@ export function createTelegramClient({
 
     getWebhookInfo: () => call<WebhookInfo>('getWebhookInfo', {}),
 
-    sendMessage: ({ chatId, text, parseMode, threadId, buttons }) =>
+    sendMessage: ({ chatId, text, parseMode, threadId, buttons, replyKeyboard }) =>
       call<SentMessage>('sendMessage', {
         chat_id: chatId,
         text,
         parse_mode: parseMode,
         message_thread_id: threadId,
         link_preview_options: { is_disabled: true },
-        reply_markup: buttons ? { inline_keyboard: buttons } : undefined,
+        reply_markup: buttons
+          ? { inline_keyboard: buttons }
+          : replyKeyboard && 'remove' in replyKeyboard
+            ? { remove_keyboard: true }
+            : replyKeyboard
+              ? {
+                  keyboard: [[{ text: replyKeyboard.requestPhone, request_contact: true }]],
+                  resize_keyboard: true,
+                  one_time_keyboard: true,
+                }
+              : undefined,
       }),
 
     answerCallbackQuery: async (callbackQueryId, text) => {

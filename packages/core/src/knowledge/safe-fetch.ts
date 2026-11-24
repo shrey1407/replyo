@@ -46,6 +46,10 @@ export interface SafeFetchOptions {
   timeoutMs: number;
   maxRedirects?: number;
   accept?: string;
+  /** Extra request headers (a business's own order API needs its signature, Phase 5). */
+  headers?: Record<string, string>;
+  /** Also stops the request, e.g. at a tool's time limit. */
+  signal?: AbortSignal;
 }
 
 export type SafeFetcher = (url: string, options: SafeFetchOptions) => Promise<SafeResponse>;
@@ -184,6 +188,7 @@ export function createSafeFetcher(config: SafeFetcherConfig = {}): SafeFetcher {
             'user-agent': userAgent,
             accept: options.accept ?? 'text/html,application/xhtml+xml,text/plain;q=0.8,*/*;q=0.1',
             'accept-encoding': 'gzip, deflate, br',
+            ...options.headers,
           },
           // Pinned: connect to exactly the address that was checked.
           lookup: (_hostname, lookupOptions, callback) => {
@@ -261,7 +266,8 @@ export function createSafeFetcher(config: SafeFetcherConfig = {}): SafeFetcher {
   }
 
   return async (raw, options) => {
-    const signal = AbortSignal.timeout(options.timeoutMs);
+    const timeout = AbortSignal.timeout(options.timeoutMs);
+    const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
     let next = raw;
     for (let hop = 0; hop <= (options.maxRedirects ?? 5); hop += 1) {
       const target = await vet(next); // every hop is checked again (EC-E02)

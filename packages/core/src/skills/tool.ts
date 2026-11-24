@@ -1,7 +1,9 @@
+import type { Keyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
 import type { ToolContext, ToolDefinition } from '@replyo/plugin-api';
 import type { z } from 'zod';
 import type { VerifiedIdentity } from '../identity.js';
+import type { SafeFetcher } from '../knowledge/safe-fetch.js';
 import type { SkillSettings } from './settings.js';
 
 /**
@@ -41,8 +43,19 @@ export interface ToolChat {
   language: 'en' | 'hi';
 }
 
-/** Outside services built-in tools reach (order connectors, Phase 5 milestone 2). */
-export type ToolServices = Record<string, unknown>;
+/** What built-in tools reach beyond the database: order sources and their secrets. */
+export interface ToolServices {
+  /** Opens order sources' secrets (D-044). */
+  keyring?: Keyring;
+  /** IDENTITY_HASH_PEPPER: imported orders are matched by keyed hashes (D-083). */
+  pepper?: string;
+  /** For businesses' own order APIs: public addresses only (T-38). */
+  fetcher?: SafeFetcher;
+  /** Where Shopify stores live: https://<shop> unless a test says otherwise. */
+  shopify?: { baseUrl?: (shop: string) => string; apiVersion?: string };
+  /** Local development and tests only: an order API on plain http (the sample store). */
+  allowHttpOrderApi?: boolean;
+}
 
 export interface CoreToolContext extends ToolContext {
   db: Db;

@@ -140,8 +140,9 @@ function lastUserIndex(messages: LlmMessage[]): number {
 const CONTACT_CARD = /^\[(?:contact card|shared contact)\]/i;
 const ORDER_NUMBER =
   /(?:\border\b|\bord\b|#)\s*(?:no\.?|number|num|id)?\s*[:#-]?\s*([A-Za-z]{0,4}-?\d{3,12})\b/i;
-const ORDER_WORDS =
-  /\b(?:orders?|parcel|package|delivery|shipment|shipped|dispatch(?:ed)?|courier)\b/i;
+/** "where is my order?", "mera order kab aayega?", "track my parcel" — not "cash on delivery?". */
+const MY_ORDER =
+  /\b(?:my|mera|meri|mere)\s+(?:orders?|parcel|package|shipment)\b|\b(?:where(?:'s| is)?|track|status of)\s+(?:my\s+)?(?:order|parcel|package)\b/i;
 const PINCODE = /\b([1-9]\d{5})\b/;
 const DELIVERY_WORDS = /\b(?:deliver(?:y|ies)?|pin ?code|ship(?:ping)?|courier)\b/i;
 const HOURS_WORDS =
@@ -179,7 +180,7 @@ function mockToolCalls(request: LlmRequest): MockToolCall[] | undefined {
     const found = call('check_delivery_pincode', { pincode });
     if (found) return found;
   }
-  if (ORDER_WORDS.test(text)) {
+  if (MY_ORDER.test(text)) {
     const found = call('list_my_recent_orders', {});
     if (found) return found;
   }

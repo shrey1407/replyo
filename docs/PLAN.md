@@ -642,7 +642,17 @@ asks for their name and phone with a clear consent line, saves the lead and emai
   a delivery pin-code check without touching the core (D-081). `handoff_to_human`,
   `get_store_hours` (time zones, overnight hours, holidays, special days) and
   `create_support_ticket`. Command line: `hours`, `hours:set`, `hours:clear`, `tickets`.
-- **Milestone 2 — orders and products:** next.
+- **Milestone 2 — orders and products: built 24 Nov 2026.** `get_order_status` and
+  `list_my_recent_orders` find only the verified customer's orders, with the same "not found"
+  for someone else's order and a missing one, 5 lookups an hour. On Telegram, "where's my
+  order?" → one tap on "Share my phone number" (only your own contact card counts) → the
+  order (D-082). Three sources: an order CSV (customers kept as keyed hashes, D-083), Shopify
+  (tested against a fake Shopify; a Dev Dashboard app's client credentials or an older custom
+  app's token) and "your own API" (signed requests, D-085), with a sample store that answers
+  "where's my order?" end to end. A products CSV and `search_products` (prices in paise,
+  D-084). Command line: `orders`, `orders:connect`, `orders:disconnect`, `orders:import`,
+  `products`, `products:import`; `scripts/connect-shopify.sh` asks for Shopify credentials
+  hidden.
 - **Milestone 3 — handoff triggers and lead capture:** after that.
 - *Not this round:* every screen (team inbox, leads list, composer, browser notifications,
   photos in the inbox) — after Phase 4's dashboard.

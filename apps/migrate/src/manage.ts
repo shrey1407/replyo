@@ -24,6 +24,7 @@ import {
   type AnswerDependencies,
   type BotTemplate,
   type Source,
+  type ToolServices,
 } from '@replyo/core';
 import { DEMO_TENANTS, withTenant, type Db } from '@replyo/db';
 import { createProducerConnection, createQueues, enqueueIngest } from '@replyo/queue';
@@ -94,6 +95,8 @@ export interface ManageContext {
   stdin?: () => Promise<Buffer>;
   /** The AI, for `ask`; made only when needed. */
   answerDependencies?: (db: Db) => AnswerDependencies;
+  /** Keys, pepper and Shopify's address, for the skills' commands (skills.ts). */
+  skillServices?: () => ToolServices;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

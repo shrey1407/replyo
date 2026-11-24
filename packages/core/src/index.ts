@@ -223,4 +223,72 @@ export {
 } from './skills/toolbox.js';
 export { BUILT_IN_TOOLS } from './skills/tools/index.js';
 export { ANSWER_BUDGET_MS, TOOL_ROUNDS } from './ai/answer.js';
-export { DEMO_HOURS, seedDemoSkills } from './skills/demo.js';
+export { DEMO_HOURS, DEMO_PRODUCTS_CSV, seedDemoSkills } from './skills/demo.js';
+export { isCallablePhone, normalizeEmail, normalizePhone } from './skills/contact-details.js';
+export {
+  CsvError,
+  decodeSpreadsheet,
+  formatRupees,
+  parsePricePaise,
+  parseSheetDate,
+  readCsvTable,
+} from './skills/csv-table.js';
+export {
+  belongsTo,
+  emailHash,
+  orderNumberKeys,
+  orderView,
+  ORDER_STATES,
+  OrderSourceAuthError,
+  phoneHash,
+  sameOrderNumber,
+  stateFromText,
+  type OrderNumber,
+  type OrderRecord,
+  type OrderSource,
+  type OrderState,
+  type PaymentState,
+} from './skills/orders/model.js';
+export {
+  connectOrderSource,
+  disconnectOrderSource,
+  openOrderSource,
+  OrderConnectError,
+  orderSecretContext,
+  orderSourceStatus,
+  type ConnectedOrderSource,
+  type ConnectOrderSourceInput,
+  type OrderConnectErrorCode,
+  type OrderSourceStatus,
+} from './skills/orders/connector.js';
+export {
+  importOrderCsv,
+  ORDER_CSV_LIMITS,
+  parseOrderCsv,
+  type OrderImportResult,
+} from './skills/orders/csv.js';
+export {
+  ownApiOrderSource,
+  OwnApiError,
+  SIGNATURE_HEADER,
+  signOrderRequest,
+  TIMESTAMP_HEADER,
+} from './skills/orders/own-api.js';
+export {
+  SHOP_DOMAIN,
+  SHOPIFY_API_VERSION,
+  SHOPIFY_QUERIES,
+  shopifyOrderSource,
+  type ShopifyCredentials,
+} from './skills/orders/shopify.js';
+export { RECENT_ORDER_DAYS, SHARED_PHONE_DAYS } from './skills/orders/tools.js';
+export {
+  importProductCsv,
+  listProducts,
+  parseProductCsv,
+  PRODUCT_CSV_LIMITS,
+  searchProducts,
+  type ProductImportResult,
+  type ProductMatch,
+} from './skills/products.js';
+export { recordSharedPhone } from './skills/share-phone.js';

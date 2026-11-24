@@ -123,6 +123,10 @@ services:
       DEV_TELEGRAM_BOT_TOKENS: ${DEV_TELEGRAM_BOT_TOKENS:-}
       # Queues the reading of content added with `pnpm replyo content:…`.
       REDIS_URL: redis://redis:6379
+      # Phase 5: `pnpm replyo orders:import` keeps customers only as keyed hashes (D-083), with
+      # the worker's pepper; Shopify is the real one unless .env points at the fake.
+      IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER:-replyo-dev-only-pepper-do-not-use-in-production}
+      SHOPIFY_API_BASE_URL: ${SHOPIFY_API_BASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -183,6 +187,8 @@ services:
       IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER:-replyo-dev-only-pepper-do-not-use-in-production}
       <<: [*secrets-env, *telegram-env, *llm-env]
       AI_REPLY_DEBOUNCE_MS: ${AI_REPLY_DEBOUNCE_MS:-2500}
+      # Phase 5: the real Shopify unless .env points at the fake (http://mock-channels:4010/shopify).
+      SHOPIFY_API_BASE_URL: ${SHOPIFY_API_BASE_URL:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

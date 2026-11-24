@@ -216,6 +216,73 @@ pnpm replyo tickets demo-store
 
 `pnpm replyo ask demo-store "are you open on sunday?"` shows which tools an answer used.
 
+### Orders: "where's my order?"
+
+Order tools only ever show the person chatting their own orders: the WhatsApp sender's number,
+the phone a Telegram customer shares with **one tap** on "Share my phone number", or the user
+the owner's site vouches for on the web. Never a number someone types
+([D-015](docs/DECISIONS.md), [D-082](docs/DECISIONS.md)). An account reads its orders from one
+of three places:
+
+- **An order CSV.** Try it on Telegram: copy
+  [test/fixtures/skills/orders.csv](test/fixtures/skills/orders.csv), put your own Telegram
+  phone number on an order, then:
+
+  ```bash
+  pnpm replyo orders:import demo-store ./orders.csv
+  ```
+
+  Ask the bot "where is my order?", tap **Share my phone number**, and it answers with your
+  order. Customers are kept only as keyed hashes of their phone and email
+  ([D-083](docs/DECISIONS.md)); orders never go into the search index.
+
+- **Shopify.** Create an app for your store in Shopify's Dev Dashboard with `read_orders`,
+  `read_customers` and access to customers' phone and email (an older custom app's
+  `shpat_…` token works too), install it, then:
+
+  ```bash
+  bash scripts/connect-shopify.sh demo-store your-store.myshopify.com
+  ```
+
+  It asks for the credentials hidden, checks them with Shopify and stores them encrypted.
+  Shopify lets apps read the last 60 days of orders.
+
+- **Your own API.** Expose `GET <base>/orders/<number>` → `{"order": {...}}` (or 404) and
+  `GET <base>/orders?phone=&email=&customer_id=&since=` → `{"orders": [...]}`, then:
+
+  ```bash
+  pnpm replyo orders:connect demo-store --api https://your-shop.example/replyo
+  ```
+
+  Replyo prints a signing secret once. Check it on every request (Node shown; any language
+  works):
+
+  ```js
+  const body = createHash('sha256').update(rawBody ?? '').digest('hex');
+  const signed = `v1:${req.headers['x-replyo-timestamp']}:${req.method}:${req.originalUrl}:${body}`;
+  const expected = 'v1=' + createHmac('sha256', SECRET).update(signed).digest('hex');
+  // Refuse if the signature differs (timingSafeEqual) or the timestamp is 5+ minutes off.
+  ```
+
+  An order has `number`, `status`, `phone`/`email`/`customer_id` (to match the customer), and
+  optionally `tracking_url`, `carrier`, `eta`, `items` and `placed_at`. Replyo re-checks every
+  answer: the number asked for, and the customer ([D-085](docs/DECISIONS.md)). The sample
+  store in [apps/mock-channels](apps/mock-channels/src/sample-store.ts) is a complete example.
+
+`pnpm replyo orders demo-store` shows where an account's orders come from, and whether it works.
+
+### Products
+
+```bash
+pnpm replyo products:import demo-store ./products.csv
+```
+
+Columns are found by their usual names (Name, SKU, Price, Stock, URL, Description; a Shopify
+product export works as is); prices like "₹1,299.00" are kept in paise, and bad rows are reported
+by row number. The bot's `search_products` tool then answers "any kurtas under ₹1,500?" with
+prices from these rows, never from text ([D-084](docs/DECISIONS.md)). The demo store comes with
+a small catalog; see `pnpm replyo products demo-store`.
+
 **Plugins** add tools without editing the core ([D-081](docs/DECISIONS.md)): see
 [plugins/README.md](plugins/README.md) and the sample, `plugins/delivery-pincode`, which
 answers "do you deliver to 560001?".

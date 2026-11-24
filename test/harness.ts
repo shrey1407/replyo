@@ -20,6 +20,7 @@ import {
   type ProcessEventResult,
   type SendDependencies,
   type ProcessEventDependencies,
+  type ToolServices,
 } from '../packages/core/src/index.js';
 import { createLocalKeyring, randomToken } from '../packages/crypto/src/index.js';
 import type { WhatsAppInboundInput } from '../apps/mock-channels/src/whatsapp-fake.js';
@@ -97,6 +98,22 @@ export interface WhatsAppTestBusiness {
   query<T>(work: Parameters<typeof withTenant<T>>[2]): Promise<T>;
 }
 
+/** What order tools reach in tests: the fakes, with the same keys and pepper as the harness. */
+export function skillServices(
+  fakes: FakeTelegramServer,
+  keyring: ReturnType<typeof createLocalKeyring>,
+  pepper: string,
+): ToolServices {
+  const port = Number(new URL(fakes.root).port);
+  return {
+    keyring,
+    pepper,
+    fetcher: createSafeFetcher({ allowAddress: (a) => a === '127.0.0.1', allowPorts: [port] }),
+    shopify: { baseUrl: (shop) => `${fakes.root}/shopify/${shop}` },
+    allowHttpOrderApi: true,
+  };
+}
+
 export async function createHarness(): Promise<Harness> {
   const telegram = await startFakeTelegram();
   const pool = createPool(testUrls.app, {
@@ -106,11 +123,13 @@ export async function createHarness(): Promise<Harness> {
   });
   const db = createDb(pool);
   const llm = new MockLlmProvider();
+  const keyring = createLocalKeyring(new Map([[1, randomBytes(32)]]));
+  const pepper = 'test-pepper-0123456789-0123456789-abc';
   const deps: HarnessDependencies = {
     db,
-    keyring: createLocalKeyring(new Map([[1, randomBytes(32)]])),
+    keyring,
     telegramBaseUrl: telegram.baseUrl,
-    pepper: 'test-pepper-0123456789-0123456789-abc',
+    pepper,
     privacyUrl: 'https://replyo.example/privacy',
     whatsapp: { graphBaseUrl: telegram.graphBaseUrl, apiVersion: 'v27.0' },
     llm,
@@ -118,8 +137,12 @@ export async function createHarness(): Promise<Harness> {
     embedding: { model: 'text-embedding-3-small', dimensions: 1536, timeoutMs: 5_000 },
     // Refuses private addresses, as in production; tests that crawl a local site pass their own.
     fetcher: createSafeFetcher(),
-    // Replyo's own tools (Phase 5); tests that need plugins or services set their own.
-    tools: createToolbox({ logger: quietLogger }),
+    // Replyo's own tools (Phase 5), with order sources: the fake Shopify, and the sample store's
+    // own API on plain http at 127.0.0.1 (allowed here only). Tests needing plugins set their own.
+    tools: createToolbox({
+      logger: quietLogger,
+      services: skillServices(telegram, keyring, pepper),
+    }),
     logger: quietLogger,
   };
 

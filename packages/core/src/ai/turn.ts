@@ -20,7 +20,7 @@ import { botProfile, type BotSkills } from '../bots.js';
 import { hasConsent } from '../consent.js';
 import { verifiedIdentityOf } from '../identity.js';
 import { recordGap } from '../knowledge/gaps.js';
-import { queueReply } from '../outbound/queue.js';
+import { queueReply, type QueueReplyInput } from '../outbound/queue.js';
 import * as texts from '../texts.js';
 import {
   composeAnswer,
@@ -442,11 +442,14 @@ export async function runAiTurn(
       return discard('human_took_over');
     }
 
+    // The customer just shared their phone (D-036): the button goes away with our next reply.
+    const sharedPhone = p.pending.some((m) => m.kind === 'contact');
     const reply = (
       text: string,
       author: 'ai' | 'system',
       purpose: 'conversation' | 'command',
       sources?: AnswerOutcome['sources'],
+      replyKeyboard?: QueueReplyInput['replyKeyboard'],
     ) =>
       queueReply(tx, {
         tenantId,
@@ -457,7 +460,13 @@ export async function runAiTurn(
         purpose,
         threadId,
         ...(sources && sources.length > 0 ? { sources } : {}),
+        ...(replyKeyboard
+          ? { replyKeyboard }
+          : sharedPhone && p.channelType === 'telegram'
+            ? { replyKeyboard: { remove: true as const } }
+            : {}),
       });
+    const lang: texts.Lang = answer?.understanding?.language === 'hi' ? 'hi' : p.lang;
 
     let result: AiTurnResult;
     if (!llmDecision) {
@@ -495,6 +504,20 @@ export async function runAiTurn(
       const id = await reply(texts.handoffText(p.lang, p.bot.name), 'system', 'command');
       await settle(tx, pendingIds, 'answered');
       result = { status: 'handoff', sends: [id] };
+    } else if (answer?.effects?.identityNeeded) {
+      // How a customer proves who they are is code's call, not the AI's words (D-082): a fixed
+      // message, and on Telegram the "Share my phone number" button (D-036).
+      await record(tx, 'replied');
+      const share = answer.effects.identityNeeded === 'share_phone';
+      const id = await reply(
+        share ? texts.sharePhoneAsk(lang, p.bot.name) : texts.loginForOrders(lang, p.bot.name),
+        'system',
+        'conversation',
+        undefined,
+        share ? { requestPhone: texts.sharePhoneButton(lang) } : undefined,
+      );
+      await settle(tx, pendingIds, 'answered');
+      result = { status: 'replied', reason: 'identity_needed', sends: [id] };
     } else if (llmDecision.no_reply) {
       await record(tx, 'no_reply');
       await settle(tx, pendingIds, 'skipped');

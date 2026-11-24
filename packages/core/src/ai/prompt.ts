@@ -124,7 +124,7 @@ export interface BotProfile {
 /** What each tool is for, in the rules: only for the tools the bot actually has. */
 const TOOL_RULES: Record<string, string> = {
   get_order_status:
-    "Order questions: use get_order_status when they give an order number, list_my_recent_orders when they don't. Never ask them to type their phone number or email to prove who they are: the chat app tells us that.",
+    "Order questions: use get_order_status when they give an order number, list_my_recent_orders when they don't. Never ask them to type their phone number or email to prove who they are: the chat app tells us that. A [contact card] right after you asked for their phone means they shared it: look their orders up again.",
   search_products:
     'Products, prices and stock come only from search_products. Never quote a price or stock from memory or from REFERENCE.',
   get_store_hours: 'Opening hours and holidays come only from get_store_hours.',

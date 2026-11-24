@@ -523,6 +523,44 @@ business's API can't show one customer another customer's order.
 - *Without tools* — the eval set, a bot with no skills — the answer step is the Phase 2 one:
   `composeAnswer(deps, input)` takes tools through `deps.tools`, the chat through `input.chat`.
 
+**As built in Phase 5 (track B, milestone 2): orders and products.**
+- *Who the customer is* comes only from `verifiedIdentityOf(contact)` (TRACKS contract 1). With
+  nothing verified, the order tools set `effects.identityNeeded` and the turn sends a fixed
+  message (D-082): on Telegram with a reply keyboard holding one `request_contact` button, on
+  the web "please log in, or continue on WhatsApp". A shared contact counts only when its
+  `user_id` is the sender's (EC-N24); the phone goes on the contact with a keyed hash and is
+  asked for again after 90 days; the next reply removes the keyboard, and the AI turn runs on
+  the card, so the original question is answered.
+- *Every source, one shape* (`core/skills/orders/`): `find(number)` and `recent(customer,
+  since)`. The core then keeps only orders whose number is the one asked for (`#1042` = `1042` =
+  `ORD-1042`, but `A-1042` ≠ `B-1042`) and that belong to the verified phone, email or user ID —
+  so a source that ignores a filter can't leak (Shopify's search returns everything when it
+  doesn't know a filter). Not found and someone else's look the same (EC-F02). The AI sees the
+  number, a status in plain words (EC-F08), payment, items, tracking and the expected date —
+  never a phone, email or address. 5 lookups per customer per hour across both tools.
+- *Order CSV:* one source per account (`order_connectors`). `orders:import` reads the usual
+  column names (Shopify's export as is: one row per item, merged), reports bad rows by number
+  and replaces `imported_orders` in one transaction; customers are kept as keyed hashes only
+  (D-083).
+- *Shopify* (checked against shopify.dev on 24 Nov 2026, API `2026-10`): GraphQL with
+  `X-Shopify-Access-Token`. A legacy custom app's token, or a Dev Dashboard app's client ID and
+  secret, traded for a 24-hour token (client-credentials grant) kept in memory and renewed a
+  minute early. Orders by `name:#1042`; recent orders through the customer (`phone:` / quoted
+  `email:`), since the orders search has no phone filter. Throttling (200 with `THROTTLED`) is
+  retried once; 401/403 mark the connector `failing`, and no call is made until the owner
+  reconnects (EC-F05). Phone and email are protected customer data the app must be granted.
+- *Your own API* (D-085): signed GETs through the SSRF-safe fetcher (which now takes headers and
+  a signal), https only, no redirects, 5 s, 256 KB, zod-checked answers. The sample store in
+  `apps/mock-channels` is the reference for the receiving side.
+- *Products* (D-084): `products:import` replaces the account's catalog (prices in paise,
+  duplicate SKUs reported); `search_products` uses the full-text index and pg_trgm's
+  `word_similarity` (near spellings), an exact SKU first, in stock first, at most 5, prices
+  formatted as ₹1,299. Offered once the account has a catalog.
+- *Secrets:* Shopify credentials and API secrets are envelope-encrypted and bound to the
+  connector's row (`order_connectors.secret:<id>`). Shopify credentials reach the command line
+  only through the environment (`scripts/connect-shopify.sh` asks for them hidden).
+- *Tables:* `order_connectors`, `imported_orders`, `products`.
+
 ## 7. Knowledge base and search (RAG)
 
 ```mermaid

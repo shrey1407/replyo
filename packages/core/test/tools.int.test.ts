@@ -131,12 +131,14 @@ const offered = async (toolbox: Toolbox, business: TestBusiness) => {
 };
 
 describe('which tools a bot gets (D-050)', () => {
-  it('follows the skills: customer care gets handoff and tickets, a Q&A bot nothing', async () => {
+  it('follows the skills: customer care gets orders, tickets and handoff; a Q&A bot nothing', async () => {
     const toolbox = createToolbox({ plugins });
     expect(await offered(toolbox, shop)).toEqual([
       'check_delivery_pincode',
       'create_support_ticket',
+      'get_order_status',
       'handoff_to_human',
+      'list_my_recent_orders',
     ]);
     expect(await offered(toolbox, clinic)).toEqual([]);
   });

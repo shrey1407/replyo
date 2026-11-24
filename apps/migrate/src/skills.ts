@@ -1,8 +1,18 @@
 import { parseArgs } from 'node:util';
 import type pg from 'pg';
 import {
+  connectOrderSource,
+  CsvError,
   describeSpans,
+  disconnectOrderSource,
+  formatRupees,
   getSkillSettings,
+  importOrderCsv,
+  importProductCsv,
+  listProducts,
+  OrderConnectError,
+  orderSourceStatus,
+  searchProducts,
   hoursReport,
   listTickets,
   OpeningHours,
@@ -26,9 +36,35 @@ import { UsageError } from './manage.js';
  *             [--tz Asia/Kolkata]                   replaces the hours; or --json < hours.json
  *   hours:clear <handle>
  *   tickets <handle> [--all]                         support tickets the AI raised, newest first
+ *
+ *   orders <handle>                                  where the account's orders come from
+ *   orders:connect <handle> --shopify <shop>.myshopify.com
+ *                                                    credentials from SHOPIFY_CLIENT_ID and
+ *                                                    SHOPIFY_CLIENT_SECRET, or SHOPIFY_ACCESS_TOKEN
+ *                                                    (scripts/connect-shopify.sh asks, hidden)
+ *   orders:connect <handle> --api https://shop.example/replyo
+ *                                                    your own API; prints its secret once
+ *   orders:connect <handle> --csv                     orders from CSV uploads
+ *   orders:disconnect <handle>
+ *   orders:import <handle> [--column number=Order]… < orders.csv
+ *   products <handle> [--search <words>]
+ *   products:import <handle> [--column price=MRP]… < products.csv
+ *
+ * Orders and products belong to the account, so any of its bots' handles works.
  */
 
-export const SKILL_COMMANDS = ['hours', 'hours:set', 'hours:clear', 'tickets'] as const;
+export const SKILL_COMMANDS = [
+  'hours',
+  'hours:set',
+  'hours:clear',
+  'tickets',
+  'orders',
+  'orders:connect',
+  'orders:disconnect',
+  'orders:import',
+  'products',
+  'products:import',
+] as const;
 export type SkillCommand = (typeof SKILL_COMMANDS)[number];
 
 export const isSkillCommand = (value: string): value is SkillCommand =>
@@ -87,6 +123,60 @@ function readHoursFromFlags(values: {
     }),
     special: (values.special ?? []).map(parseSpecial),
   };
+}
+
+/** "--column number=Order ID" → { number: 'Order ID' }. */
+function columnMap(items: string[] | undefined): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const item of items ?? []) {
+    const at = item.indexOf('=');
+    if (at <= 0)
+      throw new UsageError(`--column takes field=Header, e.g. --column number="Order ID"`);
+    map[item.slice(0, at).trim()] = item.slice(at + 1).trim();
+  }
+  return map;
+}
+
+/** What a CSV import says: how many, and the first problems by row. */
+function reportImport(
+  ctx: ManageContext,
+  what: string,
+  result: { imported: number; problems: { row: number; reason: string }[] },
+) {
+  ctx.out(`Imported ${result.imported} ${what}.`);
+  if (result.problems.length > 0) {
+    ctx.out(`${result.problems.length} problem${result.problems.length === 1 ? '' : 's'}:`);
+    for (const p of result.problems.slice(0, 20)) ctx.out(`  row ${p.row}: ${p.reason}`);
+    if (result.problems.length > 20) ctx.out(`  … and ${result.problems.length - 20} more`);
+  }
+}
+
+/** Errors an owner can fix become usage messages. */
+async function friendly<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    if (err instanceof CsvError || err instanceof OrderConnectError)
+      throw new UsageError(err.message);
+    throw err;
+  }
+}
+
+/** Shopify credentials from the environment only, never the command line; then forgotten. */
+function shopifyCredentials() {
+  const env = process.env;
+  const token = env.SHOPIFY_ACCESS_TOKEN;
+  const clientId = env.SHOPIFY_CLIENT_ID;
+  const clientSecret = env.SHOPIFY_CLIENT_SECRET;
+  delete env.SHOPIFY_ACCESS_TOKEN;
+  delete env.SHOPIFY_CLIENT_ID;
+  delete env.SHOPIFY_CLIENT_SECRET;
+  if (clientId && clientSecret) return { clientId, clientSecret };
+  if (token) return { accessToken: token };
+  throw new UsageError(
+    'Set SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET (or SHOPIFY_ACCESS_TOKEN). ' +
+      'Easiest: bash scripts/connect-shopify.sh <handle> <shop>.myshopify.com',
+  );
 }
 
 export async function runSkillCommand(
@@ -189,6 +279,126 @@ export async function runSkillCommand(
         for (const t of tickets) {
           ctx.out(
             `${ticketLabel(t.number).padEnd(8)} ${t.createdAt.toISOString().slice(0, 16).replace('T', ' ')}  ${t.status.padEnd(6)} ${t.priority.padEnd(6)} ${t.category.padEnd(8)} ${t.summary}`,
+          );
+        }
+      });
+      return;
+    }
+
+    case 'orders': {
+      const { positionals } = parseArgs({ args: argv, allowPositionals: true });
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const status = await orderSourceStatus(db, bot.tenantId);
+        if (!status) {
+          return ctx.out(
+            'No order source yet. Connect one with orders:connect (Shopify, CSV or your API).',
+          );
+        }
+        const source = { shopify: 'Shopify', csv: 'order CSV', api: 'your own API' }[status.kind];
+        ctx.out(`Orders come from: ${source}${status.endpoint ? ` (${status.endpoint})` : ''}`);
+        if (status.kind === 'csv') ctx.out(`Imported orders: ${status.importedOrders}`);
+        ctx.out(
+          status.status === 'active'
+            ? 'Working.'
+            : `Not working: ${status.lastError ?? 'refused'}. Reconnect with orders:connect.`,
+        );
+      });
+      return;
+    }
+
+    case 'orders:connect': {
+      const { values, positionals } = parseArgs({
+        args: argv,
+        allowPositionals: true,
+        options: { shopify: { type: 'string' }, api: { type: 'string' }, csv: { type: 'boolean' } },
+      });
+      const chosen = [values.shopify, values.api, values.csv].filter(Boolean).length;
+      if (chosen !== 1) {
+        throw new UsageError(
+          'usage: orders:connect <handle> --shopify <shop> | --api <url> | --csv',
+        );
+      }
+      const input = values.shopify
+        ? { kind: 'shopify' as const, shop: values.shopify, credentials: shopifyCredentials() }
+        : values.api
+          ? { kind: 'api' as const, endpoint: values.api }
+          : { kind: 'csv' as const };
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const connected = await friendly(() =>
+          connectOrderSource(db, bot.tenantId, input, ctx.skillServices?.() ?? {}),
+        );
+        if (connected.kind === 'shopify') {
+          ctx.out(`Connected Shopify: ${connected.shopName ?? ''}. Orders are read live.`);
+        } else if (connected.kind === 'csv') {
+          ctx.out('Orders now come from CSV uploads: orders:import <handle> < orders.csv');
+        } else {
+          // Shown once, on purpose: only the encrypted copy is kept.
+          ctx.out('Connected your own API. Its signing secret, shown only now:');
+          ctx.out(`  ${connected.secret}`);
+          ctx.out('Put it on your server, and check every request as the README shows.');
+        }
+      });
+      return;
+    }
+
+    case 'orders:disconnect': {
+      const { positionals } = parseArgs({ args: argv, allowPositionals: true });
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const removed = await disconnectOrderSource(db, bot.tenantId);
+        ctx.out(
+          removed
+            ? 'Disconnected: the bots can no longer look up orders.'
+            : 'Nothing was connected.',
+        );
+      });
+      return;
+    }
+
+    case 'orders:import':
+    case 'products:import': {
+      const { values, positionals } = parseArgs({
+        args: argv,
+        allowPositionals: true,
+        options: { column: { type: 'string', multiple: true } },
+      });
+      const columns = columnMap(values.column);
+      const bytes = await (ctx.stdin ?? (() => Promise.resolve(Buffer.alloc(0))))();
+      if (bytes.length === 0)
+        throw new UsageError(`Pipe the CSV in: ${command} <handle> < file.csv`);
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        if (command === 'products:import') {
+          const result = await friendly(() => importProductCsv(db, bot.tenantId, bytes, columns));
+          return reportImport(ctx, 'products', result);
+        }
+        const pepper = ctx.skillServices?.().pepper;
+        if (!pepper) throw new UsageError('Importing orders needs IDENTITY_HASH_PEPPER.');
+        const result = await friendly(() =>
+          importOrderCsv(db, bot.tenantId, bytes, { pepper, columns }),
+        );
+        reportImport(ctx, 'orders (customers kept only as keyed hashes)', result);
+      });
+      return;
+    }
+
+    case 'products': {
+      const { values, positionals } = parseArgs({
+        args: argv,
+        allowPositionals: true,
+        options: { search: { type: 'string' } },
+      });
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const rows = values.search
+          ? await searchProducts(db, bot.tenantId, { text: values.search, limit: 20 })
+          : await listProducts(db, bot.tenantId);
+        if (rows.length === 0) return ctx.out('No products. Import them with products:import');
+        for (const p of rows) {
+          ctx.out(
+            `${formatRupees(p.pricePaise).padStart(10)}  ${p.inStock ? 'in stock ' : 'sold out '} ${p.sku ? `[${p.sku}] ` : ''}${p.name}`,
           );
         }
       });

@@ -400,7 +400,8 @@ async function answerWithTools(
         timeoutMs: Math.min(deps.ai.timeoutMs, remaining),
         output: REPLY_OUTPUT,
         system,
-        messages,
+        // A copy per call: the next round adds to the list, and a recorded request must not change.
+        messages: [...messages],
         ...(definitions.length > 0
           ? { tools: definitions, toolChoice: mayCall ? ('auto' as const) : ('none' as const) }
           : {}),

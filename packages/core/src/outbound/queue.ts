@@ -16,6 +16,8 @@ export interface QueueReplyInput {
   sourceEventId?: string;
   /** The pieces of content an AI answer used (ARCHITECTURE §6): shown by the web chat later. */
   sources?: { title: string; url?: string; page?: number }[];
+  /** Telegram's keyboard under the typing field: "Share my phone number", or remove it (D-036). */
+  replyKeyboard?: telegram.ReplyKeyboard;
 }
 
 /**
@@ -39,6 +41,7 @@ export async function queueReply(tx: TenantTx, input: QueueReplyInput): Promise<
         ...(input.buttons ? { buttons: input.buttons } : {}),
         ...(input.threadId !== undefined ? { thread_id: input.threadId } : {}),
         ...(input.sources ? { sources: input.sources } : {}),
+        ...(input.replyKeyboard ? { reply_keyboard: input.replyKeyboard } : {}),
       },
       status: 'queued',
       sourceEventId: input.sourceEventId,

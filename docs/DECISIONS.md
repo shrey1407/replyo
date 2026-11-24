@@ -1315,3 +1315,91 @@ D-030.*
   not uploading it at runtime.
 - **Say it like this:** "Plugins get a versioned, minimal interface and a frozen context with
   only the verified customer — the same interface our own tools use, minus the database."
+
+### D-082 · Proving who you are is code's job: fixed messages and Telegram's own button
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Implements D-036 and TRACKS contract 1.*
+
+- **Problem:** Before an order lookup, the customer must prove who they are. If the AI writes
+  that request, it may ask them to *type* their phone number — which proves nothing — or word
+  it differently every time, in a moment that matters for privacy.
+- **Options:** (a) let the AI phrase it, guided by the prompt; (b) the order tool reports
+  "identity needed", and code sends a fixed, translated message: on Telegram with the
+  "Share my phone number" button, on the web "please log in, or continue on WhatsApp".
+- **Decision:** (b):
+  - order tools match only `verifiedIdentityOf(contact)`; with nothing verified they return
+    `identity_needed` and set `effects.identityNeeded`, and the turn replaces the AI's words
+    with the fixed text (`texts.sharePhoneAsk`, `texts.loginForOrders`);
+  - on Telegram a contact card counts only when its `user_id` is the sender's own; a forwarded
+    or someone else's card gets "that isn't your own number" and the button again; a typed
+    number never counts; the phone is kept with a keyed hash and asked for again after
+    **90 days**; the button goes away with the next reply;
+  - after the tap, the AI turn runs on the card, so the person's original question ("where's my
+    order?") is answered at once: one tap, then the order.
+- **Why:** identity is a security boundary, so it belongs to code, like D-049's decisions; the
+  same words every time are also easier to trust.
+- **Trade-off:** the fixed text can't adapt to a mixed question ("hours, and my order?"); the
+  person asks the other half again.
+- **Say it like this:** "The AI never asks for proof of identity in its own words: a tool says
+  'identity needed', and code sends a fixed message with the platform's verified-phone button."
+
+### D-083 · Imported orders keep the customer only as keyed hashes
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Builds on D-013 and D-018.*
+
+- **Problem:** An order CSV holds every customer's phone number and email. Replyo needs them
+  only to answer one question: does this order belong to the person chatting?
+- **Options:** (a) store them as they are; (b) store them encrypted; (c) store only a keyed
+  hash (HMAC-SHA256 with `IDENTITY_HASH_PEPPER`), and hash the verified customer's phone the
+  same way at lookup.
+- **Decision:** (c). `imported_orders` has `phone_hash` and `email_hash`, never the values; the
+  CSV source looks orders up by hash; nothing in the tools ever shows a phone, an email or an
+  address. Orders stay in their own table and are never embedded (D-013, EC-E17).
+- **Why:** equality is all we need, and a hash answers it. A leaked dump of the table, without
+  the pepper, doesn't reveal who ordered what.
+- **Trade-off:** the pepper can't be rotated without re-importing the CSV, and the owner can't
+  read the phone numbers back from Replyo — they have their own copy.
+- **Say it like this:** "We store a keyed hash of each order's phone and email: enough to match
+  the verified customer, useless in a leaked dump."
+
+### D-084 · Products are a catalog searched by a tool, not pieces of content
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Changes ARCHITECTURE §7's plan.*
+
+- **Problem:** The plan put each product in two places: a row in `products` *and* a searchable
+  piece of content. Products belong to the account, pieces to one bot; and two copies of a price
+  can disagree after an upload.
+- **Options:** (a) rows plus a piece per product, as planned; (b) rows only, searched by the
+  `search_products` tool with keywords and near spellings (pg_trgm), prices in paise.
+- **Decision:** (b). A products CSV replaces the account's catalog in one transaction
+  (duplicate SKUs reported, "₹1,299.00" read as 129,900 paise). `search_products` is offered to
+  bots with the orders skill once a catalog exists, and the prompt says prices and stock come
+  only from it.
+- **Why:** one source of truth for prices (D-013); shared by every customer-care bot of the
+  account; nothing to re-embed when stock changes.
+- **Trade-off:** a bot without the tool (a Q&A bot) can't quote the catalog — that is content it
+  would need as a file of its own.
+- **Say it like this:** "Prices live in rows and are read by a tool, never retrieved as text, so
+  the bot can't quote yesterday's price."
+
+### D-085 · "Your own API": signed requests, nothing trusted from the answer
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Implements D-048's connector.*
+
+- **Problem:** A business with its own system wants Replyo to read its orders. Replyo must call
+  a URL the business chose — an SSRF door — and trust an answer it can't check.
+- **Decision:** a small, documented protocol:
+  - two endpoints: `GET <base>/orders/<number>` (`{"order": …}` or 404) and
+    `GET <base>/orders?phone=…&email=…&customer_id=…&since=…` (`{"orders": [...]}`);
+  - every request carries `x-replyo-timestamp` and `x-replyo-signature: v1=<hex>`, an
+    HMAC-SHA256 with a per-account secret over `v1:<timestamp>:<METHOD>:<path?query>:<sha256 of
+    the body>`; the business refuses timestamps more than 5 minutes off. The secret is made by
+    Replyo, shown once, stored envelope-encrypted and bound to its row (D-044);
+  - HTTPS only, through the SSRF-safe fetcher, no redirects followed, 5 s, 256 KB, and the answer
+    checked with zod;
+  - **whatever comes back, the core checks it**: the number must be the one asked for, and the
+    order must belong to the verified customer — for every source, Shopify included (whose
+    search returns *everything* when it doesn't know a filter).
+- **Why:** signing lets the business know it's Replyo; the checks mean a bug or a lie in their
+  API can't show one customer another's order (T-38). The sample store in mock-channels is the
+  reference implementation of the receiving side.
+- **Trade-off:** businesses must implement the signature check (a dozen lines); calls are live,
+  so their API's uptime is the tool's uptime.
+- **Say it like this:** "We sign every call to a business's API, call it like an untrusted
+  website, and re-check every answer ourselves — the number and the customer."

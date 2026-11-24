@@ -174,6 +174,11 @@
 | EC-F11 | Tool returns lots of data | Trimmed to the fields needed | 5 | Auto |
 | EC-F80 | Two turns raise a ticket for the same chat at the same moment | The database allows one open ticket per chat; the loser gets the same number | 5 | Auto |
 | EC-F81 | "Are you open on Sunday?" when the bot has no hours set up | `get_store_hours` isn't offered; the AI answers from the content or says it isn't sure | 5 | Auto |
+| EC-F82 | Shopify ignores a search filter it doesn't know and returns every order | The core keeps only the number asked for and the verified customer's orders | 5 | Auto |
+| EC-F83 | A business's own API redirects, answers slowly, sends a malformed body or someone else's order | No redirect followed; stopped at 5 s; "can't check right now"; someone else's order is "not found" | 5 | Auto |
+| EC-F84 | An order CSV exported from Shopify (one row per item; phones as "+91 98765 43210") | Rows of one order merged; phones normalised; bad rows reported by row number | 5 | Auto |
+| EC-F85 | A customer misspells a product ("kurtha") or types a SKU | Near spellings match (pg_trgm); an exact SKU comes first | 5 | Auto |
+| EC-F86 | A Dev Dashboard app's 24-hour Shopify token runs out or is revoked early | A new one is fetched a minute before expiry, and once more after a 401 | 5 | Auto |
 
 ## G. Handoff and inbox
 
@@ -333,6 +338,8 @@
 | EC-N24 | Shared contact card isn't the customer's own (forwarded), or the number is typed | Not a verified phone: only a contact whose `user_id` equals the sender counts | 5 | Auto |
 | EC-N25 | Customer won't share their phone | No order lookups; a human is offered | 5 | Eval |
 | EC-N26 | Verified phone is old, or the order used another number | Asked again after 90 days; a mismatch gets the same "couldn't find it" + a human | 5 | Auto |
+| EC-N80 | The customer shares their phone while a person is handling the chat | The phone is recorded (it's verified); no automated reply | 5 | Auto |
+| EC-N81 | The customer types their phone number instead of tapping the button | It never counts: the fixed message with the button comes again | 5 | Auto |
 | EC-N27 | AI text contains `<`, `>` or `&` ("under ₹500 & free delivery") | Escaped before sending | 1 | Auto |
 | EC-N28 | Telegram rejects our formatting ("can't parse entities") | Resent once as plain text; bug alert | 1 | Auto |
 | EC-N29 | Flood control (`429` with `retry_after`) | Wait exactly that long; the bot's other sends pause too | 1 | Auto |

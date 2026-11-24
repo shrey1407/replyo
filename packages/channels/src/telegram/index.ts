@@ -4,6 +4,7 @@ export {
   TelegramNetworkError,
   type BotUser,
   type InlineButton,
+  type ReplyKeyboard,
   type SendMessageParams,
   type SentMessage,
   type TelegramApi,

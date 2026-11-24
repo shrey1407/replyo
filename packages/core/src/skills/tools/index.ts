@@ -1,3 +1,5 @@
+import { getOrderStatusTool, listMyRecentOrdersTool } from '../orders/tools.js';
+import { searchProductsTool } from '../products.js';
 import { createSupportTicketTool } from '../tickets.js';
 import type { CoreTool } from '../tool.js';
 import { handoffTool, storeHoursTool } from './basic.js';
@@ -7,4 +9,7 @@ export const BUILT_IN_TOOLS: readonly CoreTool[] = [
   handoffTool,
   storeHoursTool,
   createSupportTicketTool,
+  getOrderStatusTool,
+  listMyRecentOrdersTool,
+  searchProductsTool,
 ];

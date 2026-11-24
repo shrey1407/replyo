@@ -105,7 +105,19 @@ const core = {
   fetcher: createSafeFetcher(),
   // Tools for the AI (Phase 5): Replyo's own and the plugins' (D-048). A broken plugin stops
   // the worker here, at start, rather than in a customer's chat.
-  tools: createToolbox({ plugins, logger }),
+  tools: createToolbox({
+    plugins,
+    logger,
+    services: {
+      keyring,
+      pepper: config.IDENTITY_HASH_PEPPER,
+      // Businesses' own order APIs: public addresses only, checked like websites (T-38).
+      fetcher: createSafeFetcher(),
+      ...(config.SHOPIFY_API_BASE_URL
+        ? { shopify: { baseUrl: (shop: string) => `${config.SHOPIFY_API_BASE_URL}/${shop}` } }
+        : {}),
+    },
+  }),
   logger,
 };
 const workers = startJobWorkers({

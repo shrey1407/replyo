@@ -200,3 +200,27 @@ export const botDescription = (business: string, privacyUrl: string, handoff = t
     : `AI assistant for ${business}.`
   ).slice(0, 120),
 });
+
+// ---- Phase 5: skills ----
+
+/** Telegram's "Share my phone number" button (plain text, not HTML). */
+export const sharePhoneButton = (lang: Lang) =>
+  lang === 'hi' ? 'मेरा फ़ोन नंबर शेयर करें' : 'Share my phone number';
+
+/** Before an order lookup on Telegram (D-036): one tap on Telegram's own button. */
+export const sharePhoneAsk = (lang: Lang, business: string) =>
+  lang === 'hi'
+    ? html`आपके ऑर्डर ढूँढने के लिए मुझे आपका फ़ोन नंबर पक्का करना होगा। नीचे “मेरा फ़ोन नंबर शेयर करें” दबाएँ: Telegram आपके अकाउंट से जुड़ा नंबर भेजता है। ${business} इसे सिर्फ़ आपके ऑर्डर ढूँढने के लिए इस्तेमाल करेगा।`
+    : html`To find your orders, I need to confirm your phone number. Tap “Share my phone number” below: Telegram sends the number linked to your account. ${business} uses it only to find your orders.`;
+
+/** A contact card that isn't the sender's own never counts (EC-N24). */
+export const sharePhoneNotOwn = (lang: Lang) =>
+  lang === 'hi'
+    ? 'यह आपका अपना नंबर नहीं है। अपना नंबर शेयर करने के लिए नीचे दिया बटन दबाएँ।'
+    : "That isn't your own number. To share yours, tap the button below.";
+
+/** On the web without a login, orders need the owner's site to vouch for the customer (D-052). */
+export const loginForOrders = (lang: Lang, business: string) =>
+  lang === 'hi'
+    ? html`अपने ऑर्डर देखने के लिए कृपया ${business} की वेबसाइट पर लॉग इन करें, या WhatsApp पर बात जारी रखें।`
+    : html`To see your orders, please log in on ${business}'s website, or continue on WhatsApp.`;

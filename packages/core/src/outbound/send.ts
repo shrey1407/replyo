@@ -247,6 +247,15 @@ export async function sendOutboundMessage(
   }
 }
 
+/** The stored keyboard, if it's one we made (Phase 5, D-036). */
+function replyKeyboardOf(value: unknown): telegram.ReplyKeyboard | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const keyboard = value as { requestPhone?: unknown; remove?: unknown };
+  if (keyboard.remove === true) return { remove: true };
+  if (typeof keyboard.requestPhone === 'string') return { requestPhone: keyboard.requestPhone };
+  return undefined;
+}
+
 /** Telegram: HTML, with one plain-text retry if Telegram rejects our markup (EC-N28). */
 async function sendTelegram(
   s: Snapshot,
@@ -267,6 +276,7 @@ async function sendTelegram(
       buttons: Array.isArray(s.payload.buttons)
         ? (s.payload.buttons as telegram.InlineButton[][])
         : undefined,
+      replyKeyboard: replyKeyboardOf(s.payload.reply_keyboard),
     });
   let sent: telegram.SentMessage;
   try {

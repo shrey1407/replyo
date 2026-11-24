@@ -92,6 +92,9 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-45 | Lead details collected without consent, or kept forever (DPDP) | A consent line with a stated purpose before anything is saved; the consent text's version stored with the lead; leads deleted on erasure and by retention | 5 | Auto |
 | T-80 | A plugin reaches more than it should (the database, other customers, what the AI said about *who*) | Plugins get a frozen context with only the account, the bot, the channel and the verified customer; built-in powers (database, turn effects) aren't on it; a plugin for another interface version is refused at start (D-081) | 5 | Auto |
 | T-81 | The AI is pushed into calling tools endlessly, or a tool hangs (cost, slow replies, a stuck worker) | At most 3 tool rounds and 4 calls a round; 20 s for the answer, 5 s per tool; a second invalid call ends in the fallback; per-customer rate limits; every call recorded without its arguments (D-080) | 5 | Auto |
+| T-82 | An order source answers with more than was asked (Shopify ignores a filter it doesn't know and returns every order; a business's API has a bug) | The core keeps only the order number asked for and orders that belong to the verified customer, for every source; not found and someone else's look the same (D-085) | 5 | Auto |
+| T-83 | A leaked database dump reveals which customer ordered what | Imported orders keep only keyed hashes of phone and email (pepper outside the database); Shopify and own-API orders are never stored (D-083) | 5 | Auto |
+| T-84 | Order-source credentials leak (Shopify app secret or token, a business's API secret) | Envelope-encrypted and bound to their row (D-044); the API secret shown once; Shopify credentials only through hidden input and the environment, never a command line or a file; a revoked token marks the connector failing instead of retrying | 5 | Auto + Review |
 
 ## 5. Controls by layer (checklist)
 
