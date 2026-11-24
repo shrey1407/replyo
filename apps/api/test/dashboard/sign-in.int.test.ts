@@ -300,6 +300,33 @@ describe('invitations (EC-I10)', () => {
   });
 });
 
+describe('inviting again (EC-I73, EC-I74)', () => {
+  it('replaces an open invitation, and refuses someone already in the account', async () => {
+    const tenantId = await h.newAccount('Again Shop');
+    const owner = await h.member(tenantId, 'owner');
+    const address = `twice-${h.unique()}@example.com`;
+    await owner.client.post('/api/team/invitations', { email: address, role: 'agent' });
+    const first = tokenFrom(h.mailer.sent.at(-1)!.text)!;
+    await owner.client.post('/api/team/invitations', { email: address, role: 'admin' });
+    const second = tokenFrom(h.mailer.sent.at(-1)!.text)!;
+    expect((await h.client().post('/api/invitations/lookup', { token: first })).body.state).toBe(
+      'revoked',
+    );
+    expect(
+      (await h.client().post('/api/invitations/lookup', { token: second })).body,
+    ).toMatchObject({ state: 'open', role: 'admin' });
+    const team = await owner.client.get<{ invitations: unknown[] }>('/api/team');
+    expect(team.body.invitations).toHaveLength(1);
+
+    const already = await owner.client.post('/api/team/invitations', {
+      email: owner.email,
+      role: 'agent',
+    });
+    expect(already.status).toBe(409);
+    expect(already.body.error).toBe('already_member');
+  });
+});
+
 describe('one person, two accounts (EC-I11)', () => {
   it('asks which account, then works only in the chosen one', async () => {
     const shop = await h.newAccount('Shop A');

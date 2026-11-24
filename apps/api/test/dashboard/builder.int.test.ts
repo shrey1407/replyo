@@ -113,6 +113,7 @@ describe('bots', () => {
     expect(row).toMatchObject({ status: 'paused' });
     expect(row!.deletedAt).not.toBeNull();
     expect(row!.handle).not.toBe(bot.handle); // the link is free for someone else
+    expect((await h.client().get(`/api/public/bots/${bot.handle}/privacy`)).status).toBe(404);
     const channels = await withTenant(h.db, tenantId, (tx) =>
       tx.select().from(schema.channels).where(eq(schema.channels.botId, bot.id)),
     );

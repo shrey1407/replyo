@@ -181,6 +181,65 @@ pnpm replyo gaps demo-store
 pnpm replyo gaps:answer demo-store <gap-id> --answer "Yes, we ship to Nepal in 7-10 days."
 ```
 
+## Use the dashboard
+
+The dashboard is where owners do everything without code (Phase 4): create a bot from a type,
+add its content and watch it being read, make it yours, connect Telegram or WhatsApp, read
+conversations, answer the gap list, see costs, manage the team, and export or delete a
+person's data. Each bot also gets a public privacy page, at `/privacy/<its handle>`.
+
+**Sign in locally.** Accounts are by invitation, so first invite yourself as the owner of a new
+account. With the stack up (`docker compose up -d --wait`):
+
+```bash
+pnpm replyo invite --email you@example.com --new-account "My Shop"
+```
+
+Then open Mailpit at http://localhost:8025, open the email "Join My Shop on Replyo", and click
+the link: choose your name and a password (10 characters or more), and you're in, at
+http://localhost:5173. Next time, sign in there with that email and password; "Forgot your
+password?" sends a reset link to Mailpit too.
+
+- To invite more people, use the Team page (owners and admins), or the command line:
+  `pnpm replyo invite --email them@example.com --account <account id> --role admin`.
+- To manage the demo bots in the dashboard, invite yourself into a demo account: Demo Store is
+  `0193a8b0-0000-7000-8000-000000000001`, Demo Clinic `0193a8b0-0000-7000-8000-000000000002`
+  (`--account <id> --role owner`).
+- An invitation link works once, for 7 days, and only for the address it was sent to.
+- `pnpm replyo accounts --email you@example.com` lists the accounts someone is in.
+- After pulling new code, rebuild first: `docker compose build migrate api dashboard`.
+
+**Connect Telegram from the dashboard.** Open a bot → Publish, follow the @BotFather steps, and
+paste the token into the password box. Locally the worker long-polls Telegram, as for the demo
+bots. The token is used once, kept encrypted, and never shown again. Then press "Go live": a
+new bot starts as a draft that saves messages but doesn't answer.
+
+**Delete a person's data.** People can ask themselves — `/delete_my_data` on Telegram, "delete
+my data" on WhatsApp — or an owner or admin can do it from the conversation ("Delete their
+data"). Either way it's gone within a minute, and the audit log says so.
+
+**Without Docker: the dashboard's own stack.** This runs the dashboard (3200), api (3201), fake
+Telegram and WhatsApp (3202) and worker (3203) from source, against a separate test database
+and Redis database 12, with PostgreSQL and Redis from `docker compose up -d postgres redis`:
+
+```bash
+pnpm --filter @replyo/dashboard stack
+```
+
+Invite yourself into it (the link goes to Mailpit, and opens http://127.0.0.1:3200):
+
+```bash
+pnpm --filter @replyo/dashboard invite --email you@example.com --new-account "My Shop"
+```
+
+The end-to-end test starts this stack itself, on a fresh database:
+
+```bash
+pnpm --filter @replyo/dashboard e2e
+```
+
+The first run needs a browser for Playwright: `pnpm --filter @replyo/dashboard exec playwright install chromium`.
+
 ## Measure the answers
 
 `pnpm eval` asks the two demo bots 163 golden questions — in English, Hinglish and Hindi,

@@ -3,3 +3,5 @@ pnpm-lock.yaml
 **/coverage
 docs
 .claude
+**/test-results
+**/playwright-report

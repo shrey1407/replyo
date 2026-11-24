@@ -11,7 +11,7 @@ import {
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
 import type { Logger } from '@replyo/observability';
-import { enqueueIngest, type Queues } from '@replyo/queue';
+import { createPrivacyQueue, enqueueIngest, type Queues } from '@replyo/queue';
 import express, { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
@@ -23,6 +23,7 @@ import { createRateLimiter } from './rate-limit.js';
 import { botRoutes } from './routes/bots.js';
 import { contentRoutes } from './routes/content.js';
 import { conversationRoutes } from './routes/conversations.js';
+import { privacyRoutes } from './routes/privacy.js';
 import { sessionRoutes, type SignInLimiter } from './routes/session.js';
 import { teamRoutes } from './routes/team.js';
 
@@ -104,12 +105,14 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     secret: config.AUTH_SECRET,
     logger,
   });
+  // Erasure jobs the dashboard asks for (the worker runs them, D-075).
+  const privacyQueue = createPrivacyQueue(redis, deps.queues.prefix);
   const live = createLive({
     auth,
     db,
     redis,
     prefix: config.DASHBOARD_REDIS_PREFIX,
-    queues: deps.queues,
+    queues: { ...deps.queues, privacy: privacyQueue },
     allowedOrigins,
     logger,
     ...(deps.socketRecheckMs ? { recheckMs: deps.socketRecheckMs } : {}),
@@ -169,6 +172,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...botRoutes(ctx),
     ...contentRoutes(ctx),
     ...conversationRoutes(ctx),
+    ...privacyRoutes(ctx, privacyQueue),
   ];
 
   const parsers: Record<NonNullable<RouteSpec['body']>, RequestHandler> = {
@@ -207,6 +211,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     attach: (server) => live.attach(server),
     close: async () => {
       await live.close();
+      await privacyQueue.close();
       await mailer.close();
     },
   };

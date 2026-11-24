@@ -250,4 +250,32 @@ export {
 } from './dashboard/conversations.js';
 export { costsByDay, type BotBudget, type CostDay } from './dashboard/costs.js';
 export { listFaqs, removeFaq, type Faq } from './dashboard/faqs.js';
-export { botPrivacyUrl } from './privacy/page.js';
+export { botPrivacyUrl, privacyFacts, type PrivacyFacts } from './privacy/page.js';
+export {
+  erasureIdentity,
+  findPendingErasures,
+  processErasure,
+  requestContactErasure,
+  requestErasureIn,
+  type ErasureCounts,
+  type ErasureIdentity,
+} from './privacy/erasure.js';
+export {
+  askToErase,
+  confirmErasure,
+  confirmErasureByKeyword,
+  ERASE_AFTER_MS,
+  ERASE_CONFIRM_MS,
+  honourStoredOptOut,
+  takeEraseButton,
+  type ChatErasureContext,
+} from './privacy/chat.js';
+export {
+  COST_RECORD_MONTHS,
+  HEALTH_TOPICS_MAX_MONTHS,
+  purgeAccount,
+  purgeRetention,
+  RAW_EVENT_DAYS,
+  type PurgeCounts,
+} from './privacy/retention.js';
+export { exportContact, type ContactExport } from './privacy/export.js';

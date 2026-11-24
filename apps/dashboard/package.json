@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json && tsc -p e2e/tsconfig.json",
     "stack": "node --import tsx e2e/stack.ts",
-    "e2e": "playwright test -c e2e/playwright.config.ts"
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "invite": "node --import tsx e2e/invite.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",

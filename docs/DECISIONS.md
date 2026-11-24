@@ -1398,3 +1398,76 @@ D-030.*
 - **Trade-off:** a deleted bot's row lingers, hidden, until its last conversation expires.
 - **Say it like this:** "Deleting a bot stops it at once, but its conversations follow the same
   retention rules as everything else."
+
+### D-075 · Every "delete my data" becomes one request, and one job deletes
+**Phase 4 · Accepted** · *25 Nov 2026, milestone 3. Builds on D-018.*
+
+- **Problem:** A person can ask in three places — Telegram's `/delete_my_data`, a WhatsApp
+  message, or the business on their behalf in the dashboard — and the deleting must reach every
+  table that holds their data, including tables the other tracks are adding right now.
+- **Options:** (a) delete on the spot, inside the chat's own processing; (b) save a request,
+  then let one job do the deleting for every way of asking.
+- **Decision:** (b).
+  - **Asking:** code, not the AI, handles it (D-016). On Telegram: "Delete everything" /
+    "Cancel" buttons sharing one random nonce that works once, for 30 minutes, and only for the
+    person it was sent to (EC-N34). On WhatsApp, with no buttons: reply DELETE EVERYTHING within
+    30 minutes. Each says it can't be undone; "yes" gets one last message — "this is our last
+    message about it" — sent even after an opt-out, since it answers their own request.
+  - **Recording:** `erasure_requests` keeps only keyed hashes (HMAC with the pepper) of the
+    person's app ID and verified phone, plus counts afterwards (D-018).
+  - **Deleting:** the job deletes the contact, and `ON DELETE CASCADE` takes their
+    conversations, messages and buttons — and every other track's table that links to a contact
+    or conversation (contract 5; a test fails if a foreign key there neither cascades nor
+    clears). Their raw webhook events go too, found by their ID anywhere in the payload. Another
+    contact of the account with the same *verified* phone or email is the same person and goes
+    too, and the last message says so (EC-O03). The opt-out list keeps its hash, so a returning
+    person who had said STOP stays opted out (EC-J05).
+  - **Running:** requests are saved first; a sweep every 30 seconds turns due ones into jobs
+    (so a lost job can't lose a request, D-003), and the dashboard's are queued at once. A job
+    waits while the last message is still on its way, then deletes, then writes "erased" to the
+    audit log.
+- **Why:** one path to get right and test, whoever asks; the database's own cascade rules mean
+  a table added by another track is covered without changing this code.
+- **Trade-off:** deletion happens seconds to a minute after the request rather than instantly;
+  the promise to people is "within minutes, at most 72 hours".
+- **Say it like this:** "Every erasure request becomes one row and one idempotent job; cascading
+  foreign keys make sure tables added later are erased too, and only keyed hashes remain."
+
+### D-076 · The retention purge runs inside each account's own scope
+**Phase 4 · Accepted** · *25 Nov 2026, milestone 3.*
+
+- **Problem:** Every night, data past its retention period must go, for every account. The plan
+  gave this job the maintenance role (`replyo_ops`), which sees every account.
+- **Options:** (a) one big delete as the maintenance role; (b) a narrow database function lists
+  the accounts (IDs only), and the purge runs as the app role inside each account's RLS scope.
+- **Decision:** (b), like the reconciler's lookups. Per account, in batches of 500: conversations
+  quiet for longer than the account's retention (3, 6, 12 or 24 months; 6 at most for bots with
+  health topics), contacts with no conversation left, raw webhook events after 14 days, used or
+  expired buttons after a day, AI cost records after 12 months, old gap-list questions, and
+  deleted bots once their last conversation has gone (D-074). Then expired sessions and
+  one-time tokens. It runs at 03:30 India time.
+- **Why:** the purge can't touch another account even by mistake, and the worker needs no
+  second, more powerful database connection.
+- **Trade-off:** one transaction per batch per account, slower than one sweeping statement.
+- **Say it like this:** "Even housekeeping runs inside each tenant's row-level security scope;
+  only the list of tenants comes through a narrow function."
+
+### D-077 · Every bot gets its own privacy notice, written from what it does
+**Phase 4 · Accepted** · *25 Nov 2026, milestone 3. EC-J14.*
+
+- **Problem:** Telegram requires a privacy policy for every bot, and DPDP requires a notice.
+  Until now every bot linked to one global `PRIVACY_POLICY_URL`.
+- **Options:** (a) one generic page; (b) the owner writes their own; (c) a page per bot,
+  generated from its real settings, at `PRIVACY_POLICY_URL/<handle>`.
+- **Decision:** (c). The dashboard serves it at `/privacy/<handle>`, public and without sign-in,
+  from a public API route that finds the bot through the same narrow handle lookup as the
+  shareable link. It says who the business is, that AI answers (and whether a person can take
+  over), what is collected and why, that messages pass through an AI provider that may be
+  abroad and doesn't train on them, how long chats are kept, and how to stop or delete
+  everything. The first-contact notice, `/privacy` and the Telegram bot's description all link
+  to it; the builder shows the link to paste into @BotFather.
+- **Why:** a notice that matches what the bot really does, with no legal homework for the owner.
+- **Trade-off:** the text is ours, not a lawyer's (SECURITY.md §7 says so); owners can't yet
+  write their own.
+- **Say it like this:** "Each bot's privacy notice is generated from its actual configuration,
+  so it can't drift from what the bot does."

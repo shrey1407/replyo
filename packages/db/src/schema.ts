@@ -492,5 +492,24 @@ export const auditLogs = pgTable('audit_logs', {
 /** The sign-in library's tables: global, outside Row-Level Security (ARCHITECTURE §9). */
 export const authTables = { authUsers, authSessions, authAccounts, authVerifications };
 
+/** A delete-my-data request: keyed hashes and counts only (D-018). */
+export const erasureRequests = pgTable('erasure_requests', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  contactId: uuid('contact_id'),
+  channelType: text('channel_type').notNull(),
+  identityHash: bytea('identity_hash').notNull(),
+  phoneHash: bytea('phone_hash'),
+  source: text('source', { enum: ['customer', 'dashboard'] }).notNull(),
+  requestedBy: uuid('requested_by'),
+  status: text('status', { enum: ['pending', 'done'] })
+    .notNull()
+    .default('pending'),
+  notBefore: timestamp('not_before', { withTimezone: true }).notNull().defaultNow(),
+  counts: jsonb('counts').$type<Record<string, number>>().notNull().default({}),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+});
+
 /** The dashboard's tenant tables (checked column for column like `tenantTables`). */
-export const dashboardTables = { memberships, invitations, auditLogs };
+export const dashboardTables = { memberships, invitations, auditLogs, erasureRequests };

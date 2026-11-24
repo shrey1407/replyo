@@ -184,7 +184,7 @@ export function botRoutes(ctx: DashboardContext): RouteSpec[] {
           token,
           transport: config.TELEGRAM_TRANSPORT,
           webhookBaseUrl: config.APP_BASE_URL,
-          privacyUrl: botPrivacyUrl(config.PRIVACY_POLICY_URL, bot.handle),
+          privacyUrl: config.PRIVACY_POLICY_URL,
         });
         await recordAudit(db, {
           tenantId,

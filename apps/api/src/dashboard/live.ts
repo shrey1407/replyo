@@ -3,7 +3,7 @@ import { SESSION_LIMITS, type AuthService } from '@replyo/auth';
 import { roleIn } from '@replyo/core';
 import type { Db } from '@replyo/db';
 import type { Logger } from '@replyo/observability';
-import type { Queues } from '@replyo/queue';
+import type { PrivacyQueue, Queues } from '@replyo/queue';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Job, QueueEvents, type Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -38,11 +38,16 @@ interface SocketData {
 }
 
 /** Which worker queues mean what on screen. The job's data says which account. */
-const QUEUE_EVENTS: { queue: 'ingest' | 'events' | 'ai' | 'outbound'; event: LiveEventName }[] = [
+const QUEUE_EVENTS: {
+  queue: 'ingest' | 'events' | 'ai' | 'outbound' | 'privacy';
+  event: LiveEventName;
+}[] = [
   { queue: 'ingest', event: 'source.updated' },
   { queue: 'events', event: 'conversation.updated' },
   { queue: 'ai', event: 'conversation.updated' },
   { queue: 'outbound', event: 'message.updated' },
+  // An erasure removes a conversation from every list.
+  { queue: 'privacy', event: 'conversation.updated' },
 ];
 
 export interface LiveOptions {
@@ -51,7 +56,9 @@ export interface LiveOptions {
   redis: Redis;
   /** Socket.IO's Redis channels live under this prefix (DASHBOARD_REDIS_PREFIX). */
   prefix: string;
-  queues: Pick<Queues, 'prefix' | 'ingest' | 'events' | 'ai' | 'outbound'>;
+  queues: Pick<Queues, 'prefix' | 'ingest' | 'events' | 'ai' | 'outbound'> & {
+    privacy: PrivacyQueue;
+  };
   allowedOrigins: ReadonlySet<string>;
   logger: Logger;
   /** How often an open socket re-checks its session (tests make it short). */

@@ -26,6 +26,20 @@ const START = new Set([
   'चालू करो',
 ]);
 
+/** "Delete my data" (SECURITY.md §7.3): asks first, with a confirmation step. */
+const DELETE = new Set([
+  'delete my data',
+  'erase my data',
+  'delete my details',
+  'mera data delete karo',
+  'mera data hatao',
+  'मेरा डेटा हटाओ',
+  'मेरा डेटा डिलीट करो',
+]);
+
+/** The confirmation, where there are no buttons (WhatsApp). */
+const DELETE_CONFIRM = new Set(['delete everything', 'sab kuch delete karo', 'सब कुछ हटाओ']);
+
 const normalize = (text: string) =>
   text
     .normalize('NFKC')
@@ -34,10 +48,14 @@ const normalize = (text: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-export function complianceIntent(text: string | undefined): 'stop' | 'start' | undefined {
+export function complianceIntent(
+  text: string | undefined,
+): 'stop' | 'start' | 'delete_my_data' | 'delete_confirm' | undefined {
   if (!text || text.length > 40) return undefined;
   const normalized = normalize(text);
   if (STOP.has(normalized)) return 'stop';
   if (START.has(normalized)) return 'start';
+  if (DELETE.has(normalized)) return 'delete_my_data';
+  if (DELETE_CONFIRM.has(normalized)) return 'delete_confirm';
   return undefined;
 }

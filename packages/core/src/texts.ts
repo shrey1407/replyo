@@ -179,6 +179,7 @@ export const BOT_COMMANDS: Record<Lang, { command: string; description: string }
     { command: 'human', description: 'Talk to a person' },
     { command: 'privacy', description: 'Privacy notice' },
     { command: 'stop', description: 'Turn off automated replies' },
+    { command: 'delete_my_data', description: 'Delete my data' },
   ],
   hi: [
     { command: 'start', description: 'शुरू करें और गोपनीयता सूचना देखें' },
@@ -186,6 +187,7 @@ export const BOT_COMMANDS: Record<Lang, { command: string; description: string }
     { command: 'human', description: 'किसी व्यक्ति से बात करें' },
     { command: 'privacy', description: 'गोपनीयता सूचना' },
     { command: 'stop', description: 'स्वचालित जवाब बंद करें' },
+    { command: 'delete_my_data', description: 'मेरा डेटा हटाएँ' },
   ],
 };
 
@@ -200,3 +202,40 @@ export const botDescription = (business: string, privacyUrl: string, handoff = t
     : `AI assistant for ${business}.`
   ).slice(0, 120),
 });
+
+// ---- Deleting a person's data (Phase 4, SECURITY.md §7.3, EC-J04) ----
+
+/** Telegram: asked with two buttons, which work once and for 30 minutes. */
+export const eraseQuestion: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`क्या ${business} के पास मौजूद आपका सारा डेटा हटा दें? आपके संदेश और जानकारी हट जाएँगे, और यह वापस नहीं हो सकता।`
+    : html`Delete all your data with ${business}? Your messages and details will be removed, and this can't be undone.`;
+
+/** Button labels are plain text, not HTML. */
+export const eraseButtons = (lang: Lang) =>
+  lang === 'hi'
+    ? { erase: 'सब कुछ हटाएँ', keep: 'रद्द करें' }
+    : { erase: 'Delete everything', keep: 'Cancel' };
+
+/** WhatsApp (no buttons here): a reply word confirms, within 30 minutes. */
+export const eraseQuestionByKeyword: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`${business} के पास मौजूद आपका सारा डेटा हटाने के लिए 30 मिनट के अंदर DELETE EVERYTHING लिखकर भेजें। आपके संदेश और जानकारी हट जाएँगे, और यह वापस नहीं हो सकता। कुछ और भेजने पर आपका डेटा बना रहेगा।`
+    : html`To delete all your data with ${business}, reply DELETE EVERYTHING within 30 minutes. Your messages and details will be removed, and this can't be undone. Anything else keeps your data.`;
+
+/** The last message about it (EC-O03: and other apps' chats with the same verified phone). */
+export const eraseScheduled = (lang: Lang, business: string, alsoOtherChats: boolean) => {
+  if (lang === 'hi') {
+    const base = 'आपका डेटा जल्द ही हटा दिया जाएगा। इस बारे में यह हमारा आख़िरी संदेश है।';
+    return alsoOtherChats
+      ? `${base} ${html`उसी फ़ोन नंबर से ${business} के साथ आपकी दूसरी चैट भी हटाई जाएँगी।`}`
+      : base;
+  }
+  const base = 'Your data will be deleted shortly. This is our last message about it.';
+  return alsoOtherChats
+    ? `${base} ${html`Your chats with ${business} on other apps with the same phone number are deleted too.`}`
+    : base;
+};
+
+export const eraseCancelled = (lang: Lang) =>
+  lang === 'hi' ? 'ठीक है, कुछ भी नहीं हटाया गया।' : 'Okay, nothing was deleted.';

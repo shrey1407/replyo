@@ -12,6 +12,7 @@ import { Settings } from './pages/bot-settings';
 import { Bots, NewBot } from './pages/bots';
 import { Conversations } from './pages/conversations';
 import { Layout, NotFound } from './pages/layout';
+import { PrivacyPage } from './pages/privacy';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,6 +30,8 @@ const router = createBrowserRouter([
   { path: '/forgot-password', element: <ForgotPassword /> },
   { path: '/reset-password', element: <ResetPassword /> },
   { path: '/invite', element: <Invite /> },
+  // Public: each bot's privacy notice (no sign-in).
+  { path: '/privacy/:handle', element: <PrivacyPage /> },
   {
     path: '/',
     element: <Layout />,

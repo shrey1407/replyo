@@ -608,6 +608,16 @@ be deleted, it really happens.
   the gap list with "Add answer"; conversations with search; costs; the team; the audit log.
   The test chat and the web publish options have marked places for track A's kit. The dashboard
   and its API share one origin through a proxy (D-072).
+- **Milestone 3 — privacy and the end-to-end test: built 25 Nov 2026.** A privacy notice per
+  bot, generated from what it does (D-077). "Delete my data" from Telegram (`/delete_my_data`,
+  two buttons on one single-use nonce), WhatsApp (DELETE MY DATA, then DELETE EVERYTHING) and
+  the dashboard, all becoming one request and one job that deletes the person and everything
+  that cascades from them, keeping keyed hashes only (D-075). A nightly retention purge inside
+  each account's scope (D-076); an export of one person's data. Playwright, on track C's ports:
+  invitation → sign in → create a bot → add a PDF → see it ready → connect a fake Telegram bot →
+  go live, plus a hostile customer name shown as text and a deletion from the dashboard.
+  *Still to do after track A merges:* the test chat and the web publish options (script tag,
+  link and QR code, React snippet, API keys), and the Playwright steps that use them.
 
 **We build**
 - Auth (Better Auth library): login, secure sessions, roles (owner / admin / agent), invites,
@@ -638,12 +648,16 @@ end: sign in → create a bot → add a PDF → test → publish → chat on its
 
 **Done when**
 - [ ] Someone who has never seen Replyo creates, feeds, tests and publishes a Q&A bot on a
-      shareable link and on Telegram in under 10 minutes.
-- [ ] All tests above green.
+      shareable link and on Telegram in under 10 minutes. *(Telegram: done — the Playwright
+      run takes under a minute; the test chat and the shareable link come with track A.)*
+- [ ] All tests above green. *(Green: auth flows, the role × route matrix, cross-account API and
+      WebSocket tests, XSS as plain text, erasure leaving nothing in the database (Redis holds
+      IDs only and no media is stored yet), Playwright up to connecting Telegram. After track A:
+      the test-chat and link-page steps.)*
 
 **Interview takeaway:** sessions vs tokens, RBAC, building a product on your own SDK, job
 progress in a UI, DPDP rights.
-**Decisions:** D-018 – D-020, D-029, D-032.
+**Decisions:** D-018 – D-020, D-029, D-032; as built, D-070 – D-077.
 
 ### Phase 5 — Skills: customer care and lead capture
 

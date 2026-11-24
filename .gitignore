@@ -12,3 +12,7 @@ coverage/
 .env
 .env.*
 !.env.example
+
+# Playwright output (apps/dashboard/e2e)
+test-results/
+playwright-report/
