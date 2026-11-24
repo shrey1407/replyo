@@ -78,13 +78,14 @@ function makeApp(
           pepper: 'test-pepper-0123456789-0123456789-abc',
           limitPrefix: w.prefix,
           limits,
+          // Tests stand in for a proxy, so each test can come from its own address.
+          trustProxyHops: 1,
           heartbeatMs: 200,
           waitTimeoutMs: options.waitTimeoutMs ?? 10_000,
         },
       }),
     ],
   });
-  app.set('trust proxy', 1);
   return { app, streams };
 }
 

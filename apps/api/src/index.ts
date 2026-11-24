@@ -10,21 +10,11 @@ import {
   loadMigrations,
   requiredSchemaVersion,
 } from '@replyo/db';
-import { createLiveReader, createLiveSubscriber } from '@replyo/live';
 import { createLogger, flushErrorReports, initSentry, reportError } from '@replyo/observability';
-import {
-  createProducerConnection,
-  createQueues,
-  createWorkerConnection,
-  enqueueEvent,
-} from '@replyo/queue';
+import { createProducerConnection, createQueues, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck } from '@replyo/shared';
 import { createApp } from './app.js';
-import { createLiveStreams } from './chat/events.js';
-import { createRateLimiter } from './chat/limits.js';
-import { webPagesRouter } from './chat/pages.js';
-import { chatRouter } from './chat/router.js';
-import { createTurnstileVerifier } from './chat/turnstile.js';
+import { webChat } from './chat/index.js';
 import { telegramWebhookRouter } from './telegram-webhook.js';
 import { whatsappWebhookRouter } from './whatsapp-webhook.js';
 
@@ -67,16 +57,8 @@ shutdown.register({ name: 'redis', close: async () => void (await redis.quit()) 
 const queues = createQueues(redis);
 shutdown.register({ name: 'queues', close: () => queues.close() });
 
-// Live events for web chats (D-064): one subscriber connection per process, shared by every
-// open stream; the producer connection reads the streams.
-const liveConnection = createWorkerConnection(config.REDIS_URL);
-liveConnection.on('error', (err) => logger.warn({ err }, 'redis subscriber error'));
-const liveSubscriber = createLiveSubscriber(liveConnection, {
-  onError: (err) => logger.warn({ err }, 'live subscribe failed'),
-});
-shutdown.register({ name: 'live subscriber', close: () => liveSubscriber.close() });
-const liveStreams = createLiveStreams();
-const keyring = createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS));
+// The web chat (Phase 3): the public chat API under /v1, and the bubble's and link pages.
+const web = webChat({ config, pool, redis, queues, logger, shutdown });
 
 let shuttingDown = false;
 const app = createApp({
@@ -93,41 +75,15 @@ const app = createApp({
       pool,
       db: createDb(pool),
       // Each business's app secret is stored encrypted (D-029, D-044).
-      keyring,
+      keyring: createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS)),
       enqueueEvent: (job) => enqueueEvent(queues, job),
       logger,
     }),
-    // The public chat API for the web (Phase 3, ARCHITECTURE §18.10).
-    chatRouter({
-      pool,
-      db: createDb(pool),
-      keyring,
-      limiter: createRateLimiter(redis, (err) => logger.warn({ err }, 'rate limit check failed')),
-      live: { reader: createLiveReader(redis), subscriber: liveSubscriber },
-      streams: liveStreams,
-      enqueueEvent: (job) => enqueueEvent(queues, job),
-      verifyTurnstile: createTurnstileVerifier({ secretKey: config.TURNSTILE_SECRET_KEY }),
-      logger,
-      settings: {
-        publicOrigin: new URL(config.APP_BASE_URL).origin,
-        privacyUrl: config.PRIVACY_POLICY_URL,
-        turnstileSiteKey: config.TURNSTILE_SITE_KEY,
-        pepper: config.IDENTITY_HASH_PEPPER,
-      },
-    }),
-    // The script-tag bubble's loader and iframe page, and the shareable link pages (D-068).
-    webPagesRouter({
-      pool,
-      db: createDb(pool),
-      logger,
-      publicOrigin: new URL(config.APP_BASE_URL).origin,
-    }),
+    ...web.routers,
   ],
   isShuttingDown: () => shuttingDown,
   onError: (err) => reportError(err),
 });
-// The visitor's IP for the abuse limits: this many proxies back in X-Forwarded-For.
-app.set('trust proxy', config.TRUST_PROXY_HOPS);
 
 const server = app.listen(config.PORT, () => {
   logger.info({ port: config.PORT, schema_version: schemaVersion }, 'api listening');
@@ -137,9 +93,7 @@ server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
 shutdown.register({ name: 'http server', close: () => closeServer(server) });
-// Open event streams never finish by themselves: end them so the server can close; clients
-// reconnect (to another instance) and resume from Last-Event-ID.
-shutdown.register({ name: 'live streams', close: () => liveStreams.endAll() });
+shutdown.register({ name: 'live streams', close: web.endStreams });
 shutdown.register({ name: 'readiness', close: () => void (shuttingDown = true) });
 
 /** Stops accepting connections and waits for in-flight requests to finish. */

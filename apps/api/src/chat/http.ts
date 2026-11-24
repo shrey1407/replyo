@@ -32,6 +32,24 @@ export function bearer(req: Request): string | undefined {
   return match?.[1];
 }
 
+/**
+ * The visitor's IP address, for the abuse limits. Behind `hops` proxies we run (the load
+ * balancer, a CDN), each one appended the address it saw to X-Forwarded-For, so the visitor is
+ * that many entries back from the end; anything further left was written by the visitor and
+ * isn't trusted. With no proxy, it's the connection's own address. (The same rule as Express's
+ * "trust proxy" with a hop count, kept here so the web chat doesn't change the whole app.)
+ */
+export function clientIp(req: Request, hops: number): string {
+  const socket = req.socket.remoteAddress ?? 'unknown';
+  if (hops <= 0) return socket;
+  const forwarded = (req.get('x-forwarded-for') ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const chain = [socket, ...forwarded.reverse()];
+  return chain[Math.min(hops, chain.length - 1)]!;
+}
+
 /** The browser's Origin header, if any. Apps and servers send none. */
 export const originOf = (req: Request): string | undefined => req.get('origin') ?? undefined;
 

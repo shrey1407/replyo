@@ -1411,3 +1411,18 @@ the shop (anonymous, a logged-in customer on two devices, the CSS reset, the inl
 bubble on an allowed and a copycat page, and the link page on a computer and a phone. `pnpm size`
 enforces the bundle budgets; `pnpm run publish:kit --dry-run` packs and dry-runs the npm publish;
 `.github/workflows/release.yml` publishes on a `kit-v*` tag with trusted publishing.
+
+**Wiring:** `apps/api/src/chat/index.ts` (`webChat()`) builds everything above; the api's entry
+point only mounts its routers (`/v1`, and the link pages under `/c`) and ends open event streams
+on shutdown. The visitor's IP for the limits is read in the chat code (`clientIp()`, from
+`TRUST_PROXY_HOPS`), so the web chat doesn't change the whole app's proxy setting.
+
+**A web visitor's data, for erasure** (contract 5 in docs/TRACKS.md): their contact (`visitor:` or
+`user:`, with any verified phone and email) — deleting it cascades to their conversation,
+messages and `web_sessions`. One place has no link to the contact: the raw inbox. A web
+message's `webhook_events.payload` holds their text, `sender.externalId` (the contact's external
+ID), display name and language, like Telegram's and WhatsApp's payloads do; erasure deletes
+those rows by channel and `payload->'sender'->>'externalId'`, and the 14-day retention purges
+them anyway. Redis holds only message and contact IDs and keyed IP hashes, which expire within a
+day; the opt-out list keeps a keyed hash by design (D-018). In the visitor's own browser, the kit
+keeps a visitor ID and a session token.

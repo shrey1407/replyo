@@ -15,7 +15,7 @@ export default defineConfig({
   use: { trace: 'retain-on-failure' },
   webServer: {
     command: 'pnpm exec tsx test/e2e-stack.ts',
-    url: 'http://127.0.0.1:4310/',
+    url: 'http://127.0.0.1:3120/',
     timeout: 180_000,
     reuseExistingServer: false,
     stdout: 'pipe',

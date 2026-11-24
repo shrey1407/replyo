@@ -8,7 +8,7 @@
  * shop: pnpm --filter @replyo/web-chat build && pnpm build:kit && pnpm --filter @replyo/example-shop build
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -43,16 +43,17 @@ import {
   enqueueEvent,
 } from '../packages/queue/src/index.js';
 import { uuidv7 } from '../packages/shared/src/index.js';
-import { TEST_REDIS_URL, testUrls } from './support.js';
+import { TEST_DATABASE, TEST_REDIS_URL, testUrls } from './support.js';
 
-export const PORTS = { api: 4300, allowedPage: 4301, blockedPage: 4302, shop: 4310 } as const;
+// Track A's range (docs/TRACKS.md): the main checkout's stack holds 3000, 3001, 4010 and 5173.
+export const PORTS = { api: 3110, allowedPage: 3111, blockedPage: 3112, shop: 3120 } as const;
 const host = '127.0.0.1';
 const origin = (port: number) => `http://${host}:${port}`;
 const root = fileURLToPath(new URL('..', import.meta.url));
 const logger = createLogger({ service: 'e2e', level: 'warn' });
 
-// A database of its own, made fresh on every run.
-const database = `replyo_e2e_${createHash('sha256').update(root).digest('hex').slice(0, 8)}`;
+// A database of its own (this worktree's test database + _e2e), made fresh on every run.
+const database = `${TEST_DATABASE}_e2e`;
 const inDatabase = (url: string) => url.replace(/\/[^/]+$/, `/${database}`);
 const admin = createPool(testUrls.admin, {
   applicationName: 'replyo-e2e-setup',

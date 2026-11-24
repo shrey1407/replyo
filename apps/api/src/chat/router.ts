@@ -9,7 +9,7 @@ import express, { Router, type Request, type Response } from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
 import { streamEvents, type LiveStreams } from './events.js';
-import { bearer, chatCors, fail, originOf, tooMany } from './http.js';
+import { bearer, chatCors, clientIp, fail, originOf, tooMany } from './http.js';
 import {
   DAY,
   DEFAULT_CHAT_LIMITS,
@@ -47,6 +47,8 @@ export interface ChatSettings {
   turnstileSiteKey: string;
   /** Keyed hashes of visitors' IP addresses (IDENTITY_HASH_PEPPER). */
   pepper: string;
+  /** Proxies in front of the api (TRUST_PROXY_HOPS): how to find the visitor's IP. */
+  trustProxyHops?: number;
   /** Redis key prefix for limits; tests use their own. */
   limitPrefix?: string;
   limits?: Partial<ChatLimits>;
@@ -115,6 +117,7 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
   const keys = limitKeys(settings.limitPrefix ?? 'replyo', settings.pepper);
   const router = Router();
   const json = express.json({ limit: '16kb' });
+  const ipOf = (req: Request) => clientIp(req, settings.trustProxyHops ?? 0);
 
   router.use('/v1', chatCors);
 
@@ -173,7 +176,7 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
     const body = SessionBody.safeParse(req.body ?? {});
     if (!body.success) return invalid(res, body.error);
     const origin = originOf(req);
-    const ip = req.ip ?? 'unknown';
+    const ip = ipOf(req);
 
     let target: { tenantId: string; botId: string; apiKeyId?: string; requireLive?: boolean };
     let handle: string;
@@ -324,7 +327,7 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
     }
 
     const { tenantId } = session;
-    const ip = req.ip ?? 'unknown';
+    const ip = ipOf(req);
     const limited = await limiter.hit([
       {
         name: 'messages_per_visitor',
@@ -448,7 +451,7 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
       },
       {
         name: 'connects_per_ip',
-        key: keys.ip(req.ip ?? 'unknown', 'connects'),
+        key: keys.ip(ipOf(req), 'connects'),
         max: limits.eventConnectsPerIpPerMinute,
         windowMs: MINUTE,
       },
