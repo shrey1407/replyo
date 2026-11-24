@@ -15,13 +15,18 @@ export interface Limit {
 export interface RateLimiter {
   /** Counts one hit; `retryAfter` (seconds) when over the limit. */
   hit(bucket: string, subject: string, limit: Limit): Promise<{ ok: boolean; retryAfter: number }>;
-  /** Seconds until a locked subject may try again (0 = not locked). */
-  lockedFor(bucket: string, subject: string): Promise<number>;
   /**
-   * A failed sign-in: from the 5th failure in an hour, the address is locked for a time that
-   * doubles each time — 1, 2, 4 … up to 60 minutes (EC-I08).
+   * Claims one password check for an address BEFORE the password is checked, so a burst of
+   * guesses sent in parallel can't all get through (EC-I08). Five checks an hour run freely; the
+   * fifth failure locks the address for a minute; after a lock ends, one more check is allowed,
+   * and the next lock doubles — 1, 2, 4 … up to 60 minutes. A success clears it all.
    */
-  recordFailure(bucket: string, subject: string): Promise<number>;
+  beginAttempt(
+    bucket: string,
+    subject: string,
+  ): Promise<{ allowed: boolean; retryAfter: number; attempt: number }>;
+  /** The check failed: the fifth failure starts the first lock. */
+  failedAttempt(bucket: string, subject: string, attempt: number): Promise<void>;
   clearFailures(bucket: string, subject: string): Promise<void>;
 }
 
@@ -49,19 +54,25 @@ export function createRateLimiter(redis: Redis, options: { prefix: string; secre
       return { ok: true, retryAfter: 0 };
     },
 
-    async lockedFor(bucket, subject) {
-      const ttl = await redis.ttl(`${keyOf(bucket, subject)}:lock`);
-      return ttl > 0 ? ttl : 0;
+    async beginAttempt(bucket, subject) {
+      const key = keyOf(bucket, subject);
+      // INCR is atomic: however many requests arrive at once, each gets its own number.
+      const attempt = await redis.incr(`${key}:fails`);
+      await redis.expire(`${key}:fails`, 3_600);
+      if (attempt <= FREE_FAILURES) return { allowed: true, retryAfter: 0, attempt };
+      // Past the free checks: one check per lock period. Taking the lock (NX) is that check;
+      // everyone else waits for it to end.
+      const seconds = Math.min(60 * 2 ** (attempt - FREE_FAILURES - 1), MAX_LOCK_SECONDS);
+      if ((await redis.set(`${key}:lock`, '1', 'EX', seconds, 'NX')) === 'OK') {
+        return { allowed: true, retryAfter: 0, attempt };
+      }
+      const ttl = await redis.ttl(`${key}:lock`);
+      return { allowed: false, retryAfter: ttl > 0 ? ttl : seconds, attempt };
     },
 
-    async recordFailure(bucket, subject) {
-      const key = keyOf(bucket, subject);
-      const failures = await redis.incr(`${key}:fails`);
-      await redis.expire(`${key}:fails`, 3_600);
-      if (failures < FREE_FAILURES) return 0;
-      const seconds = Math.min(60 * 2 ** (failures - FREE_FAILURES), MAX_LOCK_SECONDS);
-      await redis.set(`${key}:lock`, '1', 'EX', seconds);
-      return seconds;
+    async failedAttempt(bucket, subject, attempt) {
+      if (attempt !== FREE_FAILURES) return;
+      await redis.set(`${keyOf(bucket, subject)}:lock`, '1', 'EX', 60);
     },
 
     async clearFailures(bucket, subject) {

@@ -61,6 +61,31 @@ describe('bots', () => {
     });
   });
 
+  it('keeps a handle once links have gone out, and changes nothing when a change is refused', async () => {
+    const bot = await newBot();
+    const renamed = await owner.client.patch<BotReply>(`/api/bots/${bot.id}`, {
+      handle: `fresh-${h.unique()}`,
+    });
+    expect(renamed.status).toBe(200);
+    // A refused change writes nothing, not even the looks that came with it.
+    const taken = await owner.client.patch(`/api/bots/${bot.id}`, {
+      handle: renamed.body.handle === bot.handle ? 'x' : (await newBot()).handle,
+      appearance: { accentColor: '#123456' },
+    });
+    expect(taken.body.error).toBe('handle_taken');
+    const after = await owner.client.get<BotReply>(`/api/bots/${bot.id}`);
+    expect(after.body.appearance.accentColor).toBeUndefined();
+    // Connected to Telegram: its privacy link is out there, so the handle stays.
+    await owner.client.post(`/api/bots/${bot.id}/channels/telegram`, {
+      token: fakeBotToken(newBotId()),
+    });
+    const locked = await owner.client.patch(`/api/bots/${bot.id}`, {
+      handle: `later-${h.unique()}`,
+    });
+    expect(locked.status).toBe(409);
+    expect(locked.body.error).toBe('handle_locked');
+  });
+
   it('changes settings and looks, and refuses bad values with a clear message', async () => {
     const bot = await newBot();
     const updated = await owner.client.patch<BotReply & { greeting: string; tone: string }>(
@@ -112,8 +137,32 @@ describe('bots', () => {
     );
     expect(row).toMatchObject({ status: 'paused' });
     expect(row!.deletedAt).not.toBeNull();
-    expect(row!.handle).not.toBe(bot.handle); // the link is free for someone else
+    // The handle stays with the deleted bot: links already sent never lead to someone else.
+    expect(row!.handle).toBe(bot.handle);
+    expect(row!.fallbackContact).toBeNull();
     expect((await h.client().get(`/api/public/bots/${bot.handle}/privacy`)).status).toBe(404);
+    const squatter = await owner.client.post('/api/bots', {
+      name: 'Squatter',
+      template: 'qa',
+      handle: bot.handle,
+    });
+    expect(squatter.body.error).toBe('handle_taken');
+    // A connect racing the delete can't bring the bot back to life.
+    const { connectTelegramBot, TelegramConnectError } = await import('@replyo/core');
+    await expect(
+      connectTelegramBot({
+        db: h.db,
+        keyring: (await import('@replyo/crypto')).createLocalKeyring(
+          new Map([[1, randomBytes(32)]]),
+        ),
+        telegramBaseUrl: h.telegram.baseUrl,
+        tenantId,
+        botId: bot.id,
+        token: fakeBotToken(newBotId()),
+        transport: 'polling',
+        privacyUrl: 'http://localhost:3200/privacy',
+      }),
+    ).rejects.toBeInstanceOf(TelegramConnectError);
     const channels = await withTenant(h.db, tenantId, (tx) =>
       tx.select().from(schema.channels).where(eq(schema.channels.botId, bot.id)),
     );

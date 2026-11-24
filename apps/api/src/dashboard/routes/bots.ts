@@ -1,5 +1,6 @@
 import {
   assertChannelAllowed,
+  BotAppearance,
   botPrivacyUrl,
   connectTelegramBot,
   connectWhatsAppNumber,
@@ -7,6 +8,7 @@ import {
   deleteBot,
   disconnectChannel,
   getLiveBot,
+  handleIsLocked,
   listBotChannels,
   listBotSummaries,
   recordAudit,
@@ -114,12 +116,28 @@ export function botRoutes(ctx: DashboardContext): RouteSpec[] {
       async handler(req, res) {
         const { tenantId, user } = member(res);
         const botId = idParam(req, 'botId', 'That bot');
-        await getLiveBot(db, tenantId, botId);
+        const current = await getLiveBot(db, tenantId, botId);
         const { appearance, ...settings } = (req.body ?? {}) as Record<string, unknown>;
+        if (appearance !== undefined && !BotAppearance.safeParse(appearance).success) {
+          // Checked first, so a refused change writes nothing at all.
+          await updateBotAppearance(db, tenantId, botId, appearance);
+        }
+        if (
+          typeof settings.handle === 'string' &&
+          settings.handle !== current.handle &&
+          (await handleIsLocked(db, tenantId, botId))
+        ) {
+          throw new HttpError(
+            409,
+            'handle_locked',
+            "This bot's links have already reached people, so its handle can't change.",
+          );
+        }
         let bot: Bot | undefined;
-        if (appearance !== undefined)
-          bot = await updateBotAppearance(db, tenantId, botId, appearance);
         if (Object.keys(settings).length > 0) bot = await updateBot(db, tenantId, botId, settings);
+        if (appearance !== undefined) {
+          bot = await updateBotAppearance(db, tenantId, botId, appearance);
+        }
         if (!bot) throw new HttpError(400, 'invalid_input', 'Nothing to change.');
         await recordAudit(db, {
           tenantId,

@@ -1,6 +1,6 @@
 import { identityHash } from '@replyo/crypto';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
-import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { auditIn } from '../accounts/audit.js';
 
@@ -200,17 +200,26 @@ export async function processErasure(
         counts.conversations = chatIds.length;
       }
 
-      // Raw webhook events (14 days at most) with the person's ID anywhere in them. Telegram
-      // IDs are numbers in the payload, WhatsApp IDs strings: both forms are looked for.
+      // Raw webhook events (kept 14 days) where the person is the sender or the chat — never
+      // just any event containing their number (someone else may have typed it). Events not
+      // processed yet stay: a WhatsApp batch can hold other people's messages too, and the
+      // 14-day purge takes them.
       for (const person of people) {
         const asNumber = /^\d{1,18}$/.test(person.externalId) ? person.externalId : null;
+        const sender = sql`jsonb_build_object('s', ${person.externalId}::text)`;
         const removed = await tx
           .delete(webhookEvents)
           .where(
             and(
               eq(webhookEvents.channelId, person.channelId),
-              sql`(jsonb_path_exists(${webhookEvents.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', ${person.externalId}::text))
-                   OR (${asNumber}::text IS NOT NULL AND jsonb_path_exists(${webhookEvents.payload}, '$.** ? (@ == $id)', jsonb_build_object('id', ${asNumber}::numeric))))`,
+              ne(webhookEvents.status, 'received'),
+              sql`(
+                (${asNumber}::text IS NOT NULL AND (
+                  jsonb_path_exists(${webhookEvents.payload}, '$.*.from.id ? (@ == $n)', jsonb_build_object('n', ${asNumber}::numeric))
+                  OR jsonb_path_exists(${webhookEvents.payload}, '$.*.chat.id ? (@ == $n)', jsonb_build_object('n', ${asNumber}::numeric))))
+                OR jsonb_path_exists(${webhookEvents.payload}, '$.entry[*].changes[*].value.contacts[*].wa_id ? (@ == $s)', ${sender})
+                OR jsonb_path_exists(${webhookEvents.payload}, '$.entry[*].changes[*].value.messages[*].from ? (@ == $s)', ${sender})
+                OR jsonb_path_exists(${webhookEvents.payload}, '$.entry[*].changes[*].value.statuses[*].recipient_id ? (@ == $s)', ${sender}))`,
             ),
           )
           .returning({ id: webhookEvents.id });

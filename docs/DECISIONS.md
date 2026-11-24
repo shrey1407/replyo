@@ -1592,7 +1592,11 @@ D-030.*
     in a header a cross-site form can't set.
   - **Rate limits (EC-I08):** in Redis, keyed by hashes (never a raw email or IP): per IP, per
     user, and per email address for sign-in, where the fifth failure in an hour locks the address
-    for 1 minute, then 2, 4 … up to an hour. Reset emails: three an hour per address.
+    for 1 minute, then 2, 4 … up to an hour. Each attempt is counted *before* its password is
+    checked (an atomic counter), so a burst sent in parallel gets no extra guesses; guessing the
+    current password on "change password" counts the same way. Reset emails: three an hour per
+    address. Behind a proxy, `TRUSTED_PROXY_HOPS` says which `X-Forwarded-For` entry is the
+    client's.
   - **Sessions:** 24 hours idle, refreshed hourly; 14 days at most, however active.
   - **Leaks:** the session token Better Auth returns for bearer clients never leaves the server;
     request bodies are parsed only after the checks pass, and never logged.
@@ -1654,10 +1658,15 @@ D-030.*
 - **Options:** (a) delete everything at once; (b) a `deleted_at` mark: the bot is paused and
   hidden, its channels disconnected and its content removed, while its conversations stay until
   retention ends.
-- **Decision:** (b). Deleting is for owners only, since it cuts off live chats. The bot's handle
-  is freed, its Telegram webhook removed (best effort, after the database says
-  "disconnected"), its tokens wiped, and its content and gap list deleted. The nightly purge
-  (milestone 3) removes the bot itself once its last conversation is gone.
+- **Decision:** (b). Deleting is for owners only, since it cuts off live chats. Its Telegram
+  webhook is removed (best effort, after the database says "disconnected"), its tokens wiped,
+  its content, gap list and words (description, instructions, greeting, contact) deleted. The
+  nightly purge (milestone 3) removes its channels once its last conversation is gone.
+  - **Handles are never reused.** A handle is in every link a bot has sent: its privacy page
+    and, later, its shareable link. If another account could take a deleted or renamed bot's
+    handle, old links would show that account's notice and contact. So the deleted bot's row
+    stays for good, hidden, keeping its handle; and once a bot has been connected anywhere,
+    its handle can't change (found in the review of 25 Nov).
 - **Why:** deleting a bot shouldn't silently delete customers' history ahead of the retention
   the business promised them.
 - **Trade-off:** a deleted bot's row lingers, hidden, until its last conversation expires.
@@ -1683,7 +1692,9 @@ D-030.*
   - **Deleting:** the job deletes the contact, and `ON DELETE CASCADE` takes their
     conversations, messages and buttons — and every other track's table that links to a contact
     or conversation (contract 5; a test fails if a foreign key there neither cascades nor
-    clears). Their raw webhook events go too, found by their ID anywhere in the payload. Another
+    clears). Their raw webhook events go too: those where they are the sender or the chat, never
+    just any event containing their number, and only once processed (an unprocessed WhatsApp
+    batch may hold others' messages; the 14-day purge takes it). Another
     contact of the account with the same *verified* phone or email is the same person and goes
     too, and the last message says so (EC-O03). The opt-out list keeps its hash, so a returning
     person who had said STOP stays opted out (EC-J05).
@@ -1708,8 +1719,9 @@ D-030.*
 - **Decision:** (b), like the reconciler's lookups. Per account, in batches of 500: conversations
   quiet for longer than the account's retention (3, 6, 12 or 24 months; 6 at most for bots with
   health topics), contacts with no conversation left, raw webhook events after 14 days, used or
-  expired buttons after a day, AI cost records after 12 months, old gap-list questions, and
-  deleted bots once their last conversation has gone (D-074). Then expired sessions and
+  expired buttons after a day, AI cost records after 12 months, old gap-list questions, and a
+  deleted bot's channels once its last conversation has gone (its row stays, D-074). Contacts
+  follow their bot's rule, so health topics cap them at 6 months too. Then expired sessions and
   one-time tokens. It runs at 03:30 India time.
 - **Why:** the purge can't touch another account even by mistake, and the worker needs no
   second, more powerful database connection.

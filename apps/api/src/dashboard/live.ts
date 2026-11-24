@@ -27,6 +27,7 @@ import type { LiveEventName, LiveEvents } from './context.js';
 
 const ROOMS = {
   account: (tenantId: string) => `tenant:${tenantId}`,
+  user: (userId: string) => `user:${userId}`,
   session: (sessionId: string) => `session:${sessionId}`,
   member: (tenantId: string, userId: string) => `member:${tenantId}:${userId}`,
 };
@@ -75,7 +76,12 @@ export function createLive(options: LiveOptions) {
       io?.to(ROOMS.account(tenantId)).emit(event, { ...data, at: new Date().toISOString() });
     },
     disconnect(room) {
-      const name = 'session' in room ? ROOMS.session(room.session) : ROOMS.member(...room.member);
+      const name =
+        'session' in room
+          ? ROOMS.session(room.session)
+          : 'user' in room
+            ? ROOMS.user(room.user)
+            : ROOMS.member(...room.member);
       io?.in(name).disconnectSockets(true);
     },
   };
@@ -180,6 +186,7 @@ export function createLive(options: LiveOptions) {
         // The server picks the rooms; nothing a client sends can change them (EC-I06).
         void socket.join([
           ROOMS.account(tenantId),
+          ROOMS.user(userId),
           ROOMS.session(sessionId),
           ROOMS.member(tenantId, userId),
         ]);

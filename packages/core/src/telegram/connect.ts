@@ -3,11 +3,10 @@ import { randomToken, sha256, type Keyring } from '@replyo/crypto';
 import { isUniqueViolation, schema, withTenant, type Db } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
 import { and, eq, inArray, ne } from 'drizzle-orm';
-import { getBot } from '../bots.js';
 import { botPrivacyUrl } from '../privacy/page.js';
 import { botCommands, botDescription } from '../texts.js';
 
-const { channels, conversations, telegramBots } = schema;
+const { bots, channels, conversations, telegramBots } = schema;
 
 export type TelegramConnectErrorCode =
   | 'invalid_token'
@@ -114,8 +113,9 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
   let saved: { channelId: string; business: string; handle: string; handoff: boolean };
   try {
     saved = await withTenant(db, tenantId, async (tx) => {
-      const bot = await getBot(tx, botId);
-      if (!bot) throw new TelegramConnectError('unknown_bot', 'No such bot.');
+      // Locked, so deleting the bot (dashboard/bots.ts) and connecting it can't interleave.
+      const [bot] = await tx.select().from(bots).where(eq(bots.id, botId)).for('update');
+      if (!bot || bot.deletedAt) throw new TelegramConnectError('unknown_bot', 'No such bot.');
 
       const [existing] = await tx
         .select({
@@ -249,12 +249,16 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
     throw problem;
   }
 
-  // 3. Live.
-  await withTenant(db, tenantId, (tx) =>
+  // 3. Live — unless the bot was deleted or the channel disconnected meanwhile.
+  const [live] = await withTenant(db, tenantId, (tx) =>
     tx
       .update(channels)
       .set({ status: 'active', connectedAt: new Date() })
-      .where(eq(channels.id, saved.channelId)),
+      .where(and(eq(channels.id, saved.channelId), eq(channels.status, 'paused')))
+      .returning({ id: channels.id }),
   );
+  if (!live) {
+    throw new TelegramConnectError('unknown_bot', 'The bot was deleted or disconnected meanwhile.');
+  }
   return { channelId: saved.channelId, botUserId: me.id, username, transport };
 }

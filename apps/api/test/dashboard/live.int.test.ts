@@ -144,6 +144,20 @@ describe('when access ends', () => {
     expect(await refused(open(owner))).toBe('signed_out');
   });
 
+  it('closes every socket of a user whose password was reset', async () => {
+    const tenantId = await h.newAccount();
+    const owner = await h.member(tenantId, 'owner');
+    const socket = open(owner);
+    await connected(socket);
+    const gone = disconnected(socket);
+    await h.client().post('/api/password/forgot', { email: owner.email });
+    await expect.poll(() => h.mailer.sent.some((m) => m.to === owner.email)).toBe(true);
+    const text = h.mailer.sent.findLast((m) => m.to === owner.email)!.text;
+    const token = /#token=([A-Za-z0-9_-]+)/.exec(text)![1]!;
+    await h.client().post('/api/password/reset', { token, password: 'a brand new password' });
+    await gone;
+  });
+
   it('notices a session that ended some other way', async () => {
     const tenantId = await h.newAccount();
     const owner = await h.member(tenantId, 'owner');

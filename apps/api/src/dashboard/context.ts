@@ -13,7 +13,9 @@ import type { Limit } from './rate-limit.js';
 export interface LiveEvents {
   toAccount(tenantId: string, event: LiveEventName, data: Record<string, string>): void;
   /** Ends live connections (a removed member, a signed-out or switched session). */
-  disconnect(room: { session: string } | { member: [tenantId: string, userId: string] }): void;
+  disconnect(
+    room: { session: string } | { user: string } | { member: [tenantId: string, userId: string] },
+  ): void;
 }
 
 export type LiveEventName =

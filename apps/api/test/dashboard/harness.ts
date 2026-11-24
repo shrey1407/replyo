@@ -26,10 +26,15 @@ export interface Reply<T = Record<string, unknown>> {
   headers: Headers;
 }
 
-/** A browser: keeps cookies, sends the dashboard's Origin, and the CSRF token once it has one. */
+/**
+ * A browser: keeps cookies, sends the dashboard's Origin, and the CSRF token once it has one.
+ * Each one has its own address, as if behind the dashboard's proxy, so per-IP limits treat
+ * test clients like different people.
+ */
 export class Client {
   readonly cookies = new Map<string, string>();
   csrf: string | undefined;
+  readonly ip = `198.51.100.${1 + Math.floor(Math.random() * 250)}`;
 
   constructor(
     private readonly baseUrl: string,
@@ -51,6 +56,7 @@ export class Client {
       method,
       headers: {
         origin: this.origin,
+        'x-forwarded-for': this.ip,
         ...(this.cookies.size ? { cookie: this.cookieHeader() } : {}),
         ...(this.csrf ? { 'x-csrf-token': this.csrf } : {}),
         ...(body !== undefined && !isRaw ? { 'content-type': 'application/json' } : {}),
@@ -140,6 +146,8 @@ export async function startDashboard() {
     TELEGRAM_TRANSPORT: 'polling',
     META_GRAPH_BASE_URL: telegram.graphBaseUrl,
     ENCRYPTION_KEYS: `1:${randomBytes(32).toString('base64')}`,
+    // Test clients say who they are through X-Forwarded-For, as nginx would (Client.ip).
+    TRUSTED_PROXY_HOPS: '1',
   });
   const dashboard = createDashboard({
     pool,

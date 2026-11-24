@@ -472,6 +472,8 @@ New cases found while building the dashboard, numbered from 70 within their sect
 | EC-I75 | Two owners demote each other at the same moment | The members are locked during each change: one change waits, and the account keeps an owner | 4 | Manual |
 | EC-I76 | Redis is down | Sign-in and the API keep working; rate limits are skipped (and logged) until it's back; live updates pause and the page refetches when they return | 4 | Manual |
 | EC-I77 | A request comes from another site with the victim's cookie | `403`: wrong Origin, cross-site Fetch Metadata, or no CSRF token | 4 | Auto |
+| EC-I78 | Twenty wrong passwords for one address arrive at once | Each is counted before it's checked: at most six are checked, the rest get `429` | 4 | Auto |
+| EC-I79 | An admin re-invites an address that has an open owner invitation | Refused; only an owner can change or cancel an owner invitation | 4 | Auto |
 | EC-J70 | DELETE EVERYTHING on WhatsApp without being asked first | An ordinary message: nothing is deleted | 4 | Auto |
 | EC-J71 | "Cancel" is tapped, then "Delete everything" on the same question | The first tap uses the nonce up; the second does nothing | 4 | Auto |
 | EC-J72 | The erasure job runs while the goodbye is still queued | It waits (up to 10 minutes) for the goodbye to go out, then deletes | 4 | Auto |
@@ -480,7 +482,8 @@ New cases found while building the dashboard, numbered from 70 within their sect
 | EC-J75 | The business deletes a person's data from the dashboard | Owner or admin, after typing "delete"; queued at once; the audit log records the request and the erasure | 4 | Auto |
 | EC-J76 | A person asks "what do you have about me?" | An admin exports a JSON file of their details and messages (our replies as plain text) to share with them; the export is in the audit log | 4 | Auto |
 | EC-K70 | An AI call with a model missing from the price table | Counted as "unpriced" on the costs page, never as $0 | 4 | Auto |
-| EC-Q70 | A deleted bot's handle | Freed at once for another bot; its privacy page stops existing | 4 | Auto |
+| EC-Q70 | A deleted bot's handle | Kept by the deleted bot for good, so old links never lead to another bot; its privacy page answers `404` | 4 | Auto |
+| EC-Q74 | An owner renames a bot's handle after connecting it to Telegram | Refused: its privacy link is already in the bot's profile and people's chats | 4 | Auto |
 | EC-Q71 | An owner goes live with no content ready | A warning first; if they go ahead, the bot says it doesn't know yet and shares their contact | 4 | Manual |
 | EC-Q72 | An uploaded file's name looks like a path (`../../etc/notes.pdf`) | The name is only a label (`.._.._etc_notes.pdf`); the bytes decide the type | 4 | Auto |
 | EC-Q73 | A Telegram token is pasted with a typo | A clear reason ("does not look like a bot token"); the field is emptied, and nothing is logged | 4 | Auto |
