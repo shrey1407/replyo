@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - plugins
 
 # Supply-chain guards (SECURITY.md §5):
 # - dependency install scripts are blocked unless listed here;

@@ -8,6 +8,7 @@ import {
   connectTelegramBot,
   connectWhatsAppNumber,
   createSafeFetcher,
+  createToolbox,
   processEvent,
   recordTelegramUpdate,
   recordWhatsAppEvent,
@@ -117,6 +118,8 @@ export async function createHarness(): Promise<Harness> {
     embedding: { model: 'text-embedding-3-small', dimensions: 1536, timeoutMs: 5_000 },
     // Refuses private addresses, as in production; tests that crawl a local site pass their own.
     fetcher: createSafeFetcher(),
+    // Replyo's own tools (Phase 5); tests that need plugins or services set their own.
+    tools: createToolbox({ logger: quietLogger }),
     logger: quietLogger,
   };
 

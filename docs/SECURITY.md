@@ -90,6 +90,8 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-43 | A malicious release of the developer kit on npm (a stolen account, a poisoned build) | npm 2FA; publishing only from CI with provenance and no long-lived token; no install scripts; a reviewed lockfile; releases built from tagged commits (D-042, D-052) | 3 | Review |
 | T-44 | A general-purpose bot connected to WhatsApp (breaks Meta's ban, which could get numbers blocked) | WhatsApp can only be connected to Q&A, customer-care and lead bots, whose prompts stay on the owner's content (D-050) | 2/4 | Auto |
 | T-45 | Lead details collected without consent, or kept forever (DPDP) | A consent line with a stated purpose before anything is saved; the consent text's version stored with the lead; leads deleted on erasure and by retention | 5 | Auto |
+| T-80 | A plugin reaches more than it should (the database, other customers, what the AI said about *who*) | Plugins get a frozen context with only the account, the bot, the channel and the verified customer; built-in powers (database, turn effects) aren't on it; a plugin for another interface version is refused at start (D-081) | 5 | Auto |
+| T-81 | The AI is pushed into calling tools endlessly, or a tool hangs (cost, slow replies, a stuck worker) | At most 3 tool rounds and 4 calls a round; 20 s for the answer, 5 s per tool; a second invalid call ends in the fallback; per-customer rate limits; every call recorded without its arguments (D-080) | 5 | Auto |
 
 ## 5. Controls by layer (checklist)
 

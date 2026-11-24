@@ -1247,3 +1247,71 @@ D-030.*
   phases to follow at once instead of one.
 - **Say it like this:** "We split the work along the dependency graph, agreed the one interface
   the tracks share before starting, and merged in a fixed order."
+
+### D-080 · Tool calling: the model proposes, code runs it — a loop on top of the reply form
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 1. Builds on D-015 and D-049.*
+
+- **Problem:** Customer-care bots must look things up (orders, hours, products) and act (raise a
+  ticket, hand over). The answer step only filled in a fixed reply form (D-049). How does the
+  model use tools without becoming the one who decides?
+- **Options:** (a) let the model write a "command" in its reply text and parse it; (b) the
+  provider's function calling, looped: the model asks, we run, it answers; (c) decide every
+  tool call in code before the model (keyword rules), and only let the model write words.
+- **Decision:** (b), kept on a short leash, in `core/ai/answer.ts`:
+  - the model either fills in the reply form or asks for tools; Replyo runs them and hands the
+    results back as JSON. At most **3 rounds** with tools; the 4th call must answer
+    (`tool_choice: none`). The whole answer step has **20 s**; each tool **5 s**;
+  - arguments are checked with **zod** (non-strict tool schemas, so optional arguments work and
+    other OpenAI-compatible providers accept them). An invalid call goes back to the model
+    with the reason **once**; a second one ends in the polite fallback (EC-D10);
+  - **side effects are decisions, not actions**: `handoff_to_human` only records that a person
+    is needed; the turn switches the chat over at the last moment, under its lease, so a human
+    takeover still wins the race (D-017). A tool that must act at once (a ticket) is
+    idempotent, so a discarded draft and a retried turn give the same ticket;
+  - every call is recorded in `tool_calls` (tool, outcome, time taken) — **never the
+    arguments or the result**. Rate limits count from that record (order lookups: 5 an hour);
+  - tools come with **skills** (D-050): handoff → `handoff_to_human`, tickets →
+    `create_support_ticket`, orders → the order and product tools; `get_store_hours` goes to any
+    bot whose owner set opening hours. A bot without tools works exactly as in Phase 2, and
+    `composeAnswer` keeps its signature (tools arrive through its dependencies).
+- **Why:** function calling is what the models are trained for, and the loop is easy to bound.
+  Keeping decisions (handoff, identity prompts) in code keeps them testable and unarguable;
+  bounding rounds, time and retries keeps cost and latency predictable.
+- **Trade-off:** each tool round is one more model call (cost and a second or two). Non-strict
+  schemas mean the occasional malformed call — which the second-chance rule absorbs.
+- **Say it like this:** "The model proposes tool calls; code validates them, runs them with
+  server-side identity, bounds the loop, and turns side effects into decisions it applies at the
+  last moment."
+
+### D-081 · The plugin interface v1: its own tiny package, the same one built-in tools use
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 1. Implements D-048.*
+
+- **Problem:** D-048 promised plugins instead of forks. A plugin interface is a promise to
+  other people's code: what is in it, how small can it be, and how do we stop a plugin from
+  reaching what it shouldn't?
+- **Options:** (a) plugins import the core and get everything it has (the database, the
+  queues); (b) a separate, tiny package with only the interface, and a narrow context object;
+  (c) plugins as separate services called over HTTP.
+- **Decision:** (b):
+  - **`@replyo/plugin-api`** holds the whole interface: `definePlugin`, `defineTool`, the
+    context type and `PLUGIN_API_VERSION = 1`. A plugin is a name and some tools; a tool is a
+    name, a description for the AI, a **zod** input schema, the skills that switch it on, and
+    `run(input, context)`;
+  - plugins live in **`plugins/`**, listed in `plugins/index.ts` (one import and one line per
+    plugin). The worker and the command line load that list at start; a plugin written for
+    another version, a taken or badly formed name, or an input that isn't an object **stops the
+    worker at start**, not in a customer's chat;
+  - a plugin's `run` gets a **frozen context with only** the account ID, the bot, the chat's
+    channel and language, the **verified customer** (D-015) and an abort signal for the 5 s
+    limit — no database, no effects, nothing the AI chose about *who*;
+  - Replyo's own tools implement the same interface, plus two powers plugins don't get: the
+    database and a say in what the turn does next;
+  - the sample plugin, `plugins/delivery-pincode`, answers "do you deliver to 560001?" and
+    touches no core file.
+- **Why:** a small interface is a promise we can keep; the frozen context makes "the core
+  enforces identity for every tool" true by construction; loading at start fails fast.
+- **Trade-off:** plugins run in the worker's process: a plugin can still do anything Node can
+  (it's code the operator chose to install). Adding one means editing the list and redeploying,
+  not uploading it at runtime.
+- **Say it like this:** "Plugins get a versioned, minimal interface and a frozen context with
+  only the verified customer — the same interface our own tools use, minus the database."

@@ -1,12 +1,35 @@
 import { LlmError, type LlmErrorKind } from './errors.js';
-import type { EmbedRequest, EmbedResult, LlmProvider, LlmRequest, LlmResult } from './types.js';
+import type {
+  EmbedRequest,
+  EmbedResult,
+  LlmMessage,
+  LlmProvider,
+  LlmRequest,
+  LlmResult,
+} from './types.js';
 
 /**
  * A stand-in LLM for tests and for running Replyo without an API key. Deterministic, free,
  * and honest about being fake: its replies start with "(mock AI)".
  */
 
+/**
+ * What a responder returns: the JSON answer, or `{ toolCalls: [...] }` to ask for tools (only
+ * honoured when the request offers tools).
+ */
 export type MockResponder = (request: LlmRequest) => unknown;
+
+/** A tool call a responder asks for; the mock adds the call ID and JSON-encodes the arguments. */
+export interface MockToolCall {
+  name: string;
+  /** An object (encoded for you) or raw text (sent as is: tests use it for broken JSON). */
+  arguments: Record<string, unknown> | string;
+}
+
+const isToolCallsAnswer = (value: unknown): value is { toolCalls: MockToolCall[] } =>
+  typeof value === 'object' &&
+  value !== null &&
+  Array.isArray((value as { toolCalls?: unknown }).toolCalls);
 
 export interface MockLlmOptions {
   respond?: MockResponder;
@@ -107,19 +130,167 @@ function mockAnswer(last: string, blocks: { label: string; text: string }[]) {
   };
 }
 
+/** The person's latest turn: tool calls and their results come after it. */
+function lastUserIndex(messages: LlmMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i -= 1) if (messages[i]!.role === 'user') return i;
+  return -1;
+}
+
+/** Card labels the core writes for a shared contact ("[contact card]"). */
+const CONTACT_CARD = /^\[(?:contact card|shared contact)\]/i;
+const ORDER_NUMBER =
+  /(?:\border\b|\bord\b|#)\s*(?:no\.?|number|num|id)?\s*[:#-]?\s*([A-Za-z]{0,4}-?\d{3,12})\b/i;
+const ORDER_WORDS =
+  /\b(?:orders?|parcel|package|delivery|shipment|shipped|dispatch(?:ed)?|courier)\b/i;
+const PINCODE = /\b([1-9]\d{5})\b/;
+const DELIVERY_WORDS = /\b(?:deliver(?:y|ies)?|pin ?code|ship(?:ping)?|courier)\b/i;
+const HOURS_WORDS =
+  /\b(?:open|opening|close[sd]?|closing|hours|timings?|kab khul\w*|khula|band hai)\b/i;
+const TICKET_WORDS =
+  /\b(?:ticket|complaint|complain|damaged|broken|defective|wrong item|refund|replace(?:ment)?)\b/i;
+const PRODUCT_WORDS =
+  /\b(?:price|prices|cost|costs|rate|how much|kitne|kitna|under|below|cheaper|do you (?:have|sell)|in stock|available|buy)\b/i;
+const PRICE_LIMIT = /(?:under|below|less than|upto|up to|within)\s*(?:₹|rs\.?|inr)?\s*([\d,]+)/i;
+const LEAD_WORDS =
+  /\b(?:interested|enrol+|join|admission|call me|call back|callback|sign me up|book a (?:demo|call)|demo class)\b/i;
+const CONTACT_DETAILS = /\[(?:phone number|email)\]|\b\d{10}\b|[^\s@]+@[^\s@]+\.\w{2,}/i;
+
+/**
+ * The mock's idea of which tool helps, by simple word rules: an order number → its status;
+ * "where's my order?" → recent orders; "are you open?" → store hours; and so on. Only tools
+ * the request offers are ever called.
+ */
+function mockToolCalls(request: LlmRequest): MockToolCall[] | undefined {
+  const offered = new Set((request.tools ?? []).map((tool) => tool.name));
+  const users = request.messages.filter((m) => m.role === 'user').map((m) => m.content.trim());
+  let text = users.at(-1) ?? '';
+  // "where's my order?" → share the phone → the card: the question was the turn before.
+  if (CONTACT_CARD.test(text)) text = `${users.at(-2) ?? ''}\n${text}`;
+  const call = (name: string, args: Record<string, unknown>) =>
+    offered.has(name) ? [{ name, arguments: args }] : undefined;
+
+  const number = ORDER_NUMBER.exec(text)?.[1];
+  if (number && /\d{3}/.test(number)) {
+    const found = call('get_order_status', { order_number: number });
+    if (found) return found;
+  }
+  const pincode = PINCODE.exec(text)?.[1];
+  if (pincode && DELIVERY_WORDS.test(text)) {
+    const found = call('check_delivery_pincode', { pincode });
+    if (found) return found;
+  }
+  if (ORDER_WORDS.test(text)) {
+    const found = call('list_my_recent_orders', {});
+    if (found) return found;
+  }
+  if (HOURS_WORDS.test(text)) {
+    const found = call('get_store_hours', {});
+    if (found) return found;
+  }
+  if (TICKET_WORDS.test(text)) {
+    const found = call('create_support_ticket', {
+      summary: text.replace(/\s+/g, ' ').slice(0, 200),
+      category: /refund/i.test(text)
+        ? 'refund'
+        : /damaged|broken|defective/i.test(text)
+          ? 'product'
+          : 'other',
+      priority: 'normal',
+    });
+    if (found) return found;
+  }
+  if (LEAD_WORDS.test(text) || (offered.has('capture_lead') && CONTACT_DETAILS.test(text))) {
+    const interest = contentWords(text).slice(0, 6).join(' ') || 'enquiry';
+    const found = call(
+      'capture_lead',
+      CONTACT_DETAILS.test(users.at(-1) ?? '')
+        ? { step: 'save', interest }
+        : { step: 'ask', interest },
+    );
+    if (found) return found;
+  }
+  if (PRODUCT_WORDS.test(text)) {
+    const limit = PRICE_LIMIT.exec(text)?.[1]?.replace(/,/g, '');
+    const query = contentWords(text.replace(PRICE_LIMIT, ' '))
+      .filter((w) => !/^(?:price|cost|rate|kitne|kitna|available|stock|buy|cheaper)$/.test(w))
+      .slice(0, 6)
+      .join(' ');
+    const found = call('search_products', {
+      query: query || text.slice(0, 100),
+      ...(limit ? { max_price: Number(limit) } : {}),
+    });
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** A tool's JSON result, flattened to "key: value" text for the mock's reply. */
+function describeResult(value: unknown, depth = 0): string {
+  if (value === null || value === undefined) return '';
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => describeResult(item, depth + 1))
+      .filter(Boolean)
+      .join('; ');
+  }
+  if (typeof value === 'object') {
+    if (depth > 3) return '';
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => {
+        const text = describeResult(item, depth + 1);
+        if (!text) return '';
+        return typeof item === 'object' ? `${key}: (${text})` : `${key}: ${text}`;
+      })
+      .filter(Boolean)
+      .join(', ');
+  }
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/** After tools ran: say what they returned, plainly (the mock can't phrase anything). */
+function mockToolAnswer(results: string[]): Record<string, unknown> {
+  const parts = results.map((raw) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return raw;
+    }
+    const error = (value as { error?: unknown } | null)?.error;
+    if (error) return "Sorry, I can't check that right now.";
+    return describeResult(value);
+  });
+  return {
+    reply: `(mock AI) ${parts.filter(Boolean).join(' | ')}`.slice(0, 1_200),
+    no_reply: false,
+    needs_human: false,
+    not_sure: false,
+    sources: [],
+  };
+}
+
 /**
  * Answers the schemas core uses: `understand` (D-012), and the reply (`reply`, `no_reply`,
  * `needs_human`, `not_sure`, `sources`): skips "ok" and "thanks", hands "talk to a person"
- * over, answers from REFERENCE when the prompt has it, and otherwise echoes the question.
+ * over, asks for a tool when one helps (and then reports what it returned), answers from
+ * REFERENCE when the prompt has it, and otherwise echoes the question.
  */
 export function defaultMockReply(request: LlmRequest): Record<string, unknown> {
-  const last = request.messages.at(-1)?.content.trim() ?? '';
+  const userAt = lastUserIndex(request.messages);
+  const last = userAt >= 0 ? request.messages[userAt]!.content.trim() : '';
   if (request.output.name === 'understand') return mockUnderstand(last);
   const lastLine = last.split('\n').at(-1)?.trim() ?? '';
   const nothing = { not_sure: false, sources: [] };
   if (SKIP_WORDS.test(lastLine))
     return { reply: '', no_reply: true, needs_human: false, ...nothing };
   if (HUMAN_WORDS.test(last)) return { reply: '', no_reply: false, needs_human: true, ...nothing };
+  const after = request.messages.slice(userAt + 1);
+  const results = after.flatMap((m) => (m.role === 'tool' ? [m.content] : []));
+  if (results.length > 0) return mockToolAnswer(results);
+  if (request.tools?.length && request.toolChoice !== 'none') {
+    const toolCalls = mockToolCalls(request);
+    if (toolCalls) return { toolCalls };
+  }
   const blocks = referenceBlocks(request.system);
   if (blocks) return mockAnswer(last, blocks);
   const quoted = last.length > 120 ? `${last.slice(0, 117)}…` : last;
@@ -202,20 +373,34 @@ export class MockLlmProvider implements LlmProvider {
     const failure = this.failures.shift();
     if (failure) throw new LlmError(failure, `mock LLM failure: ${failure}`);
 
-    const json = (this.options.respond ?? defaultMockReply)(request);
+    const answer = (this.options.respond ?? defaultMockReply)(request);
     const inputChars =
       request.system.length + request.messages.reduce((n, m) => n + m.content.length, 0);
-    return {
-      json,
+    const result = {
       model: `mock/${request.model}`,
       latencyMs: Date.now() - started,
       usage: {
         // Roughly 4 characters per token, so costs and limits behave plausibly in tests.
         inputTokens: Math.ceil(inputChars / 4),
         cachedInputTokens: 0,
-        outputTokens: Math.ceil(JSON.stringify(json).length / 4),
+        outputTokens: Math.ceil(JSON.stringify(answer ?? null).length / 4),
         reasoningTokens: 0,
       },
     };
+    if (isToolCallsAnswer(answer) && request.tools?.length) {
+      return {
+        ...result,
+        json: undefined,
+        toolCalls: answer.toolCalls.map((call) => ({
+          id: `call_${(this.nextCallId += 1)}`,
+          name: call.name,
+          arguments:
+            typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments),
+        })),
+      };
+    }
+    return { ...result, json: answer };
   }
+
+  private nextCallId = 0;
 }

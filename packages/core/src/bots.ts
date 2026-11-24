@@ -223,6 +223,7 @@ export function botProfile(bot: Bot): BotProfile {
     healthTopics: bot.healthTopics,
     handoff: bot.skills.handoff === true,
     fallbackContact: bot.fallbackContact,
+    skills: bot.skills,
   };
 }
 

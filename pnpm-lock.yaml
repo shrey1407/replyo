@@ -139,6 +139,9 @@ importers:
       '@replyo/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@replyo/plugins':
+        specifier: workspace:*
+        version: link:../../plugins
       '@replyo/queue':
         specifier: workspace:*
         version: link:../../packages/queue
@@ -201,6 +204,9 @@ importers:
       '@replyo/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@replyo/plugins':
+        specifier: workspace:*
+        version: link:../../plugins
       '@replyo/queue':
         specifier: workspace:*
         version: link:../../packages/queue
@@ -262,6 +268,9 @@ importers:
       '@replyo/observability':
         specifier: workspace:*
         version: link:../observability
+      '@replyo/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
       '@replyo/shared':
         specifier: workspace:*
         version: link:../shared
@@ -327,6 +336,12 @@ importers:
         specifier: ^10.4.0
         version: 10.4.0
 
+  packages/plugin-api:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/queue:
     dependencies:
       bullmq:
@@ -337,6 +352,15 @@ importers:
         version: 6.1.0
 
   packages/shared: {}
+
+  plugins:
+    dependencies:
+      '@replyo/plugin-api':
+        specifier: workspace:*
+        version: link:../packages/plugin-api
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
 packages:
 

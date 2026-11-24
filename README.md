@@ -189,6 +189,37 @@ and reports pass rates by category, language and bot. It needs `docker compose u
 and uses the test database. With the mock AI it mostly checks search; with a real key
 (see "Real AI replies"), it's the real score, and costs a few US cents.
 
+## Skills: tools, orders and leads
+
+Customer-care and lead-capture bots get **tools** (Phase 5): instead of only writing a reply,
+the AI can ask Replyo to look something up or act — the opening hours, a support ticket, a
+person to take over. Replyo checks every request, runs it with the customer's verified identity
+(never one the AI picked), and gives the result back. A bot only gets the tools its skills
+switch on ([D-050](docs/DECISIONS.md), [D-080](docs/DECISIONS.md)).
+
+Opening hours (the demo bots come with some), in the bot's time zone, with holidays and
+special days:
+
+```bash
+pnpm replyo hours:set demo-store --week "mon-fri 10:00-19:00; sat 10:00-14:00; sun closed" --holiday 2026-11-08=Diwali
+```
+
+```bash
+pnpm replyo hours demo-store
+```
+
+Tickets the AI raised for customers (until the team inbox, after Phase 4):
+
+```bash
+pnpm replyo tickets demo-store
+```
+
+`pnpm replyo ask demo-store "are you open on sunday?"` shows which tools an answer used.
+
+**Plugins** add tools without editing the core ([D-081](docs/DECISIONS.md)): see
+[plugins/README.md](plugins/README.md) and the sample, `plugins/delivery-pincode`, which
+answers "do you deliver to 560001?".
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).

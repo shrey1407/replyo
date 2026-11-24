@@ -634,6 +634,19 @@ opening hours, raises tickets, and hands the chat to a person; the team replies 
 inbox while the bot stays quiet in that chat. Lead capture: when someone is interested, the bot
 asks for their name and phone with a clear consent line, saves the lead and emails the owner.
 
+**Progress: the engine, in three milestones (track B, [TRACKS.md](TRACKS.md))**
+- **Milestone 1 — tools and plugins: built 24 Nov 2026.** The AI uses tools: it asks, Replyo
+  checks the arguments and runs them, and the results go back to it — at most 3 rounds, 5 s per
+  tool, one second chance for an invalid call (D-080). A bot gets the tools its skills switch
+  on. The plugin interface v1 (`@replyo/plugin-api`) and a sample plugin in `plugins/` that adds
+  a delivery pin-code check without touching the core (D-081). `handoff_to_human`,
+  `get_store_hours` (time zones, overnight hours, holidays, special days) and
+  `create_support_ticket`. Command line: `hours`, `hours:set`, `hours:clear`, `tickets`.
+- **Milestone 2 — orders and products:** next.
+- **Milestone 3 — handoff triggers and lead capture:** after that.
+- *Not this round:* every screen (team inbox, leads list, composer, browser notifications,
+  photos in the inbox) — after Phase 4's dashboard.
+
 **We build**
 - **Tools** (D-015): `get_order_status` (Shopify, order CSV or the owner's own API; the order's
   phone must match the customer's verified phone), `list_my_recent_orders`, `search_products`,

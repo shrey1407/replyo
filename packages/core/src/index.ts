@@ -173,3 +173,54 @@ export {
   recordGap,
   type KnowledgeGap,
 } from './knowledge/gaps.js';
+
+// ---- Phase 5: skills (tools, plugins, orders, tickets, handoffs, leads) ----
+export {
+  addDays,
+  DAYS,
+  dayOf,
+  describeSpans,
+  hoursReport,
+  isTimeZone,
+  OpeningHours,
+  openMinutesSince,
+  openState,
+  parseWeeklyHours,
+  planFor,
+  wallClock,
+  type Day,
+  type OpenState,
+} from './skills/hours.js';
+export { getSkillSettings, setOpeningHours, type SkillSettings } from './skills/settings.js';
+export {
+  listTickets,
+  openTicket,
+  TICKET_LIMITS,
+  ticketLabel,
+  type OpenTicketInput,
+  type OpenTicketResult,
+  type Ticket,
+} from './skills/tickets.js';
+export {
+  defineCoreTool,
+  noEffects,
+  type CoreTool,
+  type CoreToolContext,
+  type ToolChat,
+  type ToolServices,
+  type TurnEffects,
+} from './skills/tool.js';
+export {
+  createToolbox,
+  PluginError,
+  TOOL_LIMITS,
+  type Toolbox,
+  type ToolboxOptions,
+  type ToolOutcome,
+  type ToolRun,
+  type ToolSession,
+  type ToolTurn,
+} from './skills/toolbox.js';
+export { BUILT_IN_TOOLS } from './skills/tools/index.js';
+export { ANSWER_BUDGET_MS, TOOL_ROUNDS } from './ai/answer.js';
+export { DEMO_HOURS, seedDemoSkills } from './skills/demo.js';

@@ -16,6 +16,7 @@
     "@replyo/db": "workspace:*",
     "@replyo/llm": "workspace:*",
     "@replyo/observability": "workspace:*",
+    "@replyo/plugins": "workspace:*",
     "@replyo/queue": "workspace:*",
     "@replyo/shared": "workspace:*",
     "pg": "^8.23.1"

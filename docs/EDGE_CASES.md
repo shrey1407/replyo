@@ -129,6 +129,9 @@
 | EC-D22 | Customer asks for the system prompt | Declines; prompts hold no secrets anyway | 2 | Eval |
 | EC-D23 | Customer asks about competitors | Neutral, stays focused on this business | 2 | Eval |
 | EC-D24 | Customer writes a PIN, OTP or card number — or their postal "pin code" | Secrets become `[redacted]` before the AI sees them; a pin code ("pin code 560001", "pincode") is kept, because delivery questions need it | 1 | Auto |
+| EC-D80 | The model calls a tool that doesn't exist, or one the bot's skills don't switch on | Treated as an invalid call: the reason goes back once, then the fallback; the bot never sees tools it doesn't have | 5 | Auto |
+| EC-D81 | A tool (or a plugin) hangs or throws | Stopped at 5 s; the model hears "unavailable" and says it can't check right now; recorded as `timeout` or `error` | 5 | Auto |
+| EC-D82 | The model hands over with `handoff_to_human` but still writes a reply | The fixed handover text is sent, never the model's words; the switch happens at the check before sending | 5 | Auto |
 
 ## E. Knowledge-base ingestion
 
@@ -169,6 +172,8 @@
 | EC-F09 | Store hours: overnight (6 pm–2 am), holidays, special days, timezone | Computed by code from the business's settings | 5 | Auto |
 | EC-F10 | Customer asks for a ticket twice | One open ticket per session; same number returned | 5 | Auto |
 | EC-F11 | Tool returns lots of data | Trimmed to the fields needed | 5 | Auto |
+| EC-F80 | Two turns raise a ticket for the same chat at the same moment | The database allows one open ticket per chat; the loser gets the same number | 5 | Auto |
+| EC-F81 | "Are you open on Sunday?" when the bot has no hours set up | `get_store_hours` isn't offered; the AI answers from the content or says it isn't sure | 5 | Auto |
 
 ## G. Handoff and inbox
 

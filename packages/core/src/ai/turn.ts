@@ -16,8 +16,9 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
-import { botProfile } from '../bots.js';
+import { botProfile, type BotSkills } from '../bots.js';
 import { hasConsent } from '../consent.js';
+import { verifiedIdentityOf } from '../identity.js';
 import { recordGap } from '../knowledge/gaps.js';
 import { queueReply } from '../outbound/queue.js';
 import * as texts from '../texts.js';
@@ -30,6 +31,7 @@ import {
 import type { BotProfile, ChannelType, PromptMessage } from './prompt.js';
 import { redactSensitive } from './redact.js';
 import { startTyping, type TypingDependencies } from './typing.js';
+import type { ToolChat } from '../skills/tool.js';
 
 export type { AiSettings } from './answer.js';
 
@@ -121,6 +123,9 @@ interface Prepared {
   hasContent: boolean;
   /** Today's conversation costs reached the bot's daily budget (ARCHITECTURE §12). */
   overBudget: boolean;
+  skills: BotSkills;
+  /** Who is chatting, for tools: only what the channel vouched for (D-015). */
+  chat: ToolChat;
 }
 
 type Preparation = { kind: 'ready'; prepared: Prepared } | { kind: 'done'; result: AiTurnResult };
@@ -295,6 +300,15 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
       bot: botProfile(bot),
       hasContent: content !== undefined,
       overBudget: Number(spent?.total ?? 0) >= bot.dailyBudgetMicroUsd,
+      skills: bot.skills,
+      chat: {
+        conversationId: job.conversationId,
+        contactId: contact.id,
+        channel: channel.type,
+        identity: verifiedIdentityOf(contact),
+        phoneVerifiedAt: contact.phoneVerifiedAt,
+        language: texts.languageOf(contact.languageCode),
+      },
     },
   };
 }
@@ -345,6 +359,8 @@ export async function runAiTurn(
           text: m.text && redactSensitive(m.text),
         })),
         hasContent: p.hasContent,
+        skills: p.skills,
+        chat: p.chat,
       });
     } finally {
       stopTyping();

@@ -496,6 +496,33 @@ whichever connector the business set up:
 Whatever the connector returns, the core does the identity match itself, so a bug in a
 business's API can't show one customer another customer's order.
 
+**As built in Phase 5 (track B, milestone 1): tools and plugins.**
+- *The loop* (`core/ai/answer.ts`, D-080): the answer model either fills in the reply form or
+  asks for tools. Replyo runs them and hands the results back as JSON, for at most 3 rounds; the
+  4th call must answer (`tool_choice: none`). The answer step has 20 s in all, each tool 5 s.
+  An invalid call (bad JSON, arguments zod rejects, a tool that doesn't exist) goes back to the
+  model once with the reason; a second one ends in the fallback. A tool that throws or runs out
+  of time reaches the model as `{"error":"unavailable"}`.
+- *The toolbox* (`core/skills/toolbox.ts`): built-in tools and plugins' tools, each offered only
+  to bots whose skills switch it on (D-050); `get_store_hours` to any bot with opening hours.
+  Every call is recorded in `tool_calls` (tool, outcome, time taken — never arguments or
+  results). Rate limits count from it, per customer per hour, across a group of tools.
+- *Decisions, not actions:* `handoff_to_human` sets the turn's `effects.handoff`; the turn hands
+  over under its lease, at the check before sending (D-017). Tools that must act at once are
+  idempotent (one open ticket per chat).
+- *Plugins* (D-081): `@replyo/plugin-api` is the whole interface (v1). Plugins sit in
+  `plugins/` and are listed in `plugins/index.ts`; the worker and the command line load them at
+  start and refuse a broken one. A plugin's `run` gets a frozen context: the account, the bot,
+  the chat's channel and language, the verified customer and an abort signal — no database.
+- *Tools so far:* `handoff_to_human`, `get_store_hours` (a weekly table, holidays and special
+  days, overnight hours, the bot's or the account's time zone; computed in
+  `core/skills/hours.ts`), `create_support_ticket` (numbers per account from T-1001, one open
+  per chat and 3 a day per customer, both enforced by the database), and the sample plugin's
+  `check_delivery_pincode`.
+- *Tables:* `skill_settings` (per bot: opening hours), `tool_calls`, `support_tickets`.
+- *Without tools* — the eval set, a bot with no skills — the answer step is the Phase 2 one:
+  `composeAnswer(deps, input)` takes tools through `deps.tools`, the chat through `input.chat`.
+
 ## 7. Knowledge base and search (RAG)
 
 ```mermaid
