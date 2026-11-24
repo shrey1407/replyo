@@ -110,3 +110,40 @@ the parts that need two tracks:
 
 When a track is merged, drop its databases: `DROP DATABASE replyo_test_<folder>_<hash>` (and
 `…_upgrade`, `…_e2e`).
+
+## How the merge went (25 Nov 2026)
+
+All three tracks are merged into `phases-3-5`, in the agreed order: track A (3efddc3), track C
+(bfc72b1, and its review fixes in aa39393), then track B (a5b43ec). Migrations now run 0011
+(A), 0012–0013 (C), 0014–0016 (B) and 0017 (made at the merge).
+
+What the merge found, and what changed:
+
+- **Types:** track C's dashboard knew only Telegram and WhatsApp; track A added the `web`
+  channel. The type check caught it. The dashboard now labels a bot's "Web chat", and each
+  bot's privacy page explains the web chat when the bot has one.
+- **Two names clashed in `@replyo/core`:** `normalizeEmail` (track C's throws on a bad address,
+  track B's returns nothing) — C's is exported as `normalizeInvitationEmail`; `Mailer` (track
+  C's sends and closes, track B's only sends) — B's is now `AlertMailer`.
+- **Order of messages:** two rows made in the same millisecond could swap places in lists
+  sorted by ID. IDs now count up within a millisecond (D-027).
+- **Security, older than the tracks:** the lookups across accounts were executable by every
+  database role, despite the revokes. Migration 0017 fixes it, with a catalog test
+  (SECURITY.md §10).
+- **Contract 5, deleting a person:** the erasure job now also deletes a web visitor's raw
+  messages and the imported orders matching the person's verified phone or email. Deleting a
+  bot revokes its API keys, ends its web chats and removes its identity secrets (EC-Q06).
+- **The lockfile** was regenerated with `pnpm install`, never merged by hand.
+
+Left as they are, on purpose:
+
+- Two proxy settings: `TRUST_PROXY_HOPS` for the web chat (`/v1`, `/c/`, reached directly) and
+  `TRUSTED_PROXY_HOPS` for the dashboard's `/api` (behind the dashboard's nginx). Both are
+  right today because different proxies stand in front; they become one setting when everything
+  sits behind one load balancer (Phase 7).
+- Two SMTP senders: the dashboard's (invitations, password resets) and the worker's (owner
+  alerts). Same `SMTP_URL` and `EMAIL_FROM`; they can share one later.
+
+Still to do, each needing two tracks: Phase 4's test chat and web publish options, Phase 5's
+team inbox and leads list, order status for a logged-in customer in the example shop, and a
+lead from a link page.

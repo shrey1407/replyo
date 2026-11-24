@@ -6,12 +6,14 @@ Telegram, WhatsApp, or inside your own app with a ready-made React kit.
 
 Replyo is open source under the [MIT license](LICENSE) ([D-046](docs/DECISIONS.md)).
 
-> Status: **Phase 3 built** (on its track, [docs/TRACKS.md](docs/TRACKS.md)). Bots answer from
-> their own content on Telegram and WhatsApp (Phases 1–2), and now on the web: a public chat API,
-> the `@replyo/client` and `@replyo/react` developer kit, a one-line script-tag bubble, and a
-> shareable link page per bot. Next: the builder dashboard (Phase 4), and customer-care and
-> lead-capture skills (Phase 5, being built in parallel). The plan, architecture, security model
-> and design decisions live in [docs/](docs/PLAN.md).
+> Status: **Phases 3 and 4, and Phase 5's engine, built and merged** (25 Nov 2026,
+> [docs/TRACKS.md](docs/TRACKS.md)). Bots answer from their own content on Telegram, WhatsApp
+> and the web: a public chat API, the `@replyo/client` and `@replyo/react` developer kit, a
+> one-line script-tag bubble and a shareable link page per bot. The builder dashboard signs
+> people in by invitation and builds, connects and watches bots. The AI can use tools: orders,
+> products, opening hours, tickets, handoffs and leads. Next: the parts that join them — the
+> dashboard's test chat and web publish options, the team inbox and the leads list. The plan,
+> architecture, security model and design decisions live in [docs/](docs/PLAN.md).
 
 ## Quick start
 
