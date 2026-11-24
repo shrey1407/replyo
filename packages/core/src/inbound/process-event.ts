@@ -5,6 +5,7 @@ import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { complianceIntent } from '../compliance.js';
 import { hasConsent } from '../consent.js';
 import { queueReply } from '../outbound/queue.js';
+import { startHandoff } from '../skills/handoff.js';
 import { recordSharedPhone } from '../skills/share-phone.js';
 import { telegramTokenContext } from '../telegram/connect.js';
 import * as texts from '../texts.js';
@@ -373,11 +374,18 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
         await reply(texts.noHandoffText(lang, ctx.business, ctx.fallbackContact), 'command');
         return true;
       }
-      await ctx.tx
-        .update(conversations)
-        .set({ mode: 'human' })
-        .where(eq(conversations.id, conversation.id));
-      await reply(texts.handoffText(lang, ctx.business), 'command');
+      // A person, with a message that knows the business hours (Phase 5, D-086).
+      await reply(
+        await startHandoff(ctx.tx, {
+          tenantId: ctx.tenantId,
+          botId: ctx.botId,
+          conversationId: conversation.id,
+          reason: 'asked',
+          lang,
+          business: ctx.business,
+        }),
+        'command',
+      );
       return true;
     case 'privacy':
       await reply(texts.privacyText(lang, ctx.business, deps.privacyUrl), 'command');
@@ -594,11 +602,16 @@ async function handleButton(ctx: Context, event: Extract<InboundEvent, { type: '
     // A button from before the bot lost its handoff skill.
     await reply(texts.noHandoffText(lang, ctx.business, ctx.fallbackContact));
   } else {
-    await ctx.tx
-      .update(conversations)
-      .set({ mode: 'human' })
-      .where(eq(conversations.id, conversation.id));
-    await reply(texts.handoffText(lang, ctx.business));
+    await reply(
+      await startHandoff(ctx.tx, {
+        tenantId: ctx.tenantId,
+        botId: ctx.botId,
+        conversationId: conversation.id,
+        reason: 'asked',
+        lang,
+        business: ctx.business,
+      }),
+    );
   }
   answer();
   return true;

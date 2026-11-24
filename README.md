@@ -271,6 +271,32 @@ of three places:
 
 `pnpm replyo orders demo-store` shows where an account's orders come from, and whether it works.
 
+### Handoffs and leads
+
+A customer-care bot hands a chat to a person when they ask, when they're upset, when the AI is
+unsure twice or hears the same question three times, when a lookup keeps failing, or when the
+day's AI budget is used up ([D-086](docs/DECISIONS.md)). The message knows your hours ("a person
+will reply here tomorrow at 10:00"), and the agent gets a short AI summary. A lead-capture bot
+asks interested people for their name and number — once, under a fixed consent line — and saves
+them only when they answer ([D-087](docs/DECISIONS.md)).
+
+Get an email for every new lead, and for any chat that waits 15 minutes (of opening hours) for a
+person. Locally the emails land in Mailpit at http://localhost:8025:
+
+```bash
+pnpm replyo alerts demo-store --email you@example.com
+```
+
+```bash
+pnpm replyo handoffs demo-store
+```
+
+```bash
+pnpm replyo leads:export my-lead-bot > leads.csv
+```
+
+The team inbox and the leads list on screen come with the dashboard, after Phase 4.
+
 ### Products
 
 ```bash

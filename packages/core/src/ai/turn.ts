@@ -31,6 +31,13 @@ import {
 import type { BotProfile, ChannelType, PromptMessage } from './prompt.js';
 import { redactSensitive } from './redact.js';
 import { startTyping, type TypingDependencies } from './typing.js';
+import {
+  askedThreeTimes,
+  startHandoff,
+  toolsKeepFailing,
+  unsureLastTime,
+  type HandoffReason,
+} from '../skills/handoff.js';
 import type { ToolChat } from '../skills/tool.js';
 
 export type { AiSettings } from './answer.js';
@@ -333,11 +340,20 @@ export async function runAiTurn(
   const lastPayload = p.pending.at(-1)!.payload;
   const threadId = typeof lastPayload.thread_id === 'number' ? lastPayload.thread_id : undefined;
 
+  // The same question three times: the AI isn't helping, so a person takes over without another
+  // AI call (EC-D18, D-086).
+  const repeated =
+    p.bot.handoff &&
+    !p.overBudget &&
+    askedThreeTimes(
+      p.history,
+      p.pending.map((m) => ({ from: 'customer' as const, kind: m.kind, text: m.text })),
+    );
   let answer: AnswerOutcome | undefined;
   if (p.overBudget) {
     // IDs only: worth a look, and the owner may want a higher budget.
     deps.logger.warn({ tenant_id: tenantId, bot_id: p.botId }, 'bot is over its daily AI budget');
-  } else {
+  } else if (!repeated) {
     // 4. The answer: outside any transaction, redacted, with "typing…" showing.
     const stopTyping = await startTyping(deps, {
       tenantId,
@@ -448,8 +464,7 @@ export async function runAiTurn(
       text: string,
       author: 'ai' | 'system',
       purpose: 'conversation' | 'command',
-      sources?: AnswerOutcome['sources'],
-      replyKeyboard?: QueueReplyInput['replyKeyboard'],
+      extra: Pick<QueueReplyInput, 'sources' | 'replyKeyboard' | 'notSure'> = {},
     ) =>
       queueReply(tx, {
         tenantId,
@@ -459,17 +474,60 @@ export async function runAiTurn(
         author,
         purpose,
         threadId,
-        ...(sources && sources.length > 0 ? { sources } : {}),
-        ...(replyKeyboard
-          ? { replyKeyboard }
+        ...(extra.sources && extra.sources.length > 0 ? { sources: extra.sources } : {}),
+        ...(extra.notSure ? { notSure: true } : {}),
+        ...(extra.replyKeyboard
+          ? { replyKeyboard: extra.replyKeyboard }
           : sharedPhone && p.channelType === 'telegram'
             ? { replyKeyboard: { remove: true as const } }
             : {}),
       });
     const lang: texts.Lang = answer?.understanding?.language === 'hi' ? 'hi' : p.lang;
+    const gap = () =>
+      // Not in the bot's content: on the owner's gap list (ARCHITECTURE §7).
+      recordGap(tx, {
+        tenantId,
+        botId: p.botId,
+        question: p.pending.map((m) => m.text ?? '').join('\n'),
+        queryEn: answer?.understanding?.search_query_en,
+        embedding: answer?.queryEmbedding,
+      });
+
+    // Handoff triggers (D-086), for bots with a person behind them, decided by code: the
+    // budget is used up, the same question three times, the person asked or the AI decided
+    // (angry included), a tool keeps failing, or the AI is unsure twice in a row.
+    let handoff: { reason: HandoffReason; note?: string } | undefined;
+    if (p.bot.handoff) {
+      if (p.overBudget) handoff = { reason: 'budget' };
+      else if (repeated) handoff = { reason: 'repeated' };
+      else if (llmDecision?.needs_human) {
+        const note = answer?.effects?.handoff?.note;
+        handoff = { reason: answer?.handoffReason ?? 'ai', ...(note ? { note } : {}) };
+      } else if (llmDecision && !llmDecision.no_reply && !answer?.effects?.identityNeeded) {
+        if (await toolsKeepFailing(tx, conversationId)) handoff = { reason: 'tool_failing' };
+        else if (llmDecision.not_sure && (await unsureLastTime(tx, conversationId))) {
+          handoff = { reason: 'unsure' };
+        }
+      }
+    }
 
     let result: AiTurnResult;
-    if (!llmDecision) {
+    if (handoff) {
+      await record(tx, 'handoff');
+      const text = await startHandoff(tx, {
+        tenantId,
+        botId: p.botId,
+        conversationId,
+        reason: handoff.reason,
+        ...(handoff.note ? { note: handoff.note } : {}),
+        lang,
+        business: p.bot.name,
+      });
+      const id = await reply(text, 'system', 'command');
+      if (handoff.reason === 'unsure') await gap();
+      await settle(tx, pendingIds, 'answered');
+      result = { status: 'handoff', reason: handoff.reason, sends: [id] };
+    } else if (!llmDecision) {
       // Over budget, the provider is down, or its answer was unusable: say so politely (§4.8).
       await record(tx, 'error');
       const id = await reply(
@@ -495,15 +553,6 @@ export async function runAiTurn(
       );
       await settle(tx, pendingIds, 'answered');
       result = { status: 'replied', reason: 'no_handoff', sends: [id] };
-    } else if (llmDecision.needs_human) {
-      await tx
-        .update(conversations)
-        .set({ mode: 'human' })
-        .where(eq(conversations.id, conversationId));
-      await record(tx, 'handoff');
-      const id = await reply(texts.handoffText(p.lang, p.bot.name), 'system', 'command');
-      await settle(tx, pendingIds, 'answered');
-      result = { status: 'handoff', sends: [id] };
     } else if (answer?.effects?.identityNeeded) {
       // How a customer proves who they are is code's call, not the AI's words (D-082): a fixed
       // message, and on Telegram the "Share my phone number" button (D-036).
@@ -513,8 +562,7 @@ export async function runAiTurn(
         share ? texts.sharePhoneAsk(lang, p.bot.name) : texts.loginForOrders(lang, p.bot.name),
         'system',
         'conversation',
-        undefined,
-        share ? { requestPhone: texts.sharePhoneButton(lang) } : undefined,
+        share ? { replyKeyboard: { requestPhone: texts.sharePhoneButton(lang) } } : {},
       );
       await settle(tx, pendingIds, 'answered');
       result = { status: 'replied', reason: 'identity_needed', sends: [id] };
@@ -524,22 +572,23 @@ export async function runAiTurn(
       result = { status: 'no_reply', sends: [] };
     } else {
       await record(tx, 'replied');
-      const id = await reply(
-        formatForChannel(p.channelType, answer!.reply),
-        'ai',
-        'conversation',
-        answer!.sources,
-      );
-      if (llmDecision.not_sure) {
-        // Not in the bot's content: on the owner's gap list (ARCHITECTURE §7).
-        await recordGap(tx, {
-          tenantId,
-          botId: p.botId,
-          question: p.pending.map((m) => m.text ?? '').join('\n'),
-          queryEn: answer!.understanding?.search_query_en,
-          embedding: answer!.queryEmbedding,
-        });
+      let text = formatForChannel(p.channelType, answer!.reply);
+      let replyKeyboard: QueueReplyInput['replyKeyboard'];
+      if (answer!.effects?.leadConsent) {
+        // The consent line is code's, fixed and versioned, under every request for a lead's
+        // details (D-087); on Telegram the phone can be shared with one tap.
+        const ask = answer!.reply.trim() ? text : texts.leadAsk(lang, p.bot.name);
+        text = `${ask}\n\n${texts.leadConsentLine(lang, p.bot.name)}`;
+        if (p.channelType === 'telegram') {
+          replyKeyboard = { requestPhone: texts.sharePhoneButton(lang) };
+        }
       }
+      const id = await reply(text, 'ai', 'conversation', {
+        sources: answer!.sources,
+        notSure: llmDecision.not_sure,
+        ...(replyKeyboard ? { replyKeyboard } : {}),
+      });
+      if (llmDecision.not_sure) await gap();
       await settle(tx, pendingIds, 'answered');
       result = {
         status: 'replied',

@@ -18,7 +18,10 @@ import {
   vector,
 } from 'drizzle-orm/pg-core';
 import {
+  handoffs,
   importedOrders,
+  leads,
+  notifications,
   orderConnectors,
   products,
   skillSettings,
@@ -282,7 +285,7 @@ export const llmRuns = pgTable('llm_runs', {
   tenantId: uuid('tenant_id').notNull(),
   botId: uuid('bot_id'),
   conversationId: uuid('conversation_id'),
-  purpose: text('purpose', { enum: ['reply', 'understand', 'embed'] }).notNull(),
+  purpose: text('purpose', { enum: ['reply', 'understand', 'embed', 'summary'] }).notNull(),
   provider: text('provider').notNull(),
   model: text('model').notNull(),
   inputTokens: integer('input_tokens').notNull().default(0),
@@ -411,6 +414,9 @@ export const tenantTables = {
   orderConnectors,
   importedOrders,
   products,
+  handoffs,
+  leads,
+  notifications,
 };
 
 // The skills' tables (Phase 5) live in their own file.

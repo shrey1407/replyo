@@ -7,10 +7,12 @@ import {
   processEvent,
   resyncSource,
   runAiTurn,
+  runSkillsHousekeeping,
   sendOutboundMessage,
   SendPacedError,
   type AiTurnDependencies,
   type IngestDependencies,
+  type Mailer,
   type ProcessEventDependencies,
   type SendDependencies,
 } from '@replyo/core';
@@ -48,7 +50,10 @@ export function startJobWorkers(options: {
   connection: Redis;
   /** Where jobs are added. Workers listen under the same Redis prefix. */
   queues: Pick<Queues, 'prefix' | 'events' | 'ai' | 'outbound' | 'maintenance' | 'ingest'>;
-  core: ProcessEventDependencies & SendDependencies & AiTurnDependencies & IngestDependencies;
+  core: ProcessEventDependencies &
+    SendDependencies &
+    AiTurnDependencies &
+    IngestDependencies & { mailer?: Mailer };
   /** The burst pause before an AI turn (D-007). */
   aiDebounceMs: number;
   /** Housekeeping (reconciler, webhook drift check). Off in tests that don't need it. */
@@ -164,6 +169,10 @@ export function startJobWorkers(options: {
         async (job) => {
           const deps = { ...core, pool: options.maintenance!.pool, logger };
           if (job.name === 'telegram-webhook-check') return checkTelegramWebhooks(deps);
+          // Phase 5: handoff summaries, 15-minute alerts and owner emails.
+          if (job.name === 'skills-housekeeping') {
+            return runSkillsHousekeeping(deps, { onlyTenants: options.maintenance!.onlyTenants });
+          }
           // reconcile: put back on the queues whatever should be moving but isn't (§4.1).
           const stuck = await findStuckWork(deps, options.maintenance);
           let requeued = 0;

@@ -41,6 +41,8 @@ export const skillSettings = pgTable('skill_settings', {
   /** Checked by the app (core/skills/hours.ts). */
   hours: jsonb('hours').$type<Record<string, unknown>>(),
   ...timestamps,
+  /** Where the owner's alerts go: new leads, a handoff waiting 15 minutes. */
+  alertEmail: text('alert_email'),
 });
 
 export const TOOL_CALL_OUTCOMES = ['ok', 'invalid', 'limited', 'error', 'timeout'] as const;
@@ -142,4 +144,65 @@ export const products = pgTable('products', {
     sql`to_tsvector('simple', name || ' ' || coalesce(sku, '') || ' ' || coalesce(description, ''))`,
   ),
   importedAt: timestamp('imported_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const HANDOFF_REASONS = [
+  'asked',
+  'ai',
+  'unsure',
+  'repeated',
+  'angry',
+  'tool_failing',
+  'budget',
+] as const;
+export type HandoffReason = (typeof HANDOFF_REASONS)[number];
+
+/** A chat handed to a person (D-017): why, a summary for the agent, and whether it waited. */
+export const handoffs = pgTable('handoffs', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  conversationId: uuid('conversation_id').notNull(),
+  reason: text('reason', { enum: HANDOFF_REASONS }).notNull(),
+  note: text('note'),
+  summary: text('summary'),
+  summarizedAt: timestamp('summarized_at', { withTimezone: true }),
+  claimedAt: timestamp('claimed_at', { withTimezone: true }),
+  alertedAt: timestamp('alerted_at', { withTimezone: true }),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Someone interested (capture_lead): asked once, saved only with consent (T-45). */
+export const leads = pgTable('leads', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  conversationId: uuid('conversation_id').notNull(),
+  contactId: uuid('contact_id').notNull(),
+  status: text('status', { enum: ['asked', 'saved', 'declined'] }).notNull(),
+  interest: text('interest'),
+  name: text('name'),
+  phoneE164: text('phone_e164'),
+  email: text('email'),
+  consentVersion: integer('consent_version').notNull(),
+  askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
+  consentedAt: timestamp('consented_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/** Emails to owners, saved before they're sent (the outbox). */
+export const notifications = pgTable('notifications', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  kind: text('kind', { enum: ['lead', 'handoff_waiting'] }).notNull(),
+  subjectId: uuid('subject_id').notNull(),
+  status: text('status', { enum: ['pending', 'sent', 'failed'] })
+    .notNull()
+    .default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  lastError: text('last_error'),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

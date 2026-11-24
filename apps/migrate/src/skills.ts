@@ -3,6 +3,10 @@ import type pg from 'pg';
 import {
   connectOrderSource,
   CsvError,
+  leadsCsv,
+  listLeads,
+  listOpenHandoffs,
+  setAlertEmail,
   describeSpans,
   disconnectOrderSource,
   formatRupees,
@@ -50,6 +54,12 @@ import { UsageError } from './manage.js';
  *   products <handle> [--search <words>]
  *   products:import <handle> [--column price=MRP]… < products.csv
  *
+ *   alerts <handle> [--email owner@example.com | --off]
+ *                                                    where new-lead and waiting-handoff emails go
+ *   leads <handle>                                   leads that gave their details, newest first
+ *   leads:export <handle> [--since 2026-11-01] > leads.csv
+ *   handoffs <handle>                                chats waiting for a person, with summaries
+ *
  * Orders and products belong to the account, so any of its bots' handles works.
  */
 
@@ -64,6 +74,10 @@ export const SKILL_COMMANDS = [
   'orders:import',
   'products',
   'products:import',
+  'alerts',
+  'leads',
+  'leads:export',
+  'handoffs',
 ] as const;
 export type SkillCommand = (typeof SKILL_COMMANDS)[number];
 
@@ -400,6 +414,81 @@ export async function runSkillCommand(
           ctx.out(
             `${formatRupees(p.pricePaise).padStart(10)}  ${p.inStock ? 'in stock ' : 'sold out '} ${p.sku ? `[${p.sku}] ` : ''}${p.name}`,
           );
+        }
+      });
+      return;
+    }
+
+    case 'alerts': {
+      const { values, positionals } = parseArgs({
+        args: argv,
+        allowPositionals: true,
+        options: { email: { type: 'string' }, off: { type: 'boolean', default: false } },
+      });
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        if (values.email !== undefined || values.off) {
+          let saved: string | null;
+          try {
+            saved = await setAlertEmail(
+              db,
+              bot.tenantId,
+              bot.botId,
+              values.off ? null : values.email!,
+            );
+          } catch (err) {
+            throw new UsageError((err as Error).message);
+          }
+          return ctx.out(saved ? `Alerts go to ${saved}.` : 'Alerts are off.');
+        }
+        const settings = await withTenant(db, bot.tenantId, (tx) =>
+          getSkillSettings(tx, bot.botId),
+        );
+        ctx.out(
+          settings.alertEmail
+            ? `Alerts go to ${settings.alertEmail}: new leads, and chats waiting 15 minutes for a person.`
+            : 'No alert email. Set one with: alerts <handle> --email you@example.com',
+        );
+      });
+      return;
+    }
+
+    case 'leads':
+    case 'leads:export': {
+      const { values, positionals } = parseArgs({
+        args: argv,
+        allowPositionals: true,
+        options: { since: { type: 'string' } },
+      });
+      const since = values.since ? new Date(`${values.since}T00:00:00Z`) : undefined;
+      if (since && Number.isNaN(since.getTime()))
+        throw new UsageError('--since takes a date like 2026-11-01');
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const rows = await listLeads(db, bot.tenantId, bot.botId, since ? { since } : {});
+        if (command === 'leads:export') return ctx.out(leadsCsv(rows).trimEnd());
+        if (rows.length === 0) return ctx.out('No leads yet.');
+        for (const lead of rows.slice(0, 50)) {
+          ctx.out(
+            `${lead.consentedAt.toISOString().slice(0, 16).replace('T', ' ')}  ${(lead.name ?? '-').padEnd(20)} ${(lead.phone ?? '-').padEnd(15)} ${lead.email ?? '-'}  ${lead.interest ?? ''}`,
+          );
+        }
+        if (rows.length > 50) ctx.out(`… and ${rows.length - 50} more: leads:export`);
+      });
+      return;
+    }
+
+    case 'handoffs': {
+      const { positionals } = parseArgs({ args: argv, allowPositionals: true });
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const open = await listOpenHandoffs(db, bot.tenantId, bot.botId);
+        if (open.length === 0) return ctx.out('Nobody is waiting for a person.');
+        for (const h of open) {
+          ctx.out(
+            `${h.createdAt.toISOString().slice(0, 16).replace('T', ' ')}  ${h.reason.padEnd(12)} ${h.alertedAt ? 'owner emailed' : ''}  ${h.conversationId}`,
+          );
+          if (h.summary) ctx.out(`    ${h.summary}`);
         }
       });
       return;

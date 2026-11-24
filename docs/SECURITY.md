@@ -95,6 +95,9 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-82 | An order source answers with more than was asked (Shopify ignores a filter it doesn't know and returns every order; a business's API has a bug) | The core keeps only the order number asked for and orders that belong to the verified customer, for every source; not found and someone else's look the same (D-085) | 5 | Auto |
 | T-83 | A leaked database dump reveals which customer ordered what | Imported orders keep only keyed hashes of phone and email (pepper outside the database); Shopify and own-API orders are never stored (D-083) | 5 | Auto |
 | T-84 | Order-source credentials leak (Shopify app secret or token, a business's API secret) | Envelope-encrypted and bound to their row (D-044); the API secret shown once; Shopify credentials only through hidden input and the environment, never a command line or a file; a revoked token marks the connector failing instead of retrying | 5 | Auto + Review |
+| T-85 | Email header injection through a name a customer typed (a lead's name, a bot's name in the subject) | Header values are single lines (control characters removed) before nodemailer, which encodes them too; bodies are plain text | 5 | Auto |
+| T-86 | A lead's "name" or "interest" carries a spreadsheet formula (CSV injection when the owner opens the export) | Every cell is quoted, and cells starting with `=`, `+`, `-`, `@` or a tab get a leading `'` (OWASP) | 5 | Auto |
+| T-87 | The AI invents or alters a lead's phone number, or saves details without consent | The AI never handles the details: Replyo reads them from the person's own messages (or the channel's verified number), checks them, and saves only after the person answers the fixed consent line; one lead row per chat (D-087) | 5 | Auto |
 
 ## 5. Controls by layer (checklist)
 
@@ -175,8 +178,10 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 **AI**
 - [ ] Platform safety rules come first; business instructions can't override them
 - [ ] Retrieved content wrapped in delimiters and labelled as data
-- [ ] Tools act with server-side identity, validated arguments, rate limits and minimal outputs
-- [ ] No tool can send data to arbitrary places (no "fetch URL" or "send email" tool)
+- [x] Tools act with server-side identity, validated arguments, rate limits and minimal outputs
+      (Phase 5: zod-checked arguments, 5 s per tool, per-customer limits, every order re-checked)
+- [x] No tool can send data to arbitrary places (no "fetch URL" or "send email" tool): order
+      APIs and owner emails go only to addresses the owner configured
 - [ ] Sensitive-number redaction before the LLM; phone numbers never sent to the LLM
 - [ ] Output checks: link allowlist, length, formatting
 - [ ] Eval suite (injection, data leak, off-topic, medical) runs on every prompt or model change
@@ -225,6 +230,8 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | Identity-hash pepper (`IDENTITY_HASH_PEPPER`) | Keyed hashes of customer identities (Telegram user IDs, phone numbers) for opt-outs and erasure records | `.env` → Secrets Manager, versioned | Only with a planned re-hash (would break opt-out matching) |
 | Database passwords | DB access | Secrets Manager (managed rotation) | Automatic |
 | Razorpay key and webhook secret | Billing | Secrets Manager | Yearly |
+| SMTP credentials (in `SMTP_URL`) | Owner emails: new leads, waiting handoffs (Phase 5) | `.env` → Secrets Manager | On suspicion |
+| Shopify app credentials (client ID and secret, or a legacy token) | Order lookups (Phase 5) | Database, envelope-encrypted and bound to the connector's row; entered hidden (`scripts/connect-shopify.sh`) | On suspicion: rotate in Shopify, then reconnect |
 
 **Envelope encryption (D-044):** each token is encrypted with a fresh data key (AES-256-GCM);
 the data key itself is encrypted by the master key (from `ENCRYPTION_KEYS` locally, KMS in

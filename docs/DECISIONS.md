@@ -1403,3 +1403,83 @@ D-030.*
   so their API's uptime is the tool's uptime.
 - **Say it like this:** "We sign every call to a business's API, call it like an untrusted
   website, and re-check every answer ourselves — the number and the customer."
+
+### D-086 · Handoff triggers are decided by code, from what happened
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 3. Builds on D-017 and D-049.*
+
+- **Problem:** A customer-care bot must hand a chat to a person at the right moments: when
+  they ask, when the AI can't help, when they're upset, when something is broken. Left to the
+  model alone, that is a judgement call made differently every time.
+- **Options:** (a) the model's `needs_human` only; (b) code-decided triggers from signals,
+  with the model's judgement as one of them.
+- **Decision:** (b), for bots with the handoff skill only (others share the owner's contact):
+  - **the person asks** — `/human`, the button, or the understand step's `wants_human`;
+  - **the AI decides** — `handoff_to_human` (its reason kept, masked) or `needs_human`;
+  - **angry** — the understand step's new `angry` flag hands over before any answer is written;
+  - **unsure twice in a row** — the reply carries `not_sure`, and the next unsure one hands over
+    (the first one offers a person, as before);
+  - **the same question three times** — compared by shared words; the third goes to a person
+    without another AI call;
+  - **a tool keeps failing** — two errors or timeouts in the chat within 30 minutes;
+  - **the budget is used up** — a person instead of an apology, with no AI call.
+
+  Every handoff is recorded (`handoffs`: reason, note, summary, claimed, alerted, ended; one
+  open per chat). The handover message knows the business hours: "connecting you" while open,
+  "a person will reply here tomorrow at 10:00" while closed. A short AI summary is written for
+  the agent within a minute (counted against the daily budget; skipped when it's used up).
+- **Why:** the triggers are cheap facts (a flag, a count, a comparison) rather than another
+  model call, so they're testable and can't be argued away by a customer.
+- **Trade-off:** word overlap misses a question rephrased three ways; the unsure rule waits for
+  a second miss. Both are tuned on real chats later.
+- **Say it like this:** "The model is one signal among several; code turns signals —
+  anger, repeats, failures, budget — into a handoff, with a message that knows business hours."
+
+### D-087 · Leads: asked once, under a consent line written by code, with details the AI never touches
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 3. Implements T-45 and SECURITY.md §7.6.*
+
+- **Problem:** A lead-capture bot collects names and phone numbers — personal data under DPDP.
+  The person must know what happens to it, agree, and not be pestered; and a model passing
+  phone numbers around can mistype or invent one.
+- **Options:** (a) the AI asks and passes the details to a tool; (b) the AI only signals
+  intent ("ask", "save", "declined"); code adds a fixed consent line and reads the details from
+  the person's own messages.
+- **Decision:** (b):
+  - `capture_lead("ask")` records the ask (one row per chat, so a second ask is refused) and
+    the turn appends the **consent line** — fixed, translated, versioned
+    (`LEAD_CONSENT_VERSION`): the details go only to that business, to contact them about this;
+    reply "no" if you'd rather not. On Telegram the share-phone button comes with it;
+  - `capture_lead("save")` works only after the person has written since the line was shown;
+    Replyo reads the last valid phone and email from their own messages (or the number
+    WhatsApp or Telegram verified), checks them, and saves the lead with the consent version and
+    time. Nothing personal is stored before that; a "no" is final;
+  - leads are deleted with the customer's other data (erasure), exported as a CSV that can't
+    run formulas, and the owner is emailed.
+- **Why:** consent is provable (the exact text version, the time), asking once is a database
+  fact, and the AI can't invent a number it never handles.
+- **Trade-off:** the consent line is the same for every business (adjustable per version, not
+  per bot), and a person who gives their number before the line is shown is asked to confirm.
+- **Say it like this:** "The model decides when to ask; code shows a versioned consent line,
+  takes the details from the customer's own words, and saves only after they answer."
+
+### D-088 · Owner emails go through an outbox, sent by a minute job over SMTP
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 3. Same pattern as D-003 and §4.4.*
+
+- **Problem:** The owner must hear about a new lead and a handoff nobody answered for 15
+  minutes. Sending mail inside a chat's transaction would make the chat wait on a mail server,
+  and a crash could lose the email or send it twice.
+- **Options:** (a) send at once from the AI turn; (b) save a `notifications` row in the same
+  transaction, and let a job send it; (c) a third-party notifications service.
+- **Decision:** (b): one row per subject (a lead, a handoff), written in the transaction that
+  creates it. A `skills-housekeeping` job runs every minute in the worker: it finds work across
+  accounts through one narrow database function (`skills_work`, IDs only, like the reconciler),
+  then handles each piece inside its own account — summaries, the 15-minute check (counting
+  opening hours only), and sending. Emails are written at send time from their subject (no
+  copy of personal data in the outbox), go out over SMTP with nodemailer (Mailpit locally),
+  are retried 5 times, and never carry a header with a line break. Alerts go to a per-bot
+  `alert_email` until Phase 4 brings users.
+- **Why:** chats never wait for email; nothing is lost, and nothing is sent twice in normal
+  operation; one job, one pattern for every owner alert to come.
+- **Trade-off:** up to a minute's delay; a crash between sending and recording can send one
+  email twice (at-least-once, D-006).
+- **Say it like this:** "Owner emails use the outbox pattern — written in the same transaction
+  as the lead, sent by a minute job — so chats never wait on SMTP and nothing is lost."

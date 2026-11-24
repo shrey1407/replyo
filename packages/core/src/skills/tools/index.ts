@@ -1,3 +1,4 @@
+import { captureLeadTool } from '../leads.js';
 import { getOrderStatusTool, listMyRecentOrdersTool } from '../orders/tools.js';
 import { searchProductsTool } from '../products.js';
 import { createSupportTicketTool } from '../tickets.js';
@@ -12,4 +13,5 @@ export const BUILT_IN_TOOLS: readonly CoreTool[] = [
   getOrderStatusTool,
   listMyRecentOrdersTool,
   searchProductsTool,
+  captureLeadTool,
 ];

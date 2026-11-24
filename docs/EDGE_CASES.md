@@ -19,22 +19,22 @@
 | A. Webhooks and delivery from Meta | 19 |
 | B. Message types and content | 18 |
 | C. Conversation flow and timing | 13 |
-| D. AI behaviour | 24 |
+| D. AI behaviour | 29 |
 | E. Knowledge-base ingestion | 19 |
-| F. Tools (orders, hours, products, tickets) | 11 |
-| G. Handoff and inbox | 15 |
+| F. Tools (orders, hours, products, tickets) | 18 |
+| G. Handoff and inbox | 19 |
 | H. Sending and WhatsApp rules | 11 |
 | I. Multi-tenancy and accounts | 17 |
 | J. Privacy (DPDP) | 14 |
 | K. Analytics and cost | 10 |
 | L. Infrastructure failures | 15 |
 | M. Onboarding and billing | 11 |
-| N. Telegram | 39 |
+| N. Telegram | 41 |
 | O. Both apps (multi-channel) | 10 |
 | P. Web chat: the bubble and link pages | 13 |
-| Q. Bots and bot types | 10 |
+| Q. Bots and bot types | 14 |
 | R. Chat API and developer kit | 12 |
-| **Total** | **281** |
+| **Total** | **303** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -132,6 +132,8 @@
 | EC-D80 | The model calls a tool that doesn't exist, or one the bot's skills don't switch on | Treated as an invalid call: the reason goes back once, then the fallback; the bot never sees tools it doesn't have | 5 | Auto |
 | EC-D81 | A tool (or a plugin) hangs or throws | Stopped at 5 s; the model hears "unavailable" and says it can't check right now; recorded as `timeout` or `error` | 5 | Auto |
 | EC-D82 | The model hands over with `handoff_to_human` but still writes a reply | The fixed handover text is sent, never the model's words; the switch happens at the check before sending | 5 | Auto |
+| EC-D83 | The same question three times, typed differently ("where is my refund?", "WHERE IS MY REFUND") | Compared by shared words; the third goes to a person without another AI call (bots with handoff) | 5 | Auto |
+| EC-D84 | The AI says it isn't sure twice in a row | The first reply offers a person; the second hands over, and the question is on the gap list | 5 | Auto |
 
 ## E. Knowledge-base ingestion
 
@@ -199,6 +201,10 @@
 | EC-G13 | Internal note vs reply mix-up | Notes are a separate, differently coloured mode and never enter the send pipeline | 5 | Auto |
 | EC-G14 | Opted-out customer writes; an agent replies | Allowed (the customer started it); the AI stays silent | 5 | Auto |
 | EC-G15 | The last owner tries to leave or demote themselves | Blocked: a business always has at least one owner | 4 | Auto |
+| EC-G80 | A handoff at night, when the team is away | The message says when they're back ("tomorrow at 10:00"); the 15-minute email counts only opening minutes | 5 | Auto |
+| EC-G81 | An agent answers before 15 minutes | No email: an agent's message ends the wait | 5 | Auto |
+| EC-G82 | The daily AI budget is used up when a chat is handed over | No AI summary ("read the chat"); the handover itself costs nothing | 5 | Auto |
+| EC-G83 | The mail server refuses the owner's email | Retried by the minute job, 5 tries, then marked failed; the reason in the log, never the address or content | 5 | Auto |
 
 ## H. Sending and WhatsApp rules
 
@@ -406,6 +412,10 @@ Accounts with many bots, and the four bot types (D-050, D-051).
 | EC-Q08 | A bot has no content yet | The builder warns before publishing; a Q&A bot answers "I don't know yet" with the owner's contact | 2/4 | Auto |
 | EC-Q09 | One account runs several bots on Telegram | Each Replyo bot has its own Telegram bot and token; one bot's trouble (a revoked token, flood control) never pauses the others | 2 | Auto |
 | EC-Q10 | A lead-capture bot talks to someone who isn't interested | It doesn't ask for their details; it asks at most once per conversation, and never without the consent line | 5 | Eval |
+| EC-Q80 | Someone gives their number before the consent line was shown | Nothing is kept: the line is shown first, and the number counts only after they answer it | 5 | Auto |
+| EC-Q81 | The number given isn't a phone number ("12345") | Not saved; the AI asks them to check it, without asking for consent again | 5 | Auto |
+| EC-Q82 | They say no | Recorded as declined; never asked again in that chat | 5 | Auto |
+| EC-Q83 | On WhatsApp, "yes, call me" without typing a number | The number WhatsApp verified is used | 5 | Auto |
 
 ## R. Chat API and developer kit
 

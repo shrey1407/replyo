@@ -1,5 +1,6 @@
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { eq } from 'drizzle-orm';
+import { normalizeEmail } from './contact-details.js';
 import { OpeningHours } from './hours.js';
 
 const { products, skillSettings, tenants } = schema;
@@ -11,6 +12,8 @@ export interface SkillSettings {
   timezone: string;
   /** The account has a product catalog (search_products is offered). */
   hasProducts?: boolean;
+  /** Where the owner's alerts go: new leads, a handoff waiting 15 minutes. */
+  alertEmail?: string;
 }
 
 /** A bot's skill settings. Stored hours that no longer parse count as none. */
@@ -25,7 +28,29 @@ export async function getSkillSettings(tx: TenantTx, botId: string): Promise<Ski
     ...(hours ? { hours } : {}),
     timezone: hours?.timezone ?? tenant?.timezone ?? 'UTC',
     hasProducts: product !== undefined,
+    ...(row?.alertEmail ? { alertEmail: row.alertEmail } : {}),
   };
+}
+
+/** Sets (or, with null, clears) where a bot's owner alerts go. Throws on a bad address. */
+export async function setAlertEmail(
+  db: Db,
+  tenantId: string,
+  botId: string,
+  input: string | null,
+): Promise<string | null> {
+  const alertEmail = input === null ? null : normalizeEmail(input);
+  if (alertEmail === undefined) throw new Error("That isn't an email address.");
+  await withTenant(db, tenantId, (tx) =>
+    tx
+      .insert(skillSettings)
+      .values({ tenantId, botId, alertEmail })
+      .onConflictDoUpdate({
+        target: [skillSettings.tenantId, skillSettings.botId],
+        set: { alertEmail },
+      }),
+  );
+  return alertEmail;
 }
 
 /** Sets (or, with null, clears) a bot's opening hours. Throws a ZodError on a bad shape. */

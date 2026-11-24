@@ -191,7 +191,12 @@ export {
   type Day,
   type OpenState,
 } from './skills/hours.js';
-export { getSkillSettings, setOpeningHours, type SkillSettings } from './skills/settings.js';
+export {
+  getSkillSettings,
+  setAlertEmail,
+  setOpeningHours,
+  type SkillSettings,
+} from './skills/settings.js';
 export {
   listTickets,
   openTicket,
@@ -292,3 +297,34 @@ export {
   type ProductMatch,
 } from './skills/products.js';
 export { recordSharedPhone } from './skills/share-phone.js';
+export {
+  askedThreeTimes,
+  handoffMessage,
+  listOpenHandoffs,
+  sameQuestion,
+  startHandoff,
+  toolsKeepFailing,
+  unsureLastTime,
+  type HandoffReason,
+  type StartHandoffInput,
+} from './skills/handoff.js';
+export {
+  HANDOFF_ALERT_MINUTES,
+  runSkillsHousekeeping,
+  SUMMARY_OUTPUT,
+  type HousekeepingDependencies,
+  type HousekeepingOptions,
+  type Mailer,
+} from './skills/housekeeping.js';
+export {
+  captureLead,
+  contactDetailsIn,
+  csvCell,
+  leadsCsv,
+  listLeads,
+  type CaptureResult,
+  type CaptureStep,
+  type Lead,
+  type LeadRow,
+} from './skills/leads.js';
+export type { PromptMessage } from './ai/prompt.js';

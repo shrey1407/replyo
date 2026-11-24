@@ -216,6 +216,12 @@ export const mockChannelsSection = z.object({
  */
 export const skillsSection = z.object({
   SHOPIFY_API_BASE_URL: optional(httpUrl()),
+  /**
+   * Owner emails (new leads, a handoff waiting 15 minutes): smtp://user:pass@host:587 or
+   * smtps://…:465. Locally Mailpit catches them (smtp://mailpit:1025). Unset: no emails.
+   */
+  SMTP_URL: optional(urlWith(['smtp:', 'smtps:'], 'smtp:// or smtps://')),
+  EMAIL_FROM: required().default('Replyo <alerts@replyo.local>'),
 });
 
 /** The command line imports order CSVs, keeping customers only as keyed hashes (D-083). */

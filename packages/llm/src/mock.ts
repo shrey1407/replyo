@@ -41,6 +41,10 @@ const SKIP_WORDS =
 const HUMAN_WORDS = /\b(human|person|agent|real person|insaan|aadmi|baat karni)\b/i;
 const GREETING = /^(?:hi+|hello|hey|namaste|namaskar|good (?:morning|afternoon|evening))\b/i;
 const DEVANAGARI = /[ऀ-ॿ]/;
+/** Angry words, in English and Hinglish; or shouting (case matters there). */
+const ANGRY =
+  /\b(?:worst|pathetic|useless|fraud|cheat(?:ers?)?|scam|disgusting|furious|fed up|bakwas|bekaar|ghatiya|chor)\b|!!!/i;
+const SHOUTING = /\b[A-Z]{4,}(?:\s+[A-Z]{2,}){2,}\b/;
 /** Words too common to say what a question is about. */
 const STOP_WORDS = new Set(
   (
@@ -89,6 +93,7 @@ function mockUnderstand(last: string): Record<string, unknown> {
     wants_human: intent === 'human_request',
     search_query_en: intent === 'question' ? last.replace(/\s+/g, ' ').slice(0, 300) : '',
     topic: words.slice(0, 3).join(' ') || 'other',
+    angry: ANGRY.test(last) || SHOUTING.test(last),
   };
 }
 
@@ -154,7 +159,8 @@ const PRODUCT_WORDS =
 const PRICE_LIMIT = /(?:under|below|less than|upto|up to|within)\s*(?:₹|rs\.?|inr)?\s*([\d,]+)/i;
 const LEAD_WORDS =
   /\b(?:interested|enrol+|join|admission|call me|call back|callback|sign me up|book a (?:demo|call)|demo class)\b/i;
-const CONTACT_DETAILS = /\[(?:phone number|email)\]|\b\d{10}\b|[^\s@]+@[^\s@]+\.\w{2,}/i;
+/** A phone number (10–14 digits, spaces or dashes between) or an email. */
+const CONTACT_DETAILS = /\+?\d(?:[\s-]?\d){9,13}|[^\s@]+@[^\s@]+\.\w{2,}/;
 
 /**
  * The mock's idea of which tool helps, by simple word rules: an order number → its status;
@@ -202,11 +208,10 @@ function mockToolCalls(request: LlmRequest): MockToolCall[] | undefined {
   }
   if (LEAD_WORDS.test(text) || (offered.has('capture_lead') && CONTACT_DETAILS.test(text))) {
     const interest = contentWords(text).slice(0, 6).join(' ') || 'enquiry';
+    // Saving: the details are read from the person's own words by Replyo, never passed here.
     const found = call(
       'capture_lead',
-      CONTACT_DETAILS.test(users.at(-1) ?? '')
-        ? { step: 'save', interest }
-        : { step: 'ask', interest },
+      CONTACT_DETAILS.test(users.at(-1) ?? '') ? { step: 'save' } : { step: 'ask', interest },
     );
     if (found) return found;
   }
@@ -280,6 +285,9 @@ export function defaultMockReply(request: LlmRequest): Record<string, unknown> {
   const userAt = lastUserIndex(request.messages);
   const last = userAt >= 0 ? request.messages[userAt]!.content.trim() : '';
   if (request.output.name === 'understand') return mockUnderstand(last);
+  if (request.output.name === 'handoff_summary') {
+    return { summary: `(mock AI) The customer wrote: ${last.replace(/\s+/g, ' ').slice(0, 200)}` };
+  }
   const lastLine = last.split('\n').at(-1)?.trim() ?? '';
   const nothing = { not_sure: false, sources: [] };
   if (SKIP_WORDS.test(lastLine))

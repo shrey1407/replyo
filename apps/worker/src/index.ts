@@ -25,6 +25,7 @@ import { plugins } from '@replyo/plugins';
 import { createQueues, createWorkerConnection, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck, runReadinessChecks } from '@replyo/shared';
 import { startJobWorkers } from './jobs.js';
+import { createSmtpMailer } from './mailer.js';
 import { createRedisPacer } from './pacer.js';
 
 /**
@@ -80,9 +81,16 @@ const llm =
       )
     : new MockLlmProvider();
 
+// Owner emails (Phase 5): Mailpit locally; nothing is sent without SMTP_URL.
+const mailer = config.SMTP_URL
+  ? createSmtpMailer({ url: config.SMTP_URL, from: config.EMAIL_FROM })
+  : undefined;
+if (mailer) shutdown.register({ name: 'mailer', close: () => mailer.close() });
+
 const core = {
   db,
   keyring,
+  mailer,
   telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
   pepper: config.IDENTITY_HASH_PEPPER,
   privacyUrl: config.PRIVACY_POLICY_URL,
@@ -137,6 +145,11 @@ await queues.maintenance.upsertJobScheduler(
   'telegram-webhook-check',
   { every: 15 * 60_000 },
   { name: 'telegram-webhook-check' },
+);
+await queues.maintenance.upsertJobScheduler(
+  'skills-housekeeping',
+  { every: 60_000 },
+  { name: 'skills-housekeeping' },
 );
 
 let poller: TelegramPoller | undefined;

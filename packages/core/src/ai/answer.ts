@@ -8,6 +8,7 @@ import {
   type ReasoningEffort,
 } from '@replyo/llm';
 import type { BotSkills } from '../bots.js';
+import type { HandoffReason } from '../skills/handoff.js';
 import { searchConfidence, searchKnowledge, type SearchHit } from '../knowledge/search.js';
 import type { ToolChat, TurnEffects } from '../skills/tool.js';
 import type { Toolbox, ToolSession } from '../skills/toolbox.js';
@@ -113,6 +114,8 @@ export interface AnswerOutcome {
   calls: ModelCall[];
   /** What the tools decided (a handoff, a phone to share…), when the bot has tools. */
   effects?: TurnEffects;
+  /** Why the answer hands over, when it does (Phase 5's handoff triggers). */
+  handoffReason?: HandoffReason;
 }
 
 const UNDERSTAND_HISTORY = 6;
@@ -293,6 +296,13 @@ export async function composeAnswer(
     // Fast paths (§6, step 5): no search and no answer call.
     if (understanding?.wants_human) {
       outcome.decision = decided({ needs_human: true });
+      outcome.handoffReason = 'asked';
+      return outcome;
+    }
+    // An angry person gets a person, when the bot has one (a handoff trigger, D-086).
+    if (understanding?.angry && input.bot.handoff) {
+      outcome.decision = decided({ needs_human: true });
+      outcome.handoffReason = 'angry';
       return outcome;
     }
     if (understanding?.intent === 'thanks') {
@@ -339,6 +349,7 @@ export async function composeAnswer(
     outcome.decision = decided({ needs_human: true });
     delete outcome.failure;
   }
+  if (outcome.decision?.needs_human) outcome.handoffReason ??= 'ai';
   if (outcome.decision && !outcome.decision.no_reply && !outcome.decision.needs_human) {
     finish(outcome, input, toolResults);
   }
@@ -451,7 +462,11 @@ async function answerWithTools(
     }
     if (!parsed.data.no_reply && !parsed.data.needs_human && !parsed.data.reply.trim()) {
       // An empty reply is fine when a tool already decided what happens next.
-      if (!session?.effects.handoff && !session?.effects.identityNeeded) {
+      if (
+        !session?.effects.handoff &&
+        !session?.effects.identityNeeded &&
+        !session?.effects.leadConsent
+      ) {
         return failed(new LlmError('invalid_output', 'the reply was empty'), call);
       }
     }

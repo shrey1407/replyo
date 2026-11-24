@@ -21,6 +21,8 @@ export interface TurnEffects {
    * turn then sends a fixed message — on Telegram with the "Share my phone number" button.
    */
   identityNeeded?: 'share_phone' | 'log_in';
+  /** capture_lead asked for details: the turn adds the fixed consent line (D-087). */
+  leadConsent?: boolean;
   /** Tool calls that failed (an error or the time limit) in this turn. */
   failures: number;
   /** Links tools returned: the reply may share them (ARCHITECTURE §6, step 8). */

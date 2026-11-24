@@ -18,6 +18,8 @@ export interface QueueReplyInput {
   sources?: { title: string; url?: string; page?: number }[];
   /** Telegram's keyboard under the typing field: "Share my phone number", or remove it (D-036). */
   replyKeyboard?: telegram.ReplyKeyboard;
+  /** The AI said it wasn't sure: twice in a row hands the chat to a person (Phase 5). */
+  notSure?: boolean;
 }
 
 /**
@@ -42,6 +44,7 @@ export async function queueReply(tx: TenantTx, input: QueueReplyInput): Promise<
         ...(input.threadId !== undefined ? { thread_id: input.threadId } : {}),
         ...(input.sources ? { sources: input.sources } : {}),
         ...(input.replyKeyboard ? { reply_keyboard: input.replyKeyboard } : {}),
+        ...(input.notSure ? { not_sure: true } : {}),
       },
       status: 'queued',
       sourceEventId: input.sourceEventId,

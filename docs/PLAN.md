@@ -238,7 +238,10 @@ Sources are listed at the end of this file.
 - [ ] **npm** account with 2FA (Phase 3), to publish the developer kit.
 - [ ] **Shopify Partners** account (Phase 5) → free development store with ~10 test orders. Put
       **your Telegram account's phone number** on some of them, so "Share my phone number" can
-      match.
+      match. *(Checked 24 Nov 2026: since 1 Jan 2026 apps are made in Shopify's Dev Dashboard.
+      Give yours `read_orders`, `read_customers` and access to customers' phone and email,
+      install it on the store, then `bash scripts/connect-shopify.sh demo-store <store>.myshopify.com`
+      — it asks for the client ID and secret, hidden.)*
 - [ ] **Razorpay** test-mode account (Phase 6).
 - [ ] **AWS** account: MFA on root, an admin user via IAM Identity Center, a $30 budget alarm,
       region `ap-south-1` (Mumbai). Needed by Phase 7 — together with a third bot, the
@@ -653,7 +656,15 @@ asks for their name and phone with a clear consent line, saves the lead and emai
   D-084). Command line: `orders`, `orders:connect`, `orders:disconnect`, `orders:import`,
   `products`, `products:import`; `scripts/connect-shopify.sh` asks for Shopify credentials
   hidden.
-- **Milestone 3 — handoff triggers and lead capture:** after that.
+- **Milestone 3 — handoff triggers and lead capture: built 24 Nov 2026.** A chat goes to a
+  person when they ask, when the AI decides, when they're angry, when the AI is unsure twice,
+  when they ask the same thing three times, when a tool keeps failing, or when the budget is
+  used up (D-086) — with a message that knows the business hours, an AI summary for the
+  agent, and an email to the owner if nobody answers for 15 minutes of opening hours.
+  `capture_lead` asks once, under a fixed consent line, checks the phone and email it reads
+  from the person's own messages, and saves only after they answer (D-087); the owner is
+  emailed through an outbox (D-088; SMTP, Mailpit locally). Command line: `alerts`, `leads`,
+  `leads:export`, `handoffs`.
 - *Not this round:* every screen (team inbox, leads list, composer, browser notifications,
   photos in the inbox) — after Phase 4's dashboard.
 
@@ -690,11 +701,19 @@ without consent · Playwright: customer asks → handoff → agent replies → r
 
 **Done when**
 - [ ] On Telegram: "where's my order?" → one tap to share the phone → the right order status.
-- [ ] In the example shop (the kit, logged in): order status with no phone step.
-- [ ] An agent can run a full day of support from the inbox.
-- [ ] A lead-capture bot on a link page saves a lead, and the owner gets the email.
-- [ ] A sample plugin adds a tool without touching the core; a sample store with its own API
-      answers "where's my order?" end to end.
+      *(Built, and proven on the fake Telegram. To tick: on your phone, after importing an order
+      CSV with your number — README, "Orders".)*
+- [ ] In the example shop (the kit, logged in): order status with no phone step. *(The order
+      tools match the identity the web writes — tested with a verified email; needs track A's
+      example shop.)*
+- [ ] An agent can run a full day of support from the inbox. *(After Phase 4: the engine records
+      handoffs, summaries and waits; the inbox comes with the dashboard.)*
+- [ ] A lead-capture bot on a link page saves a lead, and the owner gets the email. *(The engine
+      saves leads with consent and emails the owner, tested on Telegram and WhatsApp; needs
+      track A's link page.)*
+- [x] A sample plugin adds a tool without touching the core; a sample store with its own API
+      answers "where's my order?" end to end. *(Tests: `plugins/delivery-pincode` on the fake
+      Telegram; the sample store in `apps/mock-channels`, signed requests and all.)*
 
 **Interview takeaway:** tool calling, proving identity on a channel that doesn't give you a
 phone number, race conditions, plugin interfaces, consent for marketing data.

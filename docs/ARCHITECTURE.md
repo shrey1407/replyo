@@ -561,6 +561,34 @@ business's API can't show one customer another customer's order.
   only through the environment (`scripts/connect-shopify.sh` asks for them hidden).
 - *Tables:* `order_connectors`, `imported_orders`, `products`.
 
+**As built in Phase 5 (track B, milestone 3): handoff triggers and lead capture.**
+- *Triggers* (D-086), for bots with the handoff skill, decided in the turn's final
+  transaction: the budget is used up (no AI call); the same question three times (compared by
+  shared words, no AI call); the person asks (`/human`, the button, `wants_human`); the AI
+  decides (`handoff_to_human`, `needs_human`); angry (the understand step's new `angry`, before
+  any answer); a tool failed twice in 30 minutes; unsure twice in a row (replies carry
+  `payload.not_sure`). `startHandoff` switches the chat, records it in `handoffs` (one open per
+  chat) and returns a message that knows the hours: "connecting you" while open, "a person will
+  reply here tomorrow at 10:00" while closed. Bots without handoff never hand over.
+- *The minute job* (`skills-housekeeping`, D-088): one cross-account query (`skills_work`, IDs
+  only) finds new handoffs to summarise, handoffs nobody answered, and emails to send; each is
+  then handled inside its account. Summaries come from the small model, as a `summary` cost
+  (skipped when the budget is used up). A handoff is "waiting" while the chat is in human
+  mode, unclaimed, and no agent has written; after 15 minutes of opening hours (all minutes
+  without hours) the owner is emailed once.
+- *Lead capture* (D-087): `capture_lead` with `ask`, `save` or `declined`. One `leads` row per
+  chat: `asked` (the consent line was shown, nothing personal kept), `saved` (with consent
+  version and time), `declined`. The turn appends the fixed consent line (and on Telegram the
+  share-phone button) whenever the tool asked; `save` needs a message from the person after the
+  line, and takes the last valid phone and email from their own words (or the number the
+  channel verified). The owner gets an email; `leads:export` writes a CSV no spreadsheet can
+  run as formulas.
+- *Owner emails* (D-088): `notifications` is the outbox (one per subject); emails are written at
+  send time, sent with nodemailer over SMTP (`SMTP_URL`; Mailpit locally), retried 5 times;
+  headers never contain line breaks. Alerts go to the bot's `alert_email` until Phase 4's users.
+- *Tables:* `handoffs`, `leads`, `notifications`; `skill_settings.alert_email`; `llm_runs`
+  purpose `summary`.
+
 ## 7. Knowledge base and search (RAG)
 
 ```mermaid
