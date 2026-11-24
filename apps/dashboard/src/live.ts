@@ -1,0 +1,51 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { io } from 'socket.io-client';
+
+/**
+ * Live updates (D-020): the server sends hints — "sources changed", "a message arrived" — and
+ * the page refetches what it shows. A hint never carries data, so a missed one costs nothing:
+ * after any reconnect, everything on screen is fetched again (EC-G09).
+ */
+
+const REFRESH: Record<string, string[]> = {
+  'source.updated': ['sources', 'bots', 'faqs'],
+  'bot.updated': ['bots', 'bot', 'channels'],
+  'gap.updated': ['gaps'],
+  'conversation.updated': ['conversations', 'messages', 'conversation'],
+  'message.updated': ['messages', 'conversations'],
+};
+
+export function connectLive(
+  queryClient: QueryClient,
+  onStatus: (connected: boolean) => void,
+): () => void {
+  // Same origin, WebSocket only (no sticky sessions needed, D-020). The cookie goes along.
+  const socket = io({ path: '/socket.io', transports: ['websocket'] });
+  const pending = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  // A burst of hints (a file being read, a busy chat) becomes one refetch.
+  const refresh = (keys: string[]) => {
+    keys.forEach((key) => pending.add(key));
+    timer ??= setTimeout(() => {
+      for (const key of pending) void queryClient.invalidateQueries({ queryKey: [key] });
+      pending.clear();
+      timer = undefined;
+    }, 250);
+  };
+  for (const [event, keys] of Object.entries(REFRESH)) socket.on(event, () => refresh(keys));
+
+  let everConnected = false;
+  socket.on('connect', () => {
+    onStatus(true);
+    if (everConnected) void queryClient.invalidateQueries();
+    everConnected = true;
+  });
+  socket.on('disconnect', () => onStatus(false));
+  socket.on('connect_error', () => onStatus(false));
+
+  return () => {
+    if (timer) clearTimeout(timer);
+    socket.disconnect();
+  };
+}

@@ -599,6 +599,15 @@ be deleted, it really happens.
   REST routes for bots, content, the gap list, conversations, costs and connecting Telegram and
   WhatsApp, all through `withTenant`. Live updates over Socket.IO, fed by the job queues' own
   events (D-073). Deleting a bot keeps its conversations until retention ends (D-074).
+- **Milestone 2 — the dashboard: built 24 Nov 2026.** Sign in, invitations, password reset and
+  an account switcher; the account's bots; a new bot from one of the four types; per bot, a
+  content tab whose reading progress and failure reasons update live, settings (name, look,
+  greeting, tone, language, instructions, fallback contact, skills, budget), publish (draft →
+  live with a warning when there's no content, Telegram's guided BotFather steps with the token
+  in a hidden field, the WhatsApp bring-your-own form, never for start-from-scratch bots) and
+  the gap list with "Add answer"; conversations with search; costs; the team; the audit log.
+  The test chat and the web publish options have marked places for track A's kit. The dashboard
+  and its API share one origin through a proxy (D-072).
 
 **We build**
 - Auth (Better Auth library): login, secure sessions, roles (owner / admin / agent), invites,

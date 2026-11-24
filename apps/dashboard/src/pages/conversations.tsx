@@ -1,0 +1,226 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { get } from '../api';
+import { plainText, when } from '../format';
+import type { ConversationDetail, ConversationItem, Message, Page } from '../types';
+import { Badge, Empty, ErrorNotice, Loading, SafeLink } from '../ui';
+import { useBots } from './bots';
+import { ContactPrivacy } from './privacy';
+
+const CHANNEL_LABEL = { telegram: 'Telegram', whatsapp: 'WhatsApp' } as const;
+
+/** Every chat of every bot, across channels, newest first, searchable (ARCHITECTURE §11). */
+export function Conversations() {
+  const { conversationId } = useParams();
+  const bots = useBots();
+  const [botId, setBotId] = useState('');
+  const [typed, setTyped] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQ(typed.trim()), 300);
+    return () => clearTimeout(t);
+  }, [typed]);
+
+  const list = useInfiniteQuery({
+    queryKey: ['conversations', botId, q],
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      if (botId) params.set('botId', botId);
+      if (q) params.set('q', q);
+      if (pageParam) params.set('cursor', pageParam);
+      return get<Page<ConversationItem>>(`/api/conversations?${params.toString()}`);
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+
+  return (
+    <div>
+      <h1>Conversations</h1>
+      <div className="split">
+        <aside className="card">
+          <div className="stack">
+            <input
+              type="search"
+              aria-label="Search conversations"
+              placeholder="Search names and messages"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+            <select aria-label="Bot" value={botId} onChange={(e) => setBotId(e.target.value)}>
+              <option value="">All bots</option>
+              {bots.data?.bots.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <ErrorNotice error={list.error} />
+          {list.isPending ? <Loading /> : null}
+          {!list.isPending && items.length === 0 ? (
+            <Empty>{q ? 'Nothing matches.' : 'No conversations yet.'}</Empty>
+          ) : null}
+          <nav aria-label="Conversations" style={{ marginTop: '0.75rem' }}>
+            {items.map((c) => (
+              <Link
+                key={c.id}
+                to={`/conversations/${c.id}`}
+                className={`conversation-item ${c.id === conversationId ? 'active' : ''}`}
+                data-testid="conversation-item"
+              >
+                <span className="row" style={{ justifyContent: 'space-between' }}>
+                  {/* A person's name is plain text, whatever it contains (EC-G07). */}
+                  <strong>{c.contact.displayName ?? c.contact.username ?? 'Someone'}</strong>
+                  <span className="small muted">{when(c.lastMessageAt)}</span>
+                </span>
+                <span className="small muted">
+                  {c.botName} · {CHANNEL_LABEL[c.channelType]}
+                  {c.contact.optedOut ? ' · opted out' : ''}
+                  {c.contact.blocked ? ' · blocked the bot' : ''}
+                </span>
+                <span className="preview">
+                  {c.lastMessage?.text
+                    ? c.lastMessage.direction === 'outbound'
+                      ? plainText(c.lastMessage.text)
+                      : c.lastMessage.text
+                    : c.lastMessage
+                      ? `(${c.lastMessage.kind})`
+                      : ''}
+                </span>
+              </Link>
+            ))}
+          </nav>
+          {list.hasNextPage ? (
+            <button
+              type="button"
+              className="secondary"
+              disabled={list.isFetchingNextPage}
+              onClick={() => void list.fetchNextPage()}
+            >
+              Show older
+            </button>
+          ) : null}
+        </aside>
+        <section>
+          {conversationId ? (
+            <ConversationView id={conversationId} />
+          ) : (
+            <div className="card">
+              <Empty>Pick a conversation to read it.</Empty>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+const AUTHOR_LABEL: Record<Message['author'], string> = {
+  customer: 'Customer',
+  ai: 'Bot',
+  agent: 'Team',
+  system: 'Replyo',
+};
+
+function ConversationView(props: { id: string }) {
+  const detail = useQuery({
+    queryKey: ['conversation', props.id],
+    queryFn: () => get<ConversationDetail>(`/api/conversations/${props.id}`),
+  });
+  const messages = useInfiniteQuery({
+    queryKey: ['messages', props.id],
+    queryFn: ({ pageParam }) =>
+      get<Page<Message>>(
+        `/api/conversations/${props.id}/messages${pageParam ? `?before=${pageParam}` : ''}`,
+      ),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+  if (detail.isPending) return <Loading what="the conversation" />;
+  if (detail.error) return <ErrorNotice error={detail.error} />;
+  const c = detail.data;
+  const thread = (messages.data?.pages.flatMap((p) => p.items) ?? []).slice().reverse();
+  const name = c.contact.displayName ?? c.contact.username ?? 'Someone';
+
+  return (
+    <div className="stack">
+      <div className="card">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div>
+            <h2 style={{ margin: 0 }}>{name}</h2>
+            <span className="muted small">
+              {c.botName} · {CHANNEL_LABEL[c.channelType]}
+              {c.contact.username ? ` · @${c.contact.username}` : ''}
+              {c.contact.phone ? ` · ${c.contact.phone}` : ''}
+            </span>
+          </div>
+          <div className="row">
+            {c.mode === 'human' ? <Badge tone="warn">With your team</Badge> : null}
+            {c.contact.optedOutAt ? <Badge tone="bad">Opted out</Badge> : null}
+            {c.contact.blockedAt ? <Badge tone="bad">Blocked the bot</Badge> : null}
+            {c.channelStatus === 'disconnected' ? <Badge>Channel disconnected</Badge> : null}
+          </div>
+        </div>
+      </div>
+      <div className="card">
+        <ErrorNotice error={messages.error} />
+        {messages.hasNextPage ? (
+          <button
+            type="button"
+            className="link"
+            onClick={() => void messages.fetchNextPage()}
+            disabled={messages.isFetchingNextPage}
+          >
+            Show earlier messages
+          </button>
+        ) : null}
+        <div className="thread" aria-live="polite">
+          {thread.map((m) => {
+            const side =
+              m.direction === 'inbound'
+                ? 'in'
+                : m.author === 'system' && m.purpose !== 'conversation'
+                  ? 'system'
+                  : 'out';
+            // Customers' words are shown exactly as text; our own replies are stored as
+            // Telegram HTML, so only their text is taken out (never rendered as HTML).
+            const text =
+              m.text === null
+                ? `(${m.kind})`
+                : m.direction === 'outbound'
+                  ? plainText(m.text)
+                  : m.text;
+            return (
+              <div key={m.id} className={`bubble ${side}`} data-testid="message">
+                {m.forwarded ? <span className="muted small">Forwarded · </span> : null}
+                {text}
+                {m.sources.length > 0 ? (
+                  <span className="meta">
+                    From:{' '}
+                    {m.sources.map((s, i) => (
+                      <span key={`${s.title}-${i}`}>
+                        {i > 0 ? ', ' : ''}
+                        {s.url ? <SafeLink href={s.url}>{s.title}</SafeLink> : s.title}
+                        {s.page ? ` (p. ${s.page})` : ''}
+                      </span>
+                    ))}
+                  </span>
+                ) : null}
+                <span className="meta">
+                  {AUTHOR_LABEL[m.author]} · {when(m.createdAt)}
+                  {m.editedAt ? ' · edited' : ''}
+                  {m.status === 'failed' ? ` · not delivered (${m.errorCode ?? 'error'})` : ''}
+                  {m.status === 'cancelled' ? ' · not sent' : ''}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <ContactPrivacy conversation={c} />
+    </div>
+  );
+}

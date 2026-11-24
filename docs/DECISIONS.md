@@ -1338,6 +1338,25 @@ D-030.*
 - **Say it like this:** "We used the auth library's functions, not its router, so our API
   surface stayed six routes that all pass the same CSRF, origin and rate-limit checks."
 
+### D-072 · The dashboard and its API share one origin
+**Phase 4 · Accepted** · *24 Nov 2026, milestone 2.*
+
+- **Problem:** The dashboard is static files (a CDN in production) and the API is a separate
+  service. If the browser calls the API on another origin, the sign-in cookie crosses origins:
+  CORS with credentials, `SameSite` subtleties, and a CSRF story that depends on both.
+- **Options:** (a) the API on its own origin with CORS and credentials; (b) one origin: the
+  dashboard's server passes `/api` and `/socket.io` on to the api.
+- **Decision:** (b). Locally Vite's dev server proxies them; in Docker, nginx does
+  (`apps/dashboard/nginx.conf`, resolving the api per request so it can start first); in
+  production the CDN routes those paths to the api (Phase 7). Telegram and WhatsApp webhooks
+  still go to the api's own address (`APP_BASE_URL`).
+- **Why:** the cookie stays first-party and `HttpOnly`; no CORS rules to get wrong; the CSP can
+  say `connect-src 'self'`; the Origin check has one origin to compare with.
+- **Trade-off:** the dashboard's server must know where the api is, and long-lived WebSockets
+  pass through one more hop.
+- **Say it like this:** "The dashboard and its API share an origin through a reverse proxy, so
+  the session cookie never has to cross sites."
+
 ### D-073 · Live updates come from the job queues' own events
 **Phase 4 · Accepted** · *24 Nov 2026, milestone 1. Changes how D-020's events reach Socket.IO.*
 
