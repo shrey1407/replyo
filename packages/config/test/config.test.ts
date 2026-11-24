@@ -6,6 +6,8 @@ import {
   loadApiConfig,
   loadMigrateConfig,
   loadWorkerConfig,
+  TURNSTILE_TEST_SECRET_KEY,
+  TURNSTILE_TEST_SITE_KEY,
 } from '../src/index.js';
 
 // Built at runtime so secret scanners never see a token-shaped literal in the repo.
@@ -21,6 +23,8 @@ const localApi = {
   APP_BASE_URL: 'http://localhost:3000',
   DASHBOARD_ORIGINS: 'http://localhost:5173',
   ENCRYPTION_KEYS: `1:${DEV_ENCRYPTION_KEY}`,
+  IDENTITY_HASH_PEPPER: DEV_IDENTITY_HASH_PEPPER,
+  PRIVACY_POLICY_URL: 'http://localhost:5173/privacy',
 };
 
 const productionApi = {
@@ -31,6 +35,11 @@ const productionApi = {
   APP_BASE_URL: 'https://api.replyo.example',
   DASHBOARD_ORIGINS: 'https://app.replyo.example',
   ENCRYPTION_KEYS: realKey(),
+  IDENTITY_HASH_PEPPER: 'a-real-pepper-from-secrets-manager-0123456789',
+  PRIVACY_POLICY_URL: 'https://replyo.example/privacy',
+  // Built at runtime, like the other key-shaped values here.
+  TURNSTILE_SITE_KEY: ['0x4AAAAAAA', 'B'.repeat(12)].join(''),
+  TURNSTILE_SECRET_KEY: ['0x4AAAAAAA', 'C'.repeat(24)].join(''),
 };
 
 const localWorker = {
@@ -265,5 +274,36 @@ describe('secrets settings', () => {
     })();
     expect(err.message).toContain('ENCRYPTION_KEYS');
     expect(err.message).not.toContain(short);
+  });
+});
+
+describe('web chat settings', () => {
+  it("defaults to Cloudflare's test keys and no proxy on a laptop", () => {
+    const config = loadApiConfig(localApi);
+    expect(config.TURNSTILE_SITE_KEY).toBe(TURNSTILE_TEST_SITE_KEY);
+    expect(config.TURNSTILE_SECRET_KEY).toBe(TURNSTILE_TEST_SECRET_KEY);
+    expect(config.TRUST_PROXY_HOPS).toBe(0);
+  });
+
+  it("refuses Cloudflare's public test keys in production", () => {
+    const { TURNSTILE_SITE_KEY: _site, TURNSTILE_SECRET_KEY: _secret, ...rest } = productionApi;
+    const error = (() => {
+      try {
+        loadApiConfig(rest);
+      } catch (err) {
+        return err as ConfigError;
+      }
+    })();
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(variablesIn([...error!.problems])).toEqual(
+      expect.arrayContaining(['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY']),
+    );
+  });
+
+  it('needs the privacy link and the pepper for the api too', () => {
+    const { PRIVACY_POLICY_URL: _url, IDENTITY_HASH_PEPPER: _pepper, ...rest } = localApi;
+    expect(() => loadApiConfig(rest)).toThrow(
+      /PRIVACY_POLICY_URL[\s\S]*IDENTITY_HASH_PEPPER|IDENTITY_HASH_PEPPER[\s\S]*PRIVACY_POLICY_URL/,
+    );
   });
 });

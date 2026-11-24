@@ -21,7 +21,8 @@ if (!command || command === 'help' || command === '--help') {
   process.stderr.write(
     'usage: pnpm replyo <bots | bot:create | bot:set | content:list | content:text |\n' +
       '                    content:file | content:url | content:faq | content:resync |\n' +
-      '                    content:remove> …\n' +
+      '                    content:remove | keys | keys:create | keys:revoke |\n' +
+      '                    identity:rotate | web:origins | web:on | web:off> …\n' +
       'Examples: see the top of scripts/replyo.mjs, or the README.\n',
   );
   process.exit(command ? 0 : 2);

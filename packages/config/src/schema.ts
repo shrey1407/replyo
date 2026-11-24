@@ -210,6 +210,26 @@ export const mockChannelsSection = z.object({
   MOCK_CHANNELS_PORT: port(4010),
 });
 
+/**
+ * Cloudflare's public Turnstile test keys (always pass): fine on a laptop and in tests; the
+ * production rules below refuse them.
+ */
+export const TURNSTILE_TEST_SITE_KEY = '1x00000000000000000000AA';
+export const TURNSTILE_TEST_SECRET_KEY = '1x0000000000000000000000000000000AA';
+const TURNSTILE_TEST_KEY = /^[123]x0{20,}[A-F]{2}$/;
+
+/** The web chat (Phase 3, ARCHITECTURE §18.10): the bot check, and the proxies in front. */
+export const webChatSection = z.object({
+  /** The bot check that switches on under attack (Cloudflare Turnstile, D-065). */
+  TURNSTILE_SITE_KEY: required().default(TURNSTILE_TEST_SITE_KEY),
+  TURNSTILE_SECRET_KEY: required().default(TURNSTILE_TEST_SECRET_KEY),
+  /**
+   * How many proxies (load balancer, CDN) stand in front of the api: the visitor's IP is the
+   * address that many hops back in X-Forwarded-For. 0 on a laptop, where nothing is in front.
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+});
+
 // ---- Rules that span variables, enforced for every process. ----
 
 type EnvRecord = Record<string, unknown>;
@@ -287,6 +307,12 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
       !env.META_GRAPH_BASE_URL.startsWith('https://')
     ) {
       fail('META_GRAPH_BASE_URL', 'must be https in production');
+    }
+    for (const key of ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY']) {
+      const value = env[key];
+      if (typeof value === 'string' && TURNSTILE_TEST_KEY.test(value)) {
+        fail(key, "is one of Cloudflare's public test keys");
+      }
     }
   });
 }

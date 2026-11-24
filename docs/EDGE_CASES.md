@@ -31,10 +31,10 @@
 | M. Onboarding and billing | 11 |
 | N. Telegram | 39 |
 | O. Both apps (multi-channel) | 10 |
-| P. Web chat: the bubble and link pages | 13 |
+| P. Web chat: the bubble and link pages | 17 |
 | Q. Bots and bot types | 10 |
-| R. Chat API and developer kit | 12 |
-| **Total** | **281** |
+| R. Chat API and developer kit | 24 |
+| **Total** | **297** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -377,6 +377,10 @@ and the React kit are section R.
 | EC-P11 | A mobile app shows the bubble in a WebView | Works without the app's cookies; the app passes the identity token itself | 3 | Manual |
 | EC-P12 | A logged-in customer logs out and someone else logs in on the same device | A new token means a new conversation; the previous customer's history is never shown | 3 | Auto |
 | EC-P13 | A visitor sends STOP or asks to delete their data | The same compliance and erasure rules as on the apps (D-016, D-018) | 3 | Auto |
+| EC-P60 | Someone opens the bubble's iframe page directly, or for another site | It talks only to the page that opened it, which must be one of the bot's allowed origins; for any other `parent` it shows "Not allowed here" | 3 | Auto |
+| EC-P61 | The site's script tag is pasted twice (or the page loads it twice) | One bubble: the second copy stops before drawing anything | 3 | Manual |
+| EC-P62 | The site logs a user in after the bubble loaded (`Replyo.identify(token)`), or calls it before the loader finished | The token goes to the iframe (origin-checked `postMessage`); early calls wait in `window.Replyo.q` and run once the loader is ready | 3 | Manual |
+| EC-P63 | A link page is opened for a bot that is paused, a draft, or doesn't exist | "This chat link doesn't exist." (404), and no QR code | 3 | Auto |
 
 ## Q. Bots and bot types
 
@@ -408,9 +412,21 @@ The public chat API, `@replyo/client` and `@replyo/react` (D-052, ARCHITECTURE �
 | EC-R05 | The visitor is offline when they press send | `@replyo/client` keeps the message, shows it as pending, and sends it once back online, with the same client ID | 3 | Auto |
 | EC-R06 | The kit is rendered on the server (Next.js) | Nothing chat-related runs on the server; the components render on the client (`"use client"`), with no hydration errors | 3 | Auto |
 | EC-R07 | Two `ReplyoProvider`s on one page, or two bots in one app | Each provider keeps its own session and state; no shared globals | 3 | Auto |
-| EC-R08 | The host app has aggressive CSS (`* { … }`, a CSS reset, Tailwind's preflight) | The kit's styles are scoped with prefixed classes and `--replyo-*` variables; the example app checks it under Tailwind | 3 | Manual |
+| EC-R08 | The host app has aggressive CSS (`* { … }`, a CSS reset, Tailwind's preflight) | The kit's styles are scoped with prefixed classes and `--replyo-*` variables; the example shop has an aggressive reset, and Playwright checks the launcher keeps its look | 3 | Auto |
 | EC-R09 | An older kit version talks to a newer API | The API is versioned (`/v1`), and breaking changes need `/v2`; a deprecated field keeps working for one minor version, with a console warning | 3 | Auto |
 | EC-R10 | A logged-in user's identity token expires mid-chat | The kit asks the app's `getIdentityToken()` for a fresh one; meanwhile the chat continues and the history is kept | 3 | Auto |
 | EC-R11 | A server-to-server call waits for a reply that takes too long | `wait` gives up after 30 s with a `202` and the message ID; the reply can be fetched later | 3 | Auto |
 | EC-R12 | Reduced motion, a screen reader, or keyboard-only use | No animations with `prefers-reduced-motion`; new messages announced in an ARIA live region; everything reachable by keyboard | 3 | Manual |
+| EC-R60 | A logged-in user removes their phone number from their account | Their next identity token has no phone, so the phone saved earlier stops being verified: order tools never use a stale number (D-062) | 3 | Auto |
+| EC-R61 | A new bot's first chats arrive at the same moment | One web channel is created; the others find it (a unique index plus insert-or-read) | 3 | Auto |
+| EC-R62 | The live-event stream was trimmed, expired, or lost with Redis while a client was away | The server answers `reset`; the client reloads the history from PostgreSQL and reconnects from there | 3 | Auto |
+| EC-R63 | Redis is down when a visitor sends a message | The message is saved and gets `202`; the reconciler queues it once Redis is back; limits let requests through meanwhile; live events fall back to reloading the history | 3 | Auto |
+| EC-R64 | A session token is used from another website's page | Refused: a session only works from the origin that started it (D-063) | 3 | Auto |
+| EC-R65 | The owner switches the web chat off | New chats and new messages are refused with `web_chat_off`; the history stays (`pnpm replyo web:off`, the dashboard in Phase 4) | 3 | Auto |
+| EC-R66 | A bot is flooded with new chats from many addresses | The bot check (Turnstile) is required for new chats for 30 minutes; chats already open carry on (D-065) | 3 | Auto |
+| EC-R67 | An identity token arrives for a bot that has no identity secret yet | The person chats anonymously; the session response says `no_identity_secret`, so the developer knows what to set up | 3 | Auto |
+| EC-R68 | A network packet ends between the `\r` and `\n` of a line break in the live-event stream | The client's parser waits for the next packet before ending the line, so no event is cut or merged | 3 | Auto |
+| EC-R69 | A logged-in user's token is refreshed (same user) | The chat carries on; only a different user, or a logout, starts a new chat and clears the screen | 3 | Auto |
+| EC-R70 | A message is refused for good (too long, the web chat switched off) | It stays on screen as "Not sent", with Retry; other messages keep going | 3 | Auto |
+| EC-R71 | An app passes a theme value containing CSS (`#000;} body{display:none`) | `;`, braces and angle brackets are removed: a theme can't add CSS rules | 3 | Auto |
 

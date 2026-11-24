@@ -14,6 +14,7 @@ import { createLogger, flushErrorReports, initSentry, reportError } from '@reply
 import { createProducerConnection, createQueues, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck } from '@replyo/shared';
 import { createApp } from './app.js';
+import { webChat } from './chat/index.js';
 import { telegramWebhookRouter } from './telegram-webhook.js';
 import { whatsappWebhookRouter } from './whatsapp-webhook.js';
 
@@ -56,6 +57,9 @@ shutdown.register({ name: 'redis', close: async () => void (await redis.quit()) 
 const queues = createQueues(redis);
 shutdown.register({ name: 'queues', close: () => queues.close() });
 
+// The web chat (Phase 3): the public chat API under /v1, and the bubble's and link pages.
+const web = webChat({ config, pool, redis, queues, logger, shutdown });
+
 let shuttingDown = false;
 const app = createApp({
   logger,
@@ -75,6 +79,7 @@ const app = createApp({
       enqueueEvent: (job) => enqueueEvent(queues, job),
       logger,
     }),
+    ...web.routers,
   ],
   isShuttingDown: () => shuttingDown,
   onError: (err) => reportError(err),
@@ -88,6 +93,7 @@ server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
 shutdown.register({ name: 'http server', close: () => closeServer(server) });
+shutdown.register({ name: 'live streams', close: web.endStreams });
 shutdown.register({ name: 'readiness', close: () => void (shuttingDown = true) });
 
 /** Stops accepting connections and waits for in-flight requests to finish. */

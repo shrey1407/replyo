@@ -14,6 +14,7 @@
     "@replyo/core": "workspace:*",
     "@replyo/crypto": "workspace:*",
     "@replyo/db": "workspace:*",
+    "@replyo/live": "workspace:*",
     "@replyo/llm": "workspace:*",
     "@replyo/observability": "workspace:*",
     "@replyo/queue": "workspace:*",

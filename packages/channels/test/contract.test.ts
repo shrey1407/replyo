@@ -3,12 +3,14 @@
  * shared core can rely on them, and a future channel can't quietly skip a rule.
  */
 import { describe, expect, it } from 'vitest';
-import { telegram, whatsapp, type InboundEvent, type SendErrorClass } from '../src/index.js';
+import { telegram, web, whatsapp, type InboundEvent, type SendErrorClass } from '../src/index.js';
 
 interface AdapterUnderTest {
   name: string;
   /** A customer's text message, as the app would deliver it. */
   textPayload(text: string, customer: string, messageId: string): unknown;
+  /** The contact ID the channel gives that customer (the web prefixes it: contract 1, TRACKS.md). */
+  senderId?(customer: string): string;
   parse(payload: unknown): InboundEvent[];
   classify(err: unknown): SendErrorClass;
   errors: {
@@ -113,6 +115,29 @@ const adapters: AdapterUnderTest[] = [
     },
     maxTextLength: whatsapp.WHATSAPP_LIMITS.maxTextLength,
   },
+  {
+    name: 'web',
+    // What the chat API saves after checking the session (ARCHITECTURE §18.10).
+    textPayload: (text, customer, messageId) => ({
+      v: 1,
+      type: 'message',
+      clientMessageId: `msg-${messageId.padStart(6, '0')}`,
+      sender: { externalId: `user:${customer}`, displayName: 'Asha' },
+      text,
+      sentAt: '2026-11-24T10:00:00.000Z',
+    }),
+    senderId: (customer) => `user:${customer}`,
+    parse: (payload) => web.parseWebEvent(payload),
+    classify: web.classifyWebError,
+    errors: {
+      outage: new web.WebDeliveryError('unavailable'),
+      network: new web.WebDeliveryError('timeout'),
+      rateLimited: new web.WebDeliveryError('rate_limited', 5),
+      badCredentials: new web.WebDeliveryError('channel_off'),
+      ourBug: new web.WebDeliveryError('invalid'),
+    },
+    maxTextLength: web.WEB_LIMITS.maxTextLength,
+  },
 ];
 
 describe.each(adapters)('the $name adapter', (adapter) => {
@@ -124,7 +149,10 @@ describe.each(adapters)('the $name adapter', (adapter) => {
       kind: 'text',
       text: 'mera order kab aayega?',
       chat: { kind: 'private' },
-      sender: { externalId: '919812345678', displayName: 'Asha' },
+      sender: {
+        externalId: adapter.senderId?.('919812345678') ?? '919812345678',
+        displayName: 'Asha',
+      },
     });
     // The same delivery always means the same message: the core dedupes on this (D-005).
     expect(adapter.parse(structuredClone(payload))).toEqual(adapter.parse(payload));

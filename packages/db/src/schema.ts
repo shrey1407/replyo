@@ -89,8 +89,6 @@ export const bots = pgTable('bots', {
   healthTopics: boolean('health_topics').notNull().default(false),
   appearance: jsonb('appearance').$type<Record<string, unknown>>().notNull().default({}),
   allowedOrigins: text('allowed_origins').array().notNull().default([]),
-  identitySecretCiphertext: bytea('identity_secret_ciphertext'),
-  keyVersion: integer('key_version'),
   dailyBudgetMicroUsd: bigint('daily_budget_micro_usd', { mode: 'number' })
     .notNull()
     .default(2_000_000),
@@ -104,7 +102,7 @@ export const channels = pgTable('channels', {
   id: id(),
   tenantId: uuid('tenant_id').notNull(),
   botId: uuid('bot_id').notNull(),
-  type: text('type', { enum: ['whatsapp', 'telegram'] }).notNull(),
+  type: text('type', { enum: ['whatsapp', 'telegram', 'web'] }).notNull(),
   status: text('status', { enum: ['active', 'paused', 'error', 'disconnected'] })
     .notNull()
     .default('active'),
@@ -263,7 +261,7 @@ export const pendingActions = pgTable('pending_actions', {
 export const optOuts = pgTable('opt_outs', {
   id: id(),
   tenantId: uuid('tenant_id').notNull(),
-  channelType: text('channel_type', { enum: ['whatsapp', 'telegram'] }).notNull(),
+  channelType: text('channel_type', { enum: ['whatsapp', 'telegram', 'web'] }).notNull(),
   identityHash: bytea('identity_hash').notNull(),
   optedOutAt: timestamp('opted_out_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -378,6 +376,51 @@ export const knowledgeGaps = pgTable('knowledge_gaps', {
   ...timestamps,
 });
 
+/** A bot's chat API keys (D-061): publishable for browsers, secret for servers. */
+export const apiKeys = pgTable('api_keys', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  kind: text('kind', { enum: ['publishable', 'secret'] }).notNull(),
+  name: text('name'),
+  /** SHA-256 of the whole key: how a request finds it. */
+  keyHash: bytea('key_hash').notNull(),
+  /** Publishable keys only: they are public, so they are kept for the snippet. */
+  publishableKey: text('publishable_key'),
+  hint: text('hint').notNull(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  leakedAt: timestamp('leaked_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/** Secrets that sign a bot's logged-in users (D-062); the previous one works until it expires. */
+export const identitySecrets = pgTable('identity_secrets', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  secretCiphertext: bytea('secret_ciphertext').notNull(),
+  hint: text('hint').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A web chat session (D-063): only the token's SHA-256 is kept. */
+export const webSessions = pgTable('web_sessions', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  channelId: uuid('channel_id').notNull(),
+  contactId: uuid('contact_id').notNull(),
+  conversationId: uuid('conversation_id').notNull(),
+  tokenHash: bytea('token_hash').notNull(),
+  apiKeyId: uuid('api_key_id'),
+  origin: text('origin'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Every table that belongs to a tenant. */
 export const tenantTables = {
   tenants,
@@ -397,4 +440,7 @@ export const tenantTables = {
   faqs,
   kbChunks,
   knowledgeGaps,
+  apiKeys,
+  identitySecrets,
+  webSessions,
 };

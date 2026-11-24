@@ -4,15 +4,14 @@
 care, lead capture, or one from scratch — and put it anywhere: a website, a shareable link,
 Telegram, WhatsApp, or inside your own app with a ready-made React kit.
 
-Replyo is open source under the MIT license (the `LICENSE` file arrives before the repo goes
-public; [D-046](docs/DECISIONS.md)).
+Replyo is open source under the [MIT license](LICENSE) ([D-046](docs/DECISIONS.md)).
 
-> Status: **Phase 1 done.** Telegram and WhatsApp messages come in, are saved and
-> deduplicated, and get AI replies through a send queue, with a reconciler that re-queues
-> anything stuck. Today each demo business has one bot. Next: accounts with many bots, each
-> answering from its own content (Phase 2); then the developer kit and web chat (Phase 3), the
-> builder dashboard (Phase 4), and customer-care and lead-capture skills (Phase 5).
-> The plan, architecture, security model and design decisions live in [docs/](docs/PLAN.md).
+> Status: **Phase 3 built** (on its track, [docs/TRACKS.md](docs/TRACKS.md)). Bots answer from
+> their own content on Telegram and WhatsApp (Phases 1–2), and now on the web: a public chat API,
+> the `@replyo/client` and `@replyo/react` developer kit, a one-line script-tag bubble, and a
+> shareable link page per bot. Next: the builder dashboard (Phase 4), and customer-care and
+> lead-capture skills (Phase 5, being built in parallel). The plan, architecture, security model
+> and design decisions live in [docs/](docs/PLAN.md).
 
 ## Quick start
 
@@ -189,6 +188,99 @@ and reports pass rates by category, language and bot. It needs `docker compose u
 and uses the test database. With the mock AI it mostly checks search; with a real key
 (see "Real AI replies"), it's the real score, and costs a few US cents.
 
+## Chat on the web: the chat API
+
+Any website, app or server can chat with a bot through the chat API (`/v1`, on the api at
+http://localhost:3000). Messages take the same path as Telegram's: saved, queued, and answered
+by the same AI, with replies arriving live over Server-Sent Events. First give the bot a key and
+say which websites may use it:
+
+```bash
+pnpm replyo keys:create demo-store --type publishable
+```
+
+```bash
+pnpm replyo web:origins demo-store --add http://localhost:3100
+```
+
+- A **publishable key** (`pk_…`) is public: it goes in web pages and apps, can only start chats
+  with its bot, and browsers may use it only on the allowed origins.
+- A **secret key** (`sk_…`, `--type secret`) is for your servers. It is shown once; a request that
+  carries one from a browser is refused, and the key is flagged as leaked.
+- **Logged-in users:** `pnpm replyo identity:rotate demo-store` prints an identity secret (once).
+  Your server signs a short JWT with it — `{ sub: user.id, email, phone, exp }`, HS256, at most an
+  hour — and the chat knows the user on every device, with their email and phone as verified.
+- `pnpm replyo keys demo-store` lists keys and secrets; `keys:revoke`, `web:off` and `web:on` do
+  what they say.
+
+Try it with curl (the publishable key from above in `PK`):
+
+```bash
+curl -s localhost:3000/v1/sessions -H "authorization: Bearer $PK" -H 'content-type: application/json' -d '{}'
+```
+
+That returns a session token (`ses_…`, in `SES` below). Send a message, then read the history:
+
+```bash
+curl -s localhost:3000/v1/messages -H "authorization: Bearer $SES" -H 'content-type: application/json' -d '{"text":"Do you ship to Pune?","clientMessageId":"msg-0001"}'
+```
+
+```bash
+curl -s localhost:3000/v1/messages -H "authorization: Bearer $SES"
+```
+
+Live replies: `curl -N localhost:3000/v1/events -H "authorization: Bearer $SES"`. Every call,
+its errors and limits are in [ARCHITECTURE §18.10](docs/ARCHITECTURE.md).
+
+## Put the chat in your React app
+
+The developer kit is two packages: `@replyo/client` (no framework: sessions, sending with retries,
+live events, an offline queue) and `@replyo/react` (a provider, `<ChatBubble />`,
+`<ChatPanel />`, the `useReplyoChat()` hook and themes, in English and Hindi). In your app:
+
+```bash
+npm install @replyo/react
+```
+
+```tsx
+import { ChatBubble, ReplyoProvider } from '@replyo/react';
+
+<ReplyoProvider apiUrl="http://localhost:3000" publishableKey="pk_…">
+  <App />
+  <ChatBubble />
+</ReplyoProvider>;
+```
+
+Add your app's address to the bot's allowed origins first (`pnpm replyo web:origins demo-store
+--add http://localhost:5173`). Themes, logged-in users, your own design and Hindi are in
+[packages/react/README.md](packages/react/README.md). Until the packages are on npm, build them
+here with `pnpm build:kit`.
+
+## Put the bubble on any website
+
+No code needed: one script tag adds the chat button to any page. Add the page's address to
+the bot's allowed origins, then paste:
+
+```html
+<script src="http://localhost:3000/v1/bubble.js" data-key="pk_…" async></script>
+```
+
+The chat opens in a frame from Replyo, and browsers only show it on the allowed origins
+(elsewhere, the script draws nothing). For logged-in users, call
+`window.Replyo.identify(token)` with a token your server signed (see "Logged-in users" in
+[packages/react/README.md](packages/react/README.md)). `data-position="bottom-left"` moves it.
+
+## Every bot's shareable link
+
+Every live bot has its own chat page, so no website is needed:
+http://localhost:3000/c/demo-store (a QR code beside it on a computer, full screen on a phone).
+
+## The example shop
+
+[examples/shop](examples/shop/README.md) is a small Next.js shop built on the kit: the bubble on
+every page, an inline panel on /help, and a pretend login whose server signs the customer, so
+their chat follows them to any device.
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).
@@ -215,6 +307,13 @@ pnpm test
 - `pnpm test` runs both suites:
   - **unit:** pure logic, no services needed (`pnpm test:unit`);
   - **integration:** against real PostgreSQL and Redis (`pnpm test:int`). This covers tenant isolation (Row-Level Security), migrations, readiness, the Telegram webhook and poller, the send queue and the whole pipeline on the fake Telegram. Integration tests use their own `replyo_test` database.
+- **kit:** `@replyo/client` and `@replyo/react` with Testing Library, in a browser-like DOM
+  (`pnpm vitest run --project kit`).
+- `pnpm test:e2e` runs Playwright against the whole web chat — the example shop, the bubble on
+  plain pages, the link page on a phone. Build first:
+  `pnpm --filter @replyo/web-chat build && pnpm build:kit && pnpm --filter @replyo/example-shop build`,
+  and once: `pnpm exec playwright install chromium`.
+- `pnpm size` checks the bundle-size budget (after the builds above).
 - `pnpm lint`, `pnpm typecheck` and `pnpm format:check` cover code quality.
 - `pnpm secrets:scan` scans the working tree for secrets with gitleaks.
 
@@ -225,18 +324,26 @@ request, plus a full-history secret scan, a dependency audit and a Docker image 
 
 ```text
 apps/
-  api/            Express: health, readiness and the Telegram webhook
+  api/            Express: health, readiness, the webhooks and the chat API (/v1)
   worker/         Background jobs: events, AI replies, sends, the reconciler; polls Telegram locally
   migrate/        Database CLI: bootstrap | migrate | seed | status | all | connect-telegram | connect-whatsapp
   mock-channels/  Fake WhatsApp Cloud API + fake Telegram Bot API, with a control API
   dashboard/      React + Vite
+  web-chat/       The script-tag bubble (loader + iframe page) and the link pages: the kit in Preact
 packages/
   config/         Environment variables, validated at startup
   observability/  Logger that masks secrets and personal data; Sentry with scrubbing
   db/             SQL migrations, Row-Level Security, withTenant(), schema
   channels/       Channel adapters for Telegram and WhatsApp: parsing, formatting, API clients
   llm/            The AI behind an interface: OpenAI (or any compatible API), a mock, costs
-  core/           The pipeline: record updates, process events, consent and STOP, send replies
+  core/           The pipeline: record updates, process events, consent and STOP, send replies;
+                  the web chat's keys, identity tokens and sessions (core/src/web)
+  live/           Live events for web chats: Redis Streams of IDs, read by the api's SSE
+  client/         @replyo/client: the framework-free chat client (published to npm)
+  react/          @replyo/react: ReplyoProvider, ChatBubble, ChatPanel, useReplyoChat, themes
+examples/
+  shop/           A Next.js shop on the kit, with a pretend login
+e2e/              Playwright tests of the web chat (test/e2e-stack.ts starts what they need)
   crypto/         Envelope encryption for bot tokens; keyed hashes of customer identities
   queue/          BullMQ queues, job options and retry backoff
   shared/         IDs, graceful shutdown, health checks
@@ -246,6 +353,22 @@ docs/             Plan, architecture, security, edge cases, decisions
 
 Each service is bundled into a single file (`apps/<name>/dist/`) and runs on a distroless,
 non-root Node image with no `node_modules` and no shell.
+
+## Publishing the kit
+
+`@replyo/client` and `@replyo/react` are ready for npm; publishing needs your accounts, so these
+steps are yours:
+
+1. Make the GitHub repository and push this branch (public, so provenance can be shown).
+2. Check the packages: `pnpm run publish:kit --dry-run` (it builds, packs and dry-runs both).
+3. The first version, once, by hand (npm only lets an existing package use trusted publishing):
+   `npm login`, then `pnpm run publish:kit` (npm asks for your 2FA code).
+4. On npmjs.com, for each package: Settings → Trusted publishing → GitHub Actions, with your
+   repository and the workflow file `release.yml`. In GitHub, add an environment named `npm`
+   (Settings → Environments), with a required reviewer if you like.
+5. From then on, a release is: bump both `version` fields and the changelogs, commit, then push a
+   tag `kit-v<version>`. The workflow tests, builds, checks the size and publishes with
+   provenance — no npm token stored anywhere.
 
 ## Security basics
 

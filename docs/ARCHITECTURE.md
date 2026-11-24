@@ -674,6 +674,12 @@ a database holding Phase 1 data. Channels are unique per bot and type (it was pe
 Telegram bot or WhatsApp number moved to another of the account's bots takes its conversations
 along.
 
+**As built (Phase 3, milestone 1):** migration 0011 adds the web as a channel type (one web
+channel per bot, created by its first chat), `api_keys`, `identity_secrets` (replacing the two
+identity columns 0007 had put on `bots`) and `web_sessions`, plus the narrow lookups
+`resolve_api_key()` and `resolve_web_session()`. `bots.allowed_origins` is checked by the
+database itself (`web_origins_valid()`), because origins end up in a security header.
+
 All IDs are UUIDv7 (D-027). Money is stored as integers (paise; micro-dollars for AI costs).
 Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 
@@ -683,8 +689,10 @@ Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 |---|---|---|
 | `tenants` | One row per account: a business, a creator or a team | `name`, `timezone`, `settings` (hours, holidays, retention), `status`. Phase 1's `business_type` moves to the account's bots (D-051) |
 | `memberships` | Who works where | `user_id`, `tenant_id`, `role` (owner / admin / agent). Users, sessions and invitations live in the auth library's tables |
-| `bots` | One chatbot (D-051) | `name`, `handle` (its shareable link; found before the account is known through the narrow `resolve_bot_handle()`), `template` (qa / support / leads / custom), `description`, `instructions`, `tone`, `language`, `greeting`, `fallback_contact`, `grounded` (answer only from content), `skills` (handoff, tickets, orders, leads), `health_topics`, `appearance` (colours, avatar, position), `allowed_origins`, `identity_secret_ciphertext` + `key_version` (signs logged-in users, D-052), `status` (draft / live / paused) |
-| `api_keys` | Keys for the chat API (D-052) | `bot_id`, `kind` (publishable / secret), `prefix` (shown in the dashboard); a publishable key is stored as is (it isn't a secret), a secret key only as a SHA-256 `hash`; `last_used_at`, `revoked_at`, `created_by` |
+| `bots` | One chatbot (D-051) | `name`, `handle` (its shareable link; found before the account is known through the narrow `resolve_bot_handle()`), `template` (qa / support / leads / custom), `description`, `instructions`, `tone`, `language`, `greeting`, `fallback_contact`, `grounded` (answer only from content), `skills` (handoff, tickets, orders, leads), `health_topics`, `appearance` (colours, avatar, position), `allowed_origins` (where its web chat may run; validated by the database), `status` (draft / live / paused) |
+| `api_keys` | Keys for the chat API (D-061) | `bot_id`, `kind` (publishable / secret), `name`, `key_hash` (SHA-256, how a request finds its key), `publishable_key` (publishable keys only: they're public), `hint` (the last characters, for lists), `last_used_at`, `leaked_at` (a secret key arrived from a browser), `revoked_at` |
+| `identity_secrets` | What the owner's server signs logged-in users with (D-062) | `bot_id`, `secret_ciphertext` (envelope-encrypted, bound to the row), `hint`, `expires_at` (NULL: the current secret; after a rotation the previous one works 10 more minutes) |
+| `web_sessions` | A web chat session (D-063) | `bot_id`, `channel_id`, `contact_id`, `conversation_id`, `token_hash` (SHA-256 of the session token), `api_key_id` (the key that started it; none for the link page), `origin` (later requests must match it), `expires_at` (12 h), `revoked_at` |
 | `channels` | Each place a bot lives: a WhatsApp number, a Telegram bot, or the web | `bot_id` (each channel belongs to one bot), `type` (whatsapp / telegram / web — one web channel per bot), `status` (active / paused / error / disconnected), `display_name` (number or @username), `webhook_key` (random, unique — Telegram and bring-your-own WhatsApp), `connected_at`; at most one live channel of each type per business |
 | `whatsapp_accounts` | WhatsApp details of a channel | `channel_id`, `phone_number_id` (globally unique), `waba_id`, `display_phone`, `token_ciphertext`, `app_secret_ciphertext` (checks webhook signatures), `verify_token_hash` (Meta's handshake), `key_version` |
 | `telegram_bots` | Telegram details of a channel | `channel_id`, `bot_user_id` (unique across Replyo), `username`, `token_ciphertext`, `key_version`, `secret_hash`, `prev_secret_hash` + `prev_secret_valid_until` (rotation), `transport` (webhook / polling — polling never in production), `poll_lease_owner` + `poll_lease_expires_at` (one poller per bot; no saved offset — D-045), `last_drift_check_at`, `last_webhook_error` |
@@ -859,6 +867,8 @@ secrets live in AWS Secrets Manager.
 | `AI_REPLY_DEBOUNCE_MS` | `2500` | Per-business override in settings |
 | `LOG_LEVEL` | `info` | |
 | `WORKER_HEALTH_PORT`, `MOCK_CHANNELS_PORT` | `3001`, `4010` | The worker's health endpoint listens on localhost only |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare's public test keys | The bot check that switches on under attack (D-065). The test keys always pass; production refuses them |
+| `TRUST_PROXY_HOPS` | `0` | Proxies in front of the api (load balancer, CDN): the visitor's IP is that many hops back in `X-Forwarded-For`. Used by the chat API's limits |
 
 ## 15. Deployment on AWS (Phase 7)
 
@@ -1291,3 +1301,128 @@ arrive and how we know who someone is.
 limits instead of a webhook signature. `send()` stores the message and publishes an event to the
 conversation's live connections. Capabilities: no 24-hour window, no phone number, our own
 typing indicator, no media in the first version.
+
+#### As built: the chat API (Phase 3, milestone 1)
+
+**The path of a web message** (D-060). The chat API checks the session, then saves the message to
+the raw inbox as a small event — `{ v: 1, type: "message", clientMessageId, sender, text, sentAt }`,
+with the sender taken from the session, never from the request — under the dedupe key
+`web:<channel>:<SHA-256 of sender and client ID>`, and queues `process-event`. From there it is
+the same pipeline as Telegram's: the `web` adapter (`packages/channels/src/web`) parses it, the
+contact and conversation already exist (the session made them), STOP and START work as WhatsApp
+keywords, the AI turn answers, and the reply is saved as `queued`. Delivering a web reply means
+publishing a live event (`core/outbound/send.ts`); there's no pacing, because no app sits in
+between. Replies are stored like Telegram's (escaped HTML) and shown as plain text.
+
+**Calls** (`apps/api/src/chat/router.ts`; errors are `{ error, message }` with a stable code):
+
+| Call | Auth | Request → response |
+|---|---|---|
+| `POST /v1/sessions` | `Bearer pk_…`, or `{ bot: <handle> }` from Replyo's own pages | `{ visitorId?, identityToken?, locale?, turnstileToken? }` → `201 { token, expiresAt, identity: { kind: "user" } \| { kind: "visitor", visitorId, rejected? }, bot: { name, handle, greeting, language, handoff, appearance, privacyUrl } }` |
+| `POST /v1/messages` | `Bearer ses_…` | `{ text, clientMessageId }` → `202 { clientMessageId, status: "accepted" }`; the same ID twice is one message |
+| `GET /v1/messages?before=&limit=` | `Bearer ses_…` | `200 { messages (newest first), hasMore, lastEventId }` |
+| `GET /v1/events` | `Bearer ses_…`, `Last-Event-ID` | Server-Sent Events: `ready`, `message`, `typing`, `reset`; a comment every 15 s; streams end after 30 minutes or with the session, and clients resume |
+| `POST /v1/bots/:bot/messages` | `Bearer sk_…`, no `Origin` | `{ user: { id, email?, phone?, name? }, text, clientMessageId?, wait? }` → `202`, or with `wait` `200 { message, replies }` (up to 30 s, then `202`) |
+| `GET /v1/bots/:bot/messages?userId=` | `Bearer sk_…` | That user's history |
+
+A message as the kit sees it: `{ id, author: "visitor" | "bot" | "agent", text, createdAt,
+clientMessageId? (the visitor's own), payload: { sources? } }`. Only the payload fields in
+`WEB_PAYLOAD_FIELDS` reach browsers (contract 3); outbound messages appear once they're being
+delivered (`sending` or later), never while queued, failed or cancelled.
+
+**Keys, origins and sessions** (D-061, D-063). A publishable key works from browsers only on the
+bot's allowed origins, or on Replyo's own pages (`APP_BASE_URL`'s origin); apps and servers send
+no `Origin` and are held back by the limits. A secret key with an `Origin` is refused and flagged.
+A session is tied to the origin that started it and to its key. CORS allows any origin to ask
+(tokens travel in headers, never cookies, so credentials are never allowed); each route decides
+what that origin may use.
+
+**Who someone is** (D-062). An identity token is a JWT (HS256) signed with one of the bot's live
+identity secrets (the current one, or the previous one for 10 minutes after a rotation). Valid:
+the contact is `user:<sub>`, and the token's phone and email replace the verified ones on it.
+Anything else: an anonymous visitor, `visitor:<random id>`, with the reason in the response.
+
+**Live events** (D-064, `packages/live`). Each conversation has a Redis Stream,
+`replyo:t:<tenant>:web:<conversation>:events`, holding `{type, message ID}` or `{typing}` (the
+last 500 events, for a day), and a pub/sub channel that wakes the api's listeners. The worker
+publishes the visitor's own message after saving it (for their other tabs), "typing…" on and off
+around the AI's answer, and each reply. A connection reads its stream from its position, loads
+each message from PostgreSQL, and sends the stream ID as the event's `id`. A position older than
+the stream gets `reset`.
+
+**Limits** (D-065, `apps/api/src/chat/limits.ts`): per minute, unless noted — new chats: 20 per
+IP, 600 per bot; messages: 12 per visitor (400 a day), 40 per IP, 1,200 per key, 2,400 per bot;
+live connections: 30 per session, 120 per IP; server calls: 600 per key. More than 120 new chats
+a minute for one bot switches on Turnstile for its new chats for 30 minutes.
+
+**From the command line** until the dashboard (`apps/migrate/src/web.ts`): `keys`, `keys:create
+--type publishable|secret`, `keys:revoke`, `identity:rotate [--now]`, `web:origins --add/--remove`,
+`web:on`, `web:off`.
+
+#### As built: the developer kit (Phase 3, milestone 2)
+
+**`@replyo/client`** (`packages/client`, D-066) is a store: `getState()`, `subscribe()`,
+`start()`, `stop()`, `send()`, `retry()`, `loadOlder()`, `identify()`, `solveBotCheck()`. It
+starts a session (or resumes the anonymous one kept in `localStorage`), loads the history with
+its `lastEventId`, then reads `GET /v1/events` with `fetch`, reconnecting with exponential
+backoff and `Last-Event-ID`. A `reset` makes it reload the history first. Messages it sends show
+at once with a random client ID and are retried with that ID until the API accepts them; the
+saved copy (from the live echo or the history) replaces the local one. `@replyo/client/server`
+has `signIdentityToken()` (Web Crypto) for developers' servers.
+
+**`@replyo/react`** (`packages/react`, D-067): `ReplyoProvider` makes one client per provider and
+starts it in an effect; `useReplyoChat()` reads it with `useSyncExternalStore`; `<ChatPanel />`
+and `<ChatBubble />` share one panel (header, a `role="log"` live region, typing, the notice
+with the privacy link before the first message, the bot check, the composer). Styles are one
+scoped stylesheet in a hoisted `<style>`; themes are `--replyo-*` variables.
+
+**Builds:** `pnpm build:kit` bundles each package's ESM with esbuild (React and the client stay
+imports; `@replyo/react` starts with `"use client"`) and writes type declarations with tsc. In the
+workspace, tests and type checks read the kit's source directly.
+
+#### As built: the bubble, the link page and the example shop (Phase 3, milestone 3)
+
+**`apps/web-chat`** (D-068) builds three files with esbuild: `bubble.js` (the loader, 3.7 KB),
+and `frame.js` and `link.js` — written as React, compiled with Preact (about 18 KB gzipped each,
+the kit included). The api serves them (`apps/api/src/chat/pages.ts`; `pnpm --filter @replyo/api
+build` copies them into its `dist/`):
+
+| Path | What | Security headers |
+|---|---|---|
+| `/v1/bubble.js` | The loader | `Cross-Origin-Resource-Policy: cross-origin` (other sites load it) |
+| `/v1/bubble/config?key=` | `{ name, accentColor }` if the request's Origin is allowed for the key, else `403` | — |
+| `/v1/frame?key=&parent=` | The bubble's chat (`<ChatPanel />`); `parent` must be an allowed origin | `frame-ancestors <allowed origins>` (or `'none'`), strict CSP with a nonce |
+| `/c/<handle>` | The shareable link page, live bots only | `frame-ancestors 'none'`, strict CSP with a nonce |
+| `/c/<handle>/qr.svg` | A QR code of the link | `default-src 'none'` |
+
+The loader draws its launcher in a shadow root; the page and the iframe exchange four
+`postMessage` shapes, each side checking the other's origin: `replyo:identify` (a token from
+`window.Replyo.identify()`), `replyo:visible`, `replyo:close` and `replyo:reply` (for the
+launcher's unread count).
+
+**The example shop** (`examples/shop`, Next.js 16): `<ChatBubble />` on every page, `<ChatPanel />`
+on `/help`, a pretend login, and `/api/replyo-token`, where the shop's server signs its customer
+with `signIdentityToken()` from `@replyo/client/server`. Its global CSS is an aggressive reset,
+which the kit's styles survive.
+
+**Checks** (D-069): `pnpm test:e2e` runs Playwright against `test/e2e-stack.ts` (a fresh
+database, the api, the worker with the mock AI, two plain pages and the shop, in one process):
+the shop (anonymous, a logged-in customer on two devices, the CSS reset, the inline panel), the
+bubble on an allowed and a copycat page, and the link page on a computer and a phone. `pnpm size`
+enforces the bundle budgets; `pnpm run publish:kit --dry-run` packs and dry-runs the npm publish;
+`.github/workflows/release.yml` publishes on a `kit-v*` tag with trusted publishing.
+
+**Wiring:** `apps/api/src/chat/index.ts` (`webChat()`) builds everything above; the api's entry
+point only mounts its routers (`/v1`, and the link pages under `/c`) and ends open event streams
+on shutdown. The visitor's IP for the limits is read in the chat code (`clientIp()`, from
+`TRUST_PROXY_HOPS`), so the web chat doesn't change the whole app's proxy setting.
+
+**A web visitor's data, for erasure** (contract 5 in docs/TRACKS.md): their contact (`visitor:` or
+`user:`, with any verified phone and email) — deleting it cascades to their conversation,
+messages and `web_sessions`. One place has no link to the contact: the raw inbox. A web
+message's `webhook_events.payload` holds their text, `sender.externalId` (the contact's external
+ID), display name and language, like Telegram's and WhatsApp's payloads do; erasure deletes
+those rows by channel and `payload->'sender'->>'externalId'`, and the 14-day retention purges
+them anyway. Redis holds only message and contact IDs and keyed IP hashes, which expire within a
+day; the opt-out list keeps a keyed hash by design (D-018). In the visitor's own browser, the kit
+keeps a visitor ID and a session token.

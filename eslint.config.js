@@ -4,7 +4,16 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/coverage/', 'docs/', '.claude/']),
+  globalIgnores([
+    '**/dist/',
+    '**/coverage/',
+    'docs/',
+    '.claude/',
+    '**/.next/',
+    '**/next-env.d.ts',
+    'playwright-report/',
+    'test-results/',
+  ]),
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
   {
@@ -31,8 +40,20 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.browser } },
   },
   {
+    // The developer kit runs in browsers (and React Native): no Node globals.
+    files: ['packages/client/**/*.{ts,tsx}', 'packages/react/**/*.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.browser } },
+  },
+  {
+    // The bubble and link pages run in visitors' browsers; the loader may leave a hint for the
+    // site's developer in the console.
+    files: ['apps/web-chat/**/*.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.browser } },
+    rules: { 'no-console': ['error', { allow: ['warn', 'info'] }] },
+  },
+  {
     // Command-line tools talk to people through the terminal.
-    files: ['scripts/**', 'eval/**'],
+    files: ['scripts/**', 'eval/**', 'apps/web-chat/build.mjs'],
     rules: { 'no-console': 'off' },
   },
 );

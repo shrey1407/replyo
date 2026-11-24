@@ -6,7 +6,7 @@
  * WhatsApp and Telegram adapters that implement it arrive in Phase 1.
  */
 
-export const CHANNEL_TYPES = ['whatsapp', 'telegram'] as const;
+export const CHANNEL_TYPES = ['whatsapp', 'telegram', 'web'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 /** What a channel can and can't do — the core asks these questions instead of checking the type. */
@@ -19,8 +19,11 @@ export interface ChannelCaps {
   readonly chargesPerMessage: boolean;
   /** The business may start a conversation (WhatsApp templates); otherwise only the customer can. */
   readonly businessCanStartChat: boolean;
-  /** Where a verified phone number comes from: the sender ID itself, or a contact the customer shares. */
-  readonly verifiedPhoneSource: 'sender_id' | 'shared_contact';
+  /**
+   * Where a verified phone number comes from: the sender ID itself, a contact the customer
+   * shares, or (web) an identity token signed by the owner's server.
+   */
+  readonly verifiedPhoneSource: 'sender_id' | 'shared_contact' | 'signed_token';
   /** Longest text message the provider accepts, in characters. */
   readonly maxTextLength: number;
 }
@@ -40,6 +43,14 @@ export const CHANNEL_CAPS: Readonly<Record<ChannelType, ChannelCaps>> = {
     chargesPerMessage: false,
     businessCanStartChat: false,
     verifiedPhoneSource: 'shared_contact',
+    maxTextLength: 4096,
+  },
+  web: {
+    replyWindowHours: null,
+    deliveryReceipts: false,
+    chargesPerMessage: false,
+    businessCanStartChat: false,
+    verifiedPhoneSource: 'signed_token',
     maxTextLength: 4096,
   },
 };
@@ -91,3 +102,4 @@ export interface ChannelAdapter {
 
 export * as telegram from './telegram/index.js';
 export * as whatsapp from './whatsapp/index.js';
+export * as web from './web/index.js';

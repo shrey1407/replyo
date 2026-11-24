@@ -1,0 +1,14 @@
+{
+  "name": "@replyo/live",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@replyo/channels": "workspace:*",
+    "@replyo/shared": "workspace:*",
+    "ioredis": "^6.1.0"
+  }
+}

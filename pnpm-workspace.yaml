@@ -1,6 +1,8 @@
 packages:
   - apps/*
   - packages/*
+  # Example apps built on the developer kit (Phase 3).
+  - examples/*
 
 # Supply-chain guards (SECURITY.md §5):
 # - dependency install scripts are blocked unless listed here;

@@ -27,6 +27,7 @@ import {
 } from '@replyo/core';
 import { DEMO_TENANTS, withTenant, type Db } from '@replyo/db';
 import { createProducerConnection, createQueues, enqueueIngest } from '@replyo/queue';
+import { isWebCommand, runWebCommand, WEB_COMMANDS } from './web.js';
 
 /**
  * Bots and their content from the command line — the stand-in for the dashboard until Phase 4
@@ -69,6 +70,8 @@ export const MANAGE_COMMANDS = [
   'gaps',
   'gaps:answer',
   'gaps:dismiss',
+  // The web chat's keys, identity secrets and origins (Phase 3): web.ts.
+  ...WEB_COMMANDS,
 ] as const;
 export type ManageCommand = (typeof MANAGE_COMMANDS)[number];
 
@@ -208,6 +211,7 @@ export async function runManageCommand(
   argv: string[],
   ctx: ManageContext,
 ): Promise<void> {
+  if (isWebCommand(command)) return runWebCommand(command, argv, ctx, UsageError);
   const stdin = ctx.stdin ?? (() => readStdin(FILE_LIMITS.maxBytes));
   const wait = { type: 'boolean', default: true } as const;
   switch (command) {

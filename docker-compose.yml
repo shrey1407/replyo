@@ -149,6 +149,10 @@ services:
       REDIS_URL: redis://redis:6379
       SENTRY_DSN: ${SENTRY_DSN:-}
       <<: *secrets-env
+      # The web chat (Phase 3): the notice links the privacy page; visitors' IPs are counted as
+      # keyed hashes. Turnstile uses Cloudflare's public test keys unless .env sets real ones.
+      PRIVACY_POLICY_URL: ${PRIVACY_POLICY_URL:-http://localhost:5173/privacy}
+      IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER:-replyo-dev-only-pepper-do-not-use-in-production}
     ports:
       - 127.0.0.1:3000:3000
     depends_on:

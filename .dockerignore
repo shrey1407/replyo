@@ -7,3 +7,6 @@
 .env
 .env.*
 docs
+**/.next
+playwright-report
+test-results

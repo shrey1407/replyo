@@ -54,6 +54,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The developer kit first: the example shop is type-checked against its built packages.
+      - run: pnpm build:kit
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
@@ -61,6 +63,48 @@ jobs:
       # webhook, queue and tenant-isolation suites run on every pull request (D-026).
       - run: pnpm test
       - run: pnpm build
+      # The developer kit (Phase 3): its packages pack for npm, and stay small.
+      - run: pnpm size
+      - run: pnpm run publish:kit --dry-run
+
+  e2e:
+    name: End-to-end (web chat)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres_dev_only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7.4-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The bubble and link pages, the kit, and the example shop that uses it.
+      - run: pnpm --filter @replyo/web-chat build
+      - run: pnpm build:kit
+      - run: pnpm --filter @replyo/example-shop build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+      - run: pnpm exec playwright install --with-deps chromium
+      # The shop, the script-tag bubble on plain pages, the link page on a phone (Playwright).
+      - run: pnpm test:e2e
 
   secrets:
     name: Secret scan

@@ -16,6 +16,7 @@ import {
   privacySection,
   redisSection,
   telegramSection,
+  webChatSection,
   withEnvironmentRules,
   workerSection,
 } from './schema.js';
@@ -55,7 +56,12 @@ const apiSchema = withEnvironmentRules(
     .extend(redisSection.shape)
     .extend(httpSection.shape)
     // WhatsApp webhooks are proven with each business's app secret, stored encrypted (D-029).
-    .extend(cryptoSection.shape),
+    .extend(cryptoSection.shape)
+    // The web chat (Phase 3): its notice links the privacy page, visitors' IPs are counted as
+    // keyed hashes, and a bot check switches on under attack.
+    .extend(privacySection.shape)
+    .extend(identitySection.shape)
+    .extend(webChatSection.shape),
 );
 
 const workerSchema = withEnvironmentRules(

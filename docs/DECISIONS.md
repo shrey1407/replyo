@@ -67,6 +67,16 @@
 | [D-051](#d-051--accounts-have-many-bots-and-each-bots-settings-drive-the-ai) | Accounts with many bots; each bot drives the AI | 2 |
 | [D-052](#d-052--a-developer-kit-in-layers-like-rainbowkit-on-wagmi) | Developer kit in layers, like RainbowKit | 3 |
 | [D-053](#d-053--phase-order-after-phase-1-knowledge-developer-kit-builder-skills) | Phase order after Phase 1 | 2–7 |
+| [D-060](#d-060--a-web-message-arrives-like-a-webhook) | A web message arrives like a webhook | 3 |
+| [D-061](#d-061--publishable-and-secret-keys-found-by-their-hash) | Publishable and secret keys, found by their hash | 3 |
+| [D-062](#d-062--logged-in-users-a-standard-jwt-signed-by-the-owners-server) | Logged-in users: a standard JWT signed by the owner's server | 3 |
+| [D-063](#d-063--web-sessions-short-lived-hashed-and-tied-to-where-they-started) | Web sessions: short-lived, hashed, tied to where they started | 3 |
+| [D-064](#d-064--live-events-server-sent-events-over-a-redis-stream-of-ids) | Live events: SSE over a Redis stream of IDs | 3 |
+| [D-065](#d-065--abuse-limits-in-redis-and-a-bot-check-that-switches-on-by-itself) | Abuse limits, and a bot check that switches on by itself | 3 |
+| [D-066](#d-066--the-client-is-a-small-store-the-react-kit-renders-it) | The client is a small store; the React kit renders it | 3 |
+| [D-067](#d-067--the-kits-styles-scoped-classes-css-variables-and-a-style-element) | The kit's styles: scoped classes, CSS variables, a style element | 3 |
+| [D-068](#d-068--the-bubble-and-the-link-pages-the-kit-in-preact-served-with-a-policy-per-bot) | The bubble and link pages: the kit in Preact, a policy per bot | 3 |
+| [D-069](#d-069--shipping-the-kit-semver-trusted-publishing-and-a-size-budget) | Shipping the kit: semver, trusted publishing, a size budget | 3 |
 
 ---
 
@@ -1265,3 +1275,253 @@ D-030.*
   once.
 - **Say it like this:** "The dashboard was built alongside the SDK it depends on, with the
   dependent screens left for after the merge."
+
+### D-060 · A web message arrives like a webhook
+**Phase 3 · Accepted** · *24 Nov 2026, Phase 3 milestone 1 (track A, D-058).*
+
+- **Problem:** The chat API receives messages from browsers, apps and servers. It could write
+  them straight into the conversation and call the AI itself — but then the web would get its
+  own copy of everything the pipeline already does well: dedupe, STOP and START, handoff, the
+  burst debounce, the reconciler, the AI turn's checks.
+- **Options:** (a) the API saves the message and calls the AI; (b) the API saves the message to
+  `messages` and queues the AI turn; (c) the API saves the message to the raw inbox
+  (`webhook_events`), exactly like a webhook, and queues it; the worker does the rest.
+- **Decision:** (c). The API checks the session, then saves a small event (`v: 1`, the sender
+  from the session, the text, the client's message ID) with the dedupe key
+  `web:<channel>:<SHA-256 of sender and client ID>`, and queues `process-event`. The worker
+  parses it with the `web` adapter and runs the same code as Telegram's and WhatsApp's. Each
+  bot gets one `web` channel, created by its first chat; pausing it switches the web chat off.
+- **Why:** one path for every channel (contract 2 in TRACKS.md): the web gets every rule for
+  free, and Redis can lose a job without losing a message (the reconciler re-queues it). The
+  api stays fast and never calls the AI.
+- **Trade-off:** a visitor's own message appears a moment later (after the worker saves it),
+  so the kit shows it as "sending" until its live event arrives.
+- **Say it like this:** "Web messages go through the same inbox as webhooks — save, queue,
+  process — so the web inherited dedupe, compliance and the reconciler instead of copying them."
+
+### D-061 · Publishable and secret keys, found by their hash
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 1.*
+
+- **Problem:** Browsers need a key to start a chat, and anything in a web page is public.
+  Servers need a key that can do more, and that must never leak. A key also has to be found
+  quickly, before we know whose account it is.
+- **Options:** (a) one kind of key, checked against the Origin header; (b) publishable keys
+  for browsers plus secret keys for servers, each looked up by a hash.
+- **Decision:** (b), like Stripe:
+  - every key is `pk_` or `sk_` plus 24 random bytes; a request finds it through a narrow
+    database function by the key's SHA-256 (`resolve_api_key`);
+  - a secret key is stored only as that hash, so it's shown once; a publishable key is public
+    anyway, so it's kept too (the dashboard shows its snippet again);
+  - a publishable key only starts chats with its bot. From a browser, the `Origin` must be one
+    of the bot's allowed origins (or Replyo's own pages); apps and servers send no Origin, and
+    the limits and budget hold them back;
+  - a request with a secret key **and** an `Origin` header comes from a browser: refused, and
+    the key is flagged as leaked;
+  - revoking a key ends the sessions it started.
+- **Why:** the key in a page can't do harm beyond chatting, and the key that can is never in
+  a page. Hash lookups need no secret comparison, and nothing in the database works as a key.
+- **Trade-off:** the Origin check only binds browsers; a script can claim any Origin. That's why
+  the real protection is the limits and the daily budget (T-34).
+- **Say it like this:** "Publishable keys are public and can only chat, from allowed origins;
+  secret keys are hashed, shown once, and refused if they ever arrive from a browser."
+
+### D-062 · Logged-in users: a standard JWT signed by the owner's server
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 1.*
+
+- **Problem:** A logged-in shopper should be "user 42" to the bot — with their order history
+  across devices, and (Phase 5) their orders. But a browser can claim anything.
+- **Options:** (a) trust a user ID from the page; (b) our own signed format; (c) a standard
+  JWT (HS256), signed by the owner's server with a secret per bot.
+- **Decision:** (c). The owner's server signs `{ sub, email?, phone?, name?, exp }` with the
+  bot's identity secret; any JWT library does it. We accept only HS256 (never `none`, never
+  the token's own choice), compare the signature in constant time, and refuse tokens that
+  expire more than an hour ahead.
+  - Identity secrets have their own table: envelope-encrypted, bound to their row (D-044),
+    shown once. Rotating keeps the previous one valid for 10 minutes (`--now`: not at all).
+  - A valid token makes the contact `user:<sub>`, and saves its phone and email as verified
+    (contract 1). Each token is a full statement of who the user is **now**: a phone the
+    newest token no longer carries stops being verified.
+  - A bad or expired token never breaks the chat: the person chats anonymously, and the
+    session response says why, so the kit can ask the app for a fresh token.
+- **Why:** developers already know JWTs; the secret never leaves their server; and order
+  tools can trust `verifiedIdentityOf` because only a signature writes it.
+- **Trade-off:** a symmetric secret means we could sign tokens too; fine, since we are the
+  ones who check them. A public-key scheme (owners keep the private key) can come later.
+- **Say it like this:** "The page carries a short-lived JWT the business's server signed;
+  we pin the algorithm, cap the lifetime, and only a valid signature makes someone a user."
+
+### D-063 · Web sessions: short-lived, hashed, tied to where they started
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 1.*
+
+- **Problem:** After the key and the identity are checked once, every message and every live
+  connection needs to say "this is that chat" cheaply.
+- **Options:** (a) send the key and identity token with every request; (b) a signed,
+  stateless session token; (c) a random session token stored as a hash, in a table.
+- **Decision:** (c). `POST /v1/sessions` returns `ses_` plus 32 random bytes, valid 12 hours;
+  only its SHA-256 is stored (`web_sessions`), found through `resolve_web_session`. A session
+  remembers the Origin it started from: a request with another Origin is refused. It ends when
+  it expires, or when its key is revoked. Anonymous visitors keep a random visitor ID (at
+  least 22 URL-safe characters) in their browser; with it, they resume their chat.
+- **Why:** revocable at once (a stateless token isn't), nothing in the database works as a
+  session, and a token stolen from one site's page is useless on another site's page.
+- **Trade-off:** one database lookup per request; an index on the hash makes it cheap. A
+  visitor ID is a bearer secret for an anonymous chat, so it's long and random.
+- **Say it like this:** "Sessions are random tokens we store hashed, tied to the origin that
+  created them and to the key that started them, so revoking either ends them."
+
+### D-064 · Live events: Server-Sent Events over a Redis stream of IDs
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 1.*
+
+- **Problem:** Replies, "typing…" and the visitor's own messages (from another tab) must reach
+  open chats at once, and a dropped connection must resume exactly — nothing missed, nothing
+  twice. And "nothing personal sits in Redis" (ARCHITECTURE §3).
+- **Options:** (a) WebSockets; (b) SSE fed by Redis pub/sub only (lost if no one listens);
+  (c) SSE fed by a Redis Stream per conversation, with pub/sub only to wake listeners.
+- **Decision:** (c). The worker appends `{type, message ID}` or `{typing}` to the
+  conversation's stream (XADD, last 500 events, kept a day) and pokes a pub/sub channel. Each
+  api process has one subscriber; an open connection reads the stream from its own position,
+  loads each message from PostgreSQL (through RLS), and writes it with the stream ID as the
+  SSE `id`. A reconnect sends `Last-Event-ID` and continues right after it. If the stream no
+  longer reaches back that far (trimmed, or Redis lost it), the server says `reset`, and the
+  client reloads the history — PostgreSQL is the truth (D-020). Delivering a web reply means
+  publishing its event, then marking it sent; if publishing fails, the send job retries.
+- **Why:** SSE is plain HTTP (fetch can read it, proxies pass it); stream IDs give exact
+  resume for free; IDs only keep text out of Redis.
+- **Trade-off:** a database read per event per open connection; fine for chat volumes. The
+  history response carries the stream position, so a client never falls between the two.
+- **Say it like this:** "A Redis Stream per chat holds only IDs; SSE event IDs are stream IDs,
+  so Last-Event-ID resumes exactly, and if Redis forgot, the client reloads from Postgres."
+
+### D-065 · Abuse limits in Redis, and a bot check that switches on by itself
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 1.*
+
+- **Problem:** A public chat costs AI money for every message, and anyone can script it.
+- **Options:** (a) the daily budget alone; (b) a CAPTCHA on every chat; (c) layered limits
+  per visitor, IP, key and bot, plus a bot check only while a bot is under attack.
+- **Decision:** (c). Fixed windows in Redis: new chats per IP and per bot; messages per
+  visitor (a minute and a day), per IP, per key and per bot; live connections per session and
+  per IP; server calls per key. IPs are stored only as keyed hashes. If Redis is down, limits
+  let requests through: the budget still caps the cost. When a bot gets more new chats a
+  minute than usual, Cloudflare Turnstile is required for new chats for 30 minutes (existing
+  chats carry on); its public test keys work locally, and production refuses them.
+- **Why:** real visitors never see a challenge on a normal day, and an attack costs the
+  attacker a challenge per chat.
+- **Trade-off:** the thresholds are guesses until there's real traffic; they're one setting.
+- **Say it like this:** "Limits at four levels, IPs only as keyed hashes, and a Turnstile
+  check that only appears when a bot is actually under attack."
+
+### D-066 · The client is a small store; the React kit renders it
+**Phase 3 · Accepted** · *24 Nov 2026, Phase 3 milestone 2.*
+
+- **Problem:** `@replyo/client` must work without a framework (Vue, Svelte, plain JavaScript,
+  React Native), and `@replyo/react` must not do the chat logic twice. React apps also render on
+  servers (Next.js), where nothing chat-related may run.
+- **Options:** (a) React hooks hold the logic, other frameworks get nothing; (b) an
+  event-emitter client, and each framework rebuilds the state; (c) the client is a small store —
+  `getState()` plus `subscribe()` — holding the whole chat state, and React reads it with
+  `useSyncExternalStore`.
+- **Decision:** (c).
+  - The store holds `status`, `connection`, `messages`, `isTyping`, `bot`, `identity`,
+    `hasMore`, `error` and `botCheck`; nothing starts until `start()`, so creating a client on
+    a server is harmless, and `ReplyoProvider` starts it in an effect (browser only).
+  - Sending: each message gets a random client ID and shows at once; the client retries with
+    the same ID (network errors, 5xx, 429 with `Retry-After`, an expired session) and gives up
+    visibly only when the server refuses it. Offline, messages wait and go out on `online`.
+  - Live events are read with `fetch` (the session goes in a header, which `EventSource` can't
+    do), resumed with `Last-Event-ID`; where a response can't be streamed (some React Native
+    setups) it checks the history every few seconds.
+  - Who is chatting: an anonymous session is kept in `localStorage` and resumed; a logged-in
+    user's session never is — it starts from their token. A refreshed token for the same user
+    (same `sub`, read but not trusted) keeps the chat; another user, or a logout, starts a new
+    one and clears the screen (EC-P12).
+  - Each provider owns its client: two bots on one page never share state (EC-R07).
+- **Why:** one tested chat engine for every UI, and the React layer stays thin — the same
+  layering as wagmi under RainbowKit.
+- **Trade-off:** a store re-renders every subscriber on each change; a chat changes a few
+  times a second at most.
+- **Say it like this:** "The client is a framework-free store with getState and subscribe; React
+  reads it through useSyncExternalStore, and so can anything else."
+
+### D-067 · The kit's styles: scoped classes, CSS variables, a style element
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 2.*
+
+- **Problem:** The kit renders inside other people's apps. Their CSS (a reset, `* {}`, Tailwind's
+  preflight) must not break the chat, our CSS must not touch their page, and installing must
+  need no CSS setup.
+- **Options:** (a) a stylesheet developers import; (b) Shadow DOM; (c) CSS-in-JS with a runtime;
+  (d) one static stylesheet, scoped by `replyo-` classes, injected as a `<style>` element, with
+  themes as `--replyo-*` variables.
+- **Decision:** (d). Every rule starts at `.replyo-root` and resets what host CSS commonly
+  changes, so element selectors from the host lose to our class selectors. React 19 hoists the
+  `<style href precedence>` into `<head>` once, also when rendered on a server. Themes
+  (`lightTheme`, `darkTheme`, `autoTheme`) are variables on the kit's own elements; values are
+  stripped of `;`, braces and angle brackets, so a theme can't inject CSS. A `nonce` prop serves
+  sites with a strict CSP.
+- **Why:** zero setup (like RainbowKit), no runtime cost, server rendering without a flash, and
+  theming through variables the developer can also set from their own CSS.
+- **Trade-off:** a host rule with an ID selector can still win; Shadow DOM would stop that, but
+  it breaks server rendering, fonts and the app's own styling hooks. The script-tag bubble uses
+  an iframe, where nothing leaks either way (D-047).
+- **Say it like this:** "Scoped classes plus CSS variables in a hoisted style tag: no CSS
+  import, no runtime, safe under the host's resets, and themeable from outside."
+
+### D-068 · The bubble and the link pages: the kit in Preact, served with a policy per bot
+**Phase 3 · Accepted** · *24 Nov 2026, Phase 3 milestone 3. Builds on D-047.*
+
+- **Problem:** The script-tag bubble must load fast on anyone's website, show only on the bot's
+  own sites, and never mix with the host page. The link page must work on a phone with no
+  website at all. Both should be the same chat as the React kit, not a third copy.
+- **Options:** (a) a separate small chat written for the bubble; (b) the React kit with React,
+  inside an iframe; (c) the React kit compiled with Preact (about a tenth of React's size),
+  served by the api with a security policy per bot.
+- **Decision:** (c), in `apps/web-chat`:
+  - `bubble.js`, the loader (3.7 KB), first asks `GET /v1/bubble/config` whether this site's
+    Origin is on the key's list; if not, it draws nothing. Otherwise it draws a launcher in a
+    shadow root (the page's CSS can't reach it) and opens `GET /v1/frame` in an iframe on the
+    first click. The page and the iframe talk with `postMessage`, each checking the other's
+    origin, in four message shapes (identify, visible, close, reply).
+  - The api serves the iframe page with `Content-Security-Policy: frame-ancestors <the bot's
+    allowed origins>`, so browsers refuse to show it anywhere else — even when someone puts the
+    iframe in by hand. The link page (`/c/<handle>`) gets `frame-ancestors 'none'` and a QR code
+    (`/c/<handle>/qr.svg`).
+  - Every page has a strict policy: scripts only from Replyo (and Cloudflare Turnstile), styles
+    only from Replyo or with that response's nonce, which the kit puts on its `<style>`.
+  - The pages are written as plain React and compiled with Preact through aliases, so the same
+    components, tests and fixes serve the kit, the bubble and the link page.
+  - The api serves these files itself for now (one origin, no CORS for the pages); in Phase 7
+    the static files move to a CDN and the api keeps the per-bot pages.
+- **Why:** the iframe keeps the host page and the chat apart (T-37), the per-bot header is
+  enforced by every browser, and one UI is built and tested once.
+- **Trade-off:** an iframe's storage is partitioned per site, so an anonymous visitor's chat
+  lives in one browser on one site (D-047). Preact's compatibility layer is one more thing that
+  could differ from React; the end-to-end tests run the compiled pages.
+- **Say it like this:** "The bubble is a 4 KB loader plus an iframe whose frame-ancestors header
+  lists the bot's sites, and the chat inside is our React kit compiled with Preact."
+
+### D-069 · Shipping the kit: semver, trusted publishing and a size budget
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 3.*
+
+- **Problem:** A public SDK is a promise (D-052): it must be versioned, built from known code,
+  impossible to publish from a stolen laptop token, and small.
+- **Options:** (a) publish by hand with an npm token; (b) publish from CI with a stored token;
+  (c) publish from CI with npm trusted publishing (OIDC) and provenance.
+- **Decision:** (c).
+  - Both packages share one version (semver, `CHANGELOG.md` each); a `kit-v<version>` tag runs
+    `.github/workflows/release.yml`, which tests the kit, builds it, checks its size and runs
+    `scripts/publish-kit.mjs`: pnpm packs each package (turning `workspace:^` into the real
+    version), npm publishes the tarball. GitHub proves who is publishing with a short-lived
+    token, so no npm token is stored anywhere, and npm adds provenance.
+  - CI checks on every pull request that both packages build and pack (`npm publish
+    --dry-run`), and that they stay within budget: the loader under 10 KB (4 KB gzipped), the
+    bubble's chat and the link page under 25 KB gzipped, `@replyo/client` under 8 KB and
+    `@replyo/react` under 12 KB, minified and gzipped.
+  - Playwright runs the real thing on every pull request: one process (`test/e2e-stack.ts`)
+    starts a fresh database, the api, the worker with the mock AI, two plain pages that embed
+    the bubble (one allowed, one not) and the Next.js example shop.
+- **Why:** a release can only come from a reviewed, tagged commit that passed its tests, and
+  anyone can check where a version came from.
+- **Trade-off:** npm only lets a package that exists configure trusted publishing, so the very
+  first version is published once by hand (with 2FA); every later one comes from CI.
+- **Say it like this:** "The SDK ships from CI with npm trusted publishing and provenance —
+  no stored tokens — and CI enforces a bundle-size budget and runs Playwright on every PR."
+
