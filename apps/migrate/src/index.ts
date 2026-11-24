@@ -1,6 +1,12 @@
 import { parseArgs } from 'node:util';
 import { loadMigrateConfig, loadOrExit, TELEGRAM_TOKEN_PATTERN } from '@replyo/config';
-import { connectTelegramBot, TelegramConnectError } from '@replyo/core';
+import {
+  connectTelegramBot,
+  connectWhatsAppNumber,
+  TelegramConnectError,
+  WhatsAppConnectError,
+} from '@replyo/core';
+import { randomBytes } from 'node:crypto';
 import { createLocalKeyring, parseKeyring, randomToken } from '@replyo/crypto';
 import {
   bootstrap,
@@ -28,9 +34,19 @@ import { createLogger } from '@replyo/observability';
  *   connect-telegram  connects a bot to a business; the token is read from the
  *                     TELEGRAM_BOT_TOKEN variable, never from the command line, so it
  *                     doesn't end up in shell history or process listings
+ *   connect-whatsapp  connects a WhatsApp number (bring-your-own, D-029); the access token and
+ *                     app secret come from WHATSAPP_ACCESS_TOKEN and WHATSAPP_APP_SECRET
  */
 
-const COMMANDS = ['bootstrap', 'migrate', 'seed', 'status', 'all', 'connect-telegram'] as const;
+const COMMANDS = [
+  'bootstrap',
+  'migrate',
+  'seed',
+  'status',
+  'all',
+  'connect-telegram',
+  'connect-whatsapp',
+] as const;
 type Command = (typeof COMMANDS)[number];
 
 const isCommand = (value: string): value is Command =>
@@ -48,6 +64,9 @@ const seedAllowed = config.APP_ENV === 'local' || config.APP_ENV === 'test';
 /** Bots the seed creates on the fake Telegram when no real dev tokens are set. */
 const FAKE_BOT_IDS = [7_000_000_001, 7_000_000_002];
 const isRealTelegram = (baseUrl: string) => new URL(baseUrl).hostname === 'api.telegram.org';
+const isRealMeta = (baseUrl: string) => new URL(baseUrl).hostname === 'graph.facebook.com';
+/** The demo store's number on the fake WhatsApp (mock-channels). */
+const FAKE_WHATSAPP = { phoneNumberId: '700000000001', wabaId: '800000000001' };
 
 async function withAppDb<T>(work: (db: Db) => Promise<T>): Promise<T> {
   if (!config.DATABASE_URL) throw new Error(`${command} needs DATABASE_URL (the app role)`);
@@ -112,6 +131,7 @@ async function runSeed(): Promise<void> {
   await withAppDb(async (db) => {
     await seedDemoData(db);
     logger.info({ tenants: DEMO_TENANTS.map((t) => `${t.name} (${t.id})`) }, 'demo data ready');
+    await seedFakeWhatsApp(db);
 
     const real = config.DEV_TELEGRAM_BOT_TOKENS;
     if (real.length > 0 && !isRealTelegram(config.TELEGRAM_API_BASE_URL)) {
@@ -145,6 +165,94 @@ async function runSeed(): Promise<void> {
         'dev bot connected',
       );
     }
+  });
+}
+
+/**
+ * Locally, Demo Store also gets a WhatsApp number on the fake WhatsApp (D-034: WhatsApp is
+ * proven with fakes). Its credentials are made up on the spot, and the fake is told where to
+ * deliver — as the owner would in Meta's dashboard. Skipped against real Meta.
+ */
+async function seedFakeWhatsApp(db: Db): Promise<void> {
+  if (isRealMeta(config.META_GRAPH_BASE_URL)) return;
+  if (!config.APP_BASE_URL) {
+    logger.info('no APP_BASE_URL: the fake WhatsApp number is not connected');
+    return;
+  }
+  const appSecret = randomBytes(16).toString('hex');
+  const connected = await connectWhatsAppNumber({
+    ...botSettings(),
+    db,
+    graphBaseUrl: config.META_GRAPH_BASE_URL,
+    apiVersion: config.META_GRAPH_API_VERSION,
+    tenantId: DEMO_TENANTS[0].id,
+    ...FAKE_WHATSAPP,
+    accessToken: `fake-${randomToken(24)}`,
+    appSecret,
+  });
+  const control = new URL(
+    `/_control/whatsapp/${FAKE_WHATSAPP.phoneNumberId}/webhook`,
+    config.META_GRAPH_BASE_URL,
+  );
+  // The api isn't up yet while migrations run, so the fake skips Meta's handshake here.
+  const res = await fetch(control, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      url: `${config.APP_BASE_URL.replace(/\/+$/, '')}${connected.webhookPath}`,
+      appSecret,
+      verifyToken: connected.verifyToken,
+      skipVerification: true,
+    }),
+  });
+  if (!res.ok) throw new Error(`the fake WhatsApp refused the webhook (HTTP ${res.status})`);
+  logger.info(
+    { business: DEMO_TENANTS[0].name, phone: connected.displayPhone, fake: true },
+    'dev WhatsApp number connected',
+  );
+}
+
+/**
+ * Connects a real WhatsApp number, for the one-day live check (D-034) or a business. Prints the
+ * webhook path and the verify token to paste into the Meta app's webhook settings.
+ */
+async function runConnectWhatsApp(): Promise<void> {
+  const { values } = parseArgs({
+    args: process.argv.slice(3),
+    options: {
+      tenant: { type: 'string' },
+      'phone-number-id': { type: 'string' },
+      'waba-id': { type: 'string' },
+    },
+  });
+  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN ?? '';
+  const appSecret = process.env.WHATSAPP_APP_SECRET ?? '';
+  delete process.env.WHATSAPP_ACCESS_TOKEN;
+  delete process.env.WHATSAPP_APP_SECRET;
+  if (!values.tenant || !values['phone-number-id'] || !values['waba-id']) {
+    throw new Error(
+      'usage: WHATSAPP_ACCESS_TOKEN=… WHATSAPP_APP_SECRET=… migrate connect-whatsapp --tenant <id> --phone-number-id <id> --waba-id <id>',
+    );
+  }
+  await withAppDb(async (db) => {
+    const connected = await connectWhatsAppNumber({
+      ...botSettings(),
+      db,
+      graphBaseUrl: config.META_GRAPH_BASE_URL,
+      apiVersion: config.META_GRAPH_API_VERSION,
+      tenantId: values.tenant!,
+      phoneNumberId: values['phone-number-id']!,
+      wabaId: values['waba-id']!,
+      accessToken,
+      appSecret,
+    });
+    // Shown once, on purpose: the owner pastes both into Meta. Only the token's hash is kept.
+    process.stdout.write(
+      `\nConnected ${connected.displayPhone} (${connected.verifiedName}).\n` +
+        `In your Meta app, set the webhook to:\n  ${config.APP_BASE_URL ?? '<your api URL>'}${connected.webhookPath}\n` +
+        `with this verify token:\n  ${connected.verifyToken}\n` +
+        'and subscribe to the "messages" field.\n\n',
+    );
   });
 }
 
@@ -212,6 +320,9 @@ try {
     case 'connect-telegram':
       await runConnectTelegram();
       break;
+    case 'connect-whatsapp':
+      await runConnectWhatsApp();
+      break;
     case 'all':
       if (config.DATABASE_ADMIN_URL) await runBootstrap();
       else logger.info('DATABASE_ADMIN_URL not set, skipping bootstrap');
@@ -220,7 +331,7 @@ try {
       break;
   }
 } catch (err) {
-  if (err instanceof TelegramConnectError) {
+  if (err instanceof TelegramConnectError || err instanceof WhatsAppConnectError) {
     logger.error({ code: err.code }, err.message);
   } else {
     logger.error({ err }, `${command} failed`);

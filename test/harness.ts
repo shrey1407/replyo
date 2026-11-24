@@ -6,8 +6,10 @@
 import { randomBytes } from 'node:crypto';
 import {
   connectTelegramBot,
+  connectWhatsAppNumber,
   processEvent,
   recordTelegramUpdate,
+  recordWhatsAppEvent,
   runAiTurn,
   sendOutboundMessage,
   type AiTurnDependencies,
@@ -16,12 +18,14 @@ import {
   type SendDependencies,
   type ProcessEventDependencies,
 } from '../packages/core/src/index.js';
-import { createLocalKeyring } from '../packages/crypto/src/index.js';
+import { createLocalKeyring, randomToken } from '../packages/crypto/src/index.js';
+import type { WhatsAppInboundInput } from '../apps/mock-channels/src/whatsapp-fake.js';
 import { createDb, createPool, schema, withTenant, type Db } from '../packages/db/src/index.js';
 import { MockLlmProvider } from '../packages/llm/src/index.js';
 import {
   fakeBotToken,
   newBotId,
+  newPhoneNumberId,
   startFakeTelegram,
   type FakeTelegramServer,
 } from './fake-telegram.js';
@@ -39,6 +43,8 @@ export interface Harness {
   llm: MockLlmProvider;
   deps: HarnessDependencies;
   business(name?: string): Promise<TestBusiness>;
+  /** A business with a WhatsApp number on the fake WhatsApp. */
+  whatsappBusiness(name?: string): Promise<WhatsAppTestBusiness>;
   close(): Promise<void>;
 }
 
@@ -57,6 +63,29 @@ export interface TestBusiness {
   query<T>(work: Parameters<typeof withTenant<T>>[2]): Promise<T>;
 }
 
+export interface WhatsAppTestBusiness {
+  tenantId: string;
+  channelId: string;
+  phoneNumberId: string;
+  /** Shown to the owner at connect time; needed to set the webhook up. */
+  verifyToken: string;
+  webhookPath: string;
+  appSecret: string;
+  /**
+   * Plays the customer: the fake builds Meta's webhook payload, which is saved, processed,
+   * answered by the AI and (by default) sent — the same steps as the pipeline.
+   */
+  receive(
+    input: WhatsAppInboundInput,
+    options?: { deliver?: boolean; ai?: boolean },
+  ): Promise<ProcessEventResult & { ai: AiTurnResult[] }>;
+  /** Saves and processes a raw webhook payload (statuses, odd shapes). */
+  receivePayload(payload: unknown): Promise<ProcessEventResult>;
+  /** Every message this number sent, in order. */
+  sent(): { to: string; text: string; params: Record<string, unknown>; wamid?: string }[];
+  query<T>(work: Parameters<typeof withTenant<T>>[2]): Promise<T>;
+}
+
 export async function createHarness(): Promise<Harness> {
   const telegram = await startFakeTelegram();
   const pool = createPool(testUrls.app, {
@@ -72,6 +101,7 @@ export async function createHarness(): Promise<Harness> {
     telegramBaseUrl: telegram.baseUrl,
     pepper: 'test-pepper-0123456789-0123456789-abc',
     privacyUrl: 'https://replyo.example/privacy',
+    whatsapp: { graphBaseUrl: telegram.graphBaseUrl, apiVersion: 'v27.0' },
     llm,
     ai: { model: 'gpt-5-mini', maxOutputTokens: 800, timeoutMs: 5_000 },
     logger: quietLogger,
@@ -126,12 +156,82 @@ export async function createHarness(): Promise<Harness> {
     };
   }
 
+  async function whatsappBusiness(name = 'Test WhatsApp Shop'): Promise<WhatsAppTestBusiness> {
+    const tenantId = await createTestTenant(db, name);
+    const phoneNumberId = newPhoneNumberId();
+    const appSecret = randomBytes(16).toString('hex');
+    const connected = await connectWhatsAppNumber({
+      ...deps,
+      graphBaseUrl: telegram.graphBaseUrl,
+      apiVersion: 'v27.0',
+      tenantId,
+      phoneNumberId,
+      wabaId: `8${phoneNumberId}`,
+      accessToken: `fake-${randomToken(24)}`,
+      appSecret,
+    });
+    const process = async (payload: unknown) => {
+      const recorded = await recordWhatsAppEvent(db, {
+        tenantId,
+        channelId: connected.channelId,
+        rawBody: Buffer.from(JSON.stringify(payload)),
+      });
+      if (recorded.status === 'malformed') throw new Error('malformed payload');
+      return processEvent({ tenantId, eventId: recorded.eventId }, deps);
+    };
+    return {
+      tenantId,
+      channelId: connected.channelId,
+      phoneNumberId,
+      verifyToken: connected.verifyToken,
+      webhookPath: connected.webhookPath,
+      appSecret,
+      receivePayload: process,
+      async receive(input, { deliver = true, ai = true } = {}) {
+        const { payload } = await telegram.whatsapp.injectInbound(phoneNumberId, input);
+        const result = await process(payload);
+        const turns: AiTurnResult[] = [];
+        if (ai) {
+          for (const turn of result.aiTurns) {
+            turns.push(
+              await runAiTurn({ tenantId, ...turn }, deps, {
+                leaseOwner: `test-${turn.messageId}`,
+                isLastAttempt: true,
+              }),
+            );
+          }
+        }
+        if (deliver) {
+          for (const messageId of [...result.sends, ...turns.flatMap((t) => t.sends)]) {
+            await sendOutboundMessage({ tenantId, messageId, isLastAttempt: false }, deps);
+          }
+        }
+        return { ...result, ai: turns };
+      },
+      sent: () =>
+        telegram.whatsapp
+          .calls(phoneNumberId, 'sendMessage')
+          .filter((call) => call.status === 200 && call.params.type === 'text')
+          .map((call) => ({
+            to: String(call.params.to ?? call.params.recipient),
+            text: (() => {
+              const body = (call.params.text as { body?: unknown } | undefined)?.body;
+              return typeof body === 'string' ? body : '';
+            })(),
+            params: call.params,
+            wamid: call.wamid,
+          })),
+      query: (work) => withTenant(db, tenantId, work),
+    };
+  }
+
   return {
     telegram,
     db,
     llm,
     deps,
     business,
+    whatsappBusiness,
     close: async () => {
       await telegram.close();
       await pool.end();

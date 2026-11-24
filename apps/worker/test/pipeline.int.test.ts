@@ -5,11 +5,12 @@
  */
 import { randomBytes } from 'node:crypto';
 import { recordTelegramUpdate } from '@replyo/core';
+import { createPool } from '@replyo/db';
 import { createLogger } from '@replyo/observability';
 import { createQueues, createWorkerConnection, enqueueEvent, type Queues } from '@replyo/queue';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness, type TestBusiness } from '../../../test/harness.js';
-import { TEST_REDIS_URL } from '../../../test/support.js';
+import { TEST_REDIS_URL, testUrls } from '../../../test/support.js';
 import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
 import { waitFor } from '../../../test/wait.js';
 import { startJobWorkers, type JobWorkers } from '../src/jobs.js';
@@ -50,6 +51,12 @@ async function consentedPerson() {
   return person;
 }
 
+const pool = createPool(testUrls.app, {
+  applicationName: 'test-pipeline',
+  max: 2,
+  onError: () => {},
+});
+
 beforeAll(async () => {
   h = await createHarness();
   shop = await h.business('Pipeline Shop');
@@ -58,6 +65,8 @@ beforeAll(async () => {
     connection,
     queues,
     aiDebounceMs: 300,
+    // The reconciler with no waiting time, and only for this test's business.
+    maintenance: { pool, waitSeconds: 0, sendingSeconds: 0, onlyTenants: [shop.tenantId] },
     core: { ...h.deps, pacer: createRedisPacer(connection) },
     logger: createLogger({ service: 'worker-test', level: 'silent' }),
   });
@@ -66,7 +75,10 @@ beforeAll(async () => {
 afterAll(async () => {
   await workers.close();
   await queues.events.obliterate({ force: true });
+  await queues.ai.obliterate({ force: true });
   await queues.outbound.obliterate({ force: true });
+  await queues.maintenance.obliterate({ force: true });
+  await pool.end();
   await queues.close();
   await connection.quit();
   await h.close();
@@ -135,5 +147,23 @@ describe('the Phase 1 pipeline, through real queues', () => {
       .filter((c) => String(c.params.chat_id) === String(person.userId))
       .slice(2);
     expect(fourth!.at - third!.at).toBeGreaterThanOrEqual(900);
+  });
+
+  it('answers a message whose job was lost (Redis down): the reconciler re-queues it (§4.1)', async () => {
+    const person = await consentedPerson();
+    // Saved, but never queued — as when Redis is down during the webhook.
+    const saved = await recordTelegramUpdate(h.db, {
+      tenantId: shop.tenantId,
+      channelId: shop.channelId,
+      update: { ...textUpdate('anyone there?', person), update_id: (nextUpdateId += 1) },
+    });
+    if (saved.status === 'malformed') throw new Error('malformed');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(sentTo(person)).toHaveLength(2); // nothing happened yet
+
+    await queues.maintenance.add('reconcile', {});
+    await waitFor(() => sentTo(person).some((s) => s.text.includes('(mock AI)')) || undefined, {
+      what: 'the reply, after the reconciler',
+    });
   });
 });

@@ -73,14 +73,21 @@ sequenceDiagram
 
 ### Step 1 — Receive (api, target under 300 ms)
 
-**WhatsApp** (`POST /webhooks/whatsapp`; for Telegram see §18.3):
+**WhatsApp** (`POST /webhooks/whatsapp/t/<key>`, one URL per number — D-029; for Telegram see
+§18.3):
 
-1. Read the raw request bytes (limit 1 MB). No `X-Hub-Signature-256` header → `401`.
-2. Compute HMAC-SHA256 of the raw bytes with the Meta app secret and compare in constant
-   time. Mismatch → `401`, nothing saved, `webhook_signature_failures` counter (alarm on spikes).
+1. The random key finds the number (a narrow lookup, like Telegram's), then the raw request
+   bytes are read (limit 3 MB: Meta's payloads can be that big). No `X-Hub-Signature-256`
+   header → `401`.
+2. Compute HMAC-SHA256 of the raw bytes with that number's Meta app secret and compare in
+   constant time. Mismatch → `401`, nothing saved. Only items for this number are processed:
+   a business knows its own app secret, so it could sign anything — but never for a number it
+   doesn't own (T-40).
 3. Parse JSON only after the signature passes, so unauthenticated input never reaches the
    parser. Valid signature but invalid JSON → saved as `malformed`, `200`, alert.
-4. Insert into `webhook_events`; exact duplicate bodies collapse on a SHA-256 unique key.
+4. Insert into `webhook_events`; exact duplicate bodies collapse on the unique key
+   `wa:<channel_id>:<SHA-256 of the body>`. NUL characters are dropped first (jsonb can't store
+   them).
    Database error → `500`, so Meta retries (Meta keeps retrying failed deliveries for up to 7 days).
 5. Add a `process-event` job whose job ID is the event ID. Redis down → still `200`; the
    reconciler queues it later.
@@ -153,7 +160,12 @@ The webhook writes to Postgres before queuing (the "inbox pattern", D-003). Ever
 | Inbound message | AI mode, `ai_state = pending` for more than 2 min, no active lease | Re-queue `ai-reply` |
 | Outbound message | `queued` for more than 2 min | Re-queue `send-message` |
 | Outbound message | `sending` for more than 5 min (worker died mid-call) | Back to `queued` (at-least-once, D-006) |
-| WhatsApp status for an unknown `wamid` | Parked for more than 10 min | Try to match again; drop with a log after 24 h |
+| WhatsApp status for an unknown `wamid` | Parked for more than 10 min | Try to match again; drop with a log after 24 h *(Phase 1: ignored straight away)* |
+
+**As built (milestone 3):** one narrow lookup, `stuck_work()`, lists the IDs (never content)
+across businesses, and the `maintenance` queue runs it every minute as a scheduled job — once
+per tick, however many workers run. Re-adding a job whose ID belongs to a finished job is
+silently ignored by BullMQ, so the reconciler removes a finished copy before queuing again.
 
 Every re-queue increments a metric. A non-zero rate means something got stuck and is worth a look.
 
@@ -161,7 +173,7 @@ Every re-queue increments a metric. A non-zero rate means something got stuck an
 
 | Place | Key | On duplicate |
 |---|---|---|
-| `webhook_events` | WhatsApp: SHA-256 of the raw body · Telegram: channel + `update_id` | Ignored |
+| `webhook_events` | WhatsApp: channel + SHA-256 of the raw body · Telegram: channel + `update_id` | Ignored |
 | `messages` (inbound) | `(tenant_id, channel_id, provider_message_id)` | Ignored |
 | Queue jobs | Deterministic job IDs (§3) | BullMQ ignores the second add |
 | AI turn | "Is there an unanswered inbound message?" | Nothing to do → exits |
@@ -571,7 +583,7 @@ Timestamps are `timestamptz` in UTC and shown in the business's timezone.
 | `tenants` | One row per business | `name`, `business_type` (d2c / clinic / coaching / retail), `timezone`, `settings` (hours, holidays, tone, retention, AI on/off), `status` |
 | `memberships` | Who works where | `user_id`, `tenant_id`, `role` (owner / admin / agent). Users, sessions and invitations live in the auth library's tables |
 | `channels` | Each connected WhatsApp number, Telegram bot or website widget | `type` (whatsapp / telegram / web), `status` (active / paused / error / disconnected), `display_name` (number or @username), `webhook_key` (random, unique — Telegram and bring-your-own WhatsApp), `connected_at`; at most one live channel of each type per business |
-| `whatsapp_accounts` | WhatsApp details of a channel | `channel_id`, `phone_number_id` (globally unique), `waba_id`, `display_phone`, `token_ciphertext`, `key_version` |
+| `whatsapp_accounts` | WhatsApp details of a channel | `channel_id`, `phone_number_id` (globally unique), `waba_id`, `display_phone`, `token_ciphertext`, `app_secret_ciphertext` (checks webhook signatures), `verify_token_hash` (Meta's handshake), `key_version` |
 | `telegram_bots` | Telegram details of a channel | `channel_id`, `bot_user_id` (unique across Replyo), `username`, `token_ciphertext`, `key_version`, `secret_hash`, `prev_secret_hash` + `prev_secret_valid_until` (rotation), `transport` (webhook / polling — polling never in production), `poll_lease_owner` + `poll_lease_expires_at` (one poller per bot; no saved offset — D-045), `last_drift_check_at`, `last_webhook_error` |
 | `webhook_events` | The raw inbox: every update exactly as received (D-003). Tenant-scoped like everything else (D-043) | `channel_id`, `dedup_key` (unique: Telegram `tg:<channel_id>:<update_id>`, WhatsApp body hash), `payload`, `status` (received / processed / ignored / failed), `last_error`, `received_at`, `processed_at`; 14-day retention; never exposed through the API |
 | `contacts` | A business's customers, one per app identity | `channel_id`, `external_id` (WhatsApp `wa_id` / Telegram user ID / web: a visitor ID, or `user:<id>` once the business's server signed for them), `display_name`, `username` (Telegram), `phone_e164` + `phone_hash` (WhatsApp: always; Telegram: only once shared — D-036), `phone_verified_at`, `language_code`, `opted_out_at`, `blocked_at`, `ai_consent_at`, `consent_notice_version`, `consent_prompted_at` (the notice repeats at most once a day); unique `(tenant_id, channel_id, external_id)` |
@@ -709,8 +721,8 @@ secrets live in AWS Secrets Manager.
 | `REDIS_URL` | `redis://redis:6379` | |
 | `META_APP_SECRET` | *(secret)* | Verifies webhook signatures |
 | `META_VERIFY_TOKEN` | *(secret)* | Webhook setup handshake |
-| `META_GRAPH_API_VERSION` | pinned, e.g. `vXX.0` | Upgraded deliberately |
-| `META_GRAPH_BASE_URL` | `https://graph.facebook.com` | Points at mock-channels locally and in CI |
+| `META_GRAPH_API_VERSION` | `v27.0` (released 4 Nov 2026) | Upgraded deliberately |
+| `META_GRAPH_BASE_URL` | `https://graph.facebook.com` | docker compose points it at mock-channels' fake (`/graph`); https in production |
 | `DEV_WA_PHONE_NUMBER_ID`, `DEV_WA_ACCESS_TOKEN` | | Only for the WhatsApp live check (D-034) |
 | `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | docker compose points it at mock-channels unless `.env` says otherwise; CI uses the fake too |
 | `TELEGRAM_TRANSPORT` | `polling` locally, `webhook` elsewhere | Polling is refused when `NODE_ENV=production` (§18.4) |
@@ -889,7 +901,7 @@ error classes, formatting and length limits. A future third channel can't quietl
 |---|---|---|
 | Who can start a chat | The customer; the business only with approved templates | Only the customer (they press **Start**); a bot can't message someone first |
 | Proof a webhook is genuine | HMAC signature over the raw body | Our per-bot secret, sent back in the `X-Telegram-Bot-Api-Secret-Token` header |
-| Customer ID | `wa_id`: their phone number | A numeric Telegram user ID; a phone only if they share it (D-036) |
+| Customer ID | `wa_id`: their phone number — or, since 2026, a username-based ID (BSUID) when Meta hides the number | A numeric Telegram user ID; a phone only if they share it (D-036) |
 | Reply window | 24 h after the customer's last message, then templates only | None, until the customer blocks the bot |
 | Receipts | sent → delivered → read webhooks | None: Telegram's "OK" on send is the last signal |
 | Cost per message | Charged per delivered reply (after 1,000 free a month) | Free |
@@ -899,7 +911,7 @@ error classes, formatting and length limits. A future third channel can't quietl
 | Typing indicator | Sent with the mark-as-read call | `sendChatAction`, which shows for ≤ 5 s, so it's repeated every 4 s |
 | Rate limits | ~80 msg/s per number (we use 20) | ~1 msg/s per chat and ~30 msg/s per bot; `429` with `retry_after` |
 | Media download | Media ID → short-lived URL | `getFile` → a URL **containing the bot token**; bots can download ≤ 20 MB |
-| Customer blocks the business | Sends fail (`131026`) | A `my_chat_member` update (status `kicked`), then `403` on send |
+| Customer blocks the business | Sends may fail (`131026` — but Meta doesn't say it's a block, so the contact isn't marked) | A `my_chat_member` update (status `kicked`), then `403` on send |
 | Webhook redelivery | Retries for up to 7 days | Retries "a reasonable number of times"; undelivered updates kept ≤ 24 h |
 | Opt-out | `STOP` keyword | `/stop`, `STOP`, or blocking the bot |
 | Platform rules we must follow | AI must be business-scoped (D-030) | A privacy policy; explicit consent before AI processing; minimal data (D-037) |

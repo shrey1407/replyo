@@ -80,6 +80,7 @@ const core = {
   pepper: config.IDENTITY_HASH_PEPPER,
   privacyUrl: config.PRIVACY_POLICY_URL,
   pacer: createRedisPacer(redis),
+  whatsapp: { graphBaseUrl: config.META_GRAPH_BASE_URL, apiVersion: config.META_GRAPH_API_VERSION },
   llm,
   ai: {
     model: config.LLM_MODEL_ANSWER,
@@ -94,9 +95,19 @@ const workers = startJobWorkers({
   queues,
   core,
   aiDebounceMs: config.AI_REPLY_DEBOUNCE_MS,
+  maintenance: { pool },
   logger,
 });
 shutdown.register({ name: 'job workers', close: () => workers.close() });
+
+// Housekeeping on a schedule (ARCHITECTURE §3). Schedulers live in Redis: however many
+// workers run, each tick runs once. Upserting is idempotent, so every start can do it.
+await queues.maintenance.upsertJobScheduler('reconcile', { every: 60_000 }, { name: 'reconcile' });
+await queues.maintenance.upsertJobScheduler(
+  'telegram-webhook-check',
+  { every: 15 * 60_000 },
+  { name: 'telegram-webhook-check' },
+);
 
 let poller: TelegramPoller | undefined;
 if (config.TELEGRAM_TRANSPORT === 'polling') {

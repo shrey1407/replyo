@@ -1,6 +1,7 @@
 import { telegram } from '@replyo/channels';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { eq } from 'drizzle-orm';
+import { stripNul } from '../inbound/sanitize.js';
 
 const { webhookEvents } = schema;
 
@@ -25,7 +26,7 @@ export async function recordTelegramUpdate(
   return withTenant(db, tenantId, async (tx) => {
     const [inserted] = await tx
       .insert(webhookEvents)
-      .values({ tenantId, channelId, dedupKey, payload: update })
+      .values({ tenantId, channelId, dedupKey, payload: stripNul(update) })
       .onConflictDoNothing({ target: webhookEvents.dedupKey })
       .returning({ id: webhookEvents.id });
     if (inserted) return { status: 'saved', eventId: inserted.id, needsProcessing: true };

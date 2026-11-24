@@ -1,5 +1,7 @@
 import {
   AiTurnBusyError,
+  checkTelegramWebhooks,
+  findStuckWork,
   processEvent,
   runAiTurn,
   sendOutboundMessage,
@@ -12,16 +14,20 @@ import type { Logger } from '@replyo/observability';
 import {
   enqueueAiReply,
   enqueueSend,
+  jobIds,
   QUEUE_NAMES,
+  requeue,
   retryBackoffMs,
   sendBackoffMs,
   type AiReplyJob,
+  type MaintenanceJobName,
   type ProcessEventJob,
   type Queues,
   type SendMessageJob,
 } from '@replyo/queue';
 import { DelayedError, Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
+import type pg from 'pg';
 
 export interface JobWorkers {
   close(): Promise<void>;
@@ -35,10 +41,17 @@ export interface JobWorkers {
 export function startJobWorkers(options: {
   connection: Redis;
   /** Where jobs are added. Workers listen under the same Redis prefix. */
-  queues: Pick<Queues, 'prefix' | 'ai' | 'outbound'>;
+  queues: Pick<Queues, 'prefix' | 'events' | 'ai' | 'outbound' | 'maintenance'>;
   core: ProcessEventDependencies & SendDependencies & AiTurnDependencies;
   /** The burst pause before an AI turn (D-007). */
   aiDebounceMs: number;
+  /** Housekeeping (reconciler, webhook drift check). Off in tests that don't need it. */
+  maintenance?: {
+    pool: pg.Pool;
+    waitSeconds?: number;
+    sendingSeconds?: number;
+    onlyTenants?: readonly string[];
+  };
   logger: Logger;
 }): JobWorkers {
   const { connection, queues, core, logger } = options;
@@ -122,10 +135,64 @@ export function startJobWorkers(options: {
     },
   );
 
+  const maintenance = options.maintenance
+    ? new Worker<Record<string, never>, unknown, MaintenanceJobName>(
+        QUEUE_NAMES.maintenance,
+        async (job) => {
+          const deps = { ...core, pool: options.maintenance!.pool, logger };
+          if (job.name === 'telegram-webhook-check') return checkTelegramWebhooks(deps);
+          // reconcile: put back on the queues whatever should be moving but isn't (§4.1).
+          const stuck = await findStuckWork(deps, options.maintenance);
+          let requeued = 0;
+          for (const event of stuck.events) {
+            if (
+              await requeue(
+                queues.events,
+                'process-event',
+                event,
+                jobIds.processEvent(event.eventId),
+              )
+            )
+              requeued += 1;
+          }
+          for (const turn of stuck.aiTurns) {
+            const id = jobIds.aiReply(turn.conversationId, turn.messageId);
+            if (await requeue(queues.ai, 'ai-reply', turn, id)) requeued += 1;
+          }
+          for (const send of stuck.sends) {
+            if (
+              await requeue(
+                queues.outbound,
+                'send-message',
+                send,
+                jobIds.sendMessage(send.messageId),
+              )
+            )
+              requeued += 1;
+          }
+          if (requeued > 0) {
+            // Something got stuck: worth a look (ARCHITECTURE §4.1). IDs only in the log.
+            logger.warn(
+              {
+                events: stuck.events.length,
+                ai_turns: stuck.aiTurns.length,
+                sends: stuck.sends.length,
+                requeued,
+              },
+              'reconciler re-queued stuck work',
+            );
+          }
+          return { requeued };
+        },
+        { connection, prefix, concurrency: 1 },
+      )
+    : undefined;
+
   for (const [name, worker] of [
     ['events', events],
     ['ai', ai],
     ['outbound', outbound],
+    ...(maintenance ? [['maintenance', maintenance] as const] : []),
   ] as const) {
     worker.on('failed', (job, err) => {
       logger.warn({ err, queue: name, job_id: job?.id, attempts: job?.attemptsMade }, 'job failed');
@@ -136,7 +203,7 @@ export function startJobWorkers(options: {
   return {
     // Lets running jobs finish (graceful shutdown, ARCHITECTURE §4.7).
     close: async () => {
-      await Promise.all([events.close(), ai.close(), outbound.close()]);
+      await Promise.all([events.close(), ai.close(), outbound.close(), maintenance?.close()]);
     },
   };
 }

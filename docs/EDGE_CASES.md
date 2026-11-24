@@ -12,8 +12,8 @@
 
 | Section | Rows |
 |---|---|
-| A. Webhooks and delivery from Meta | 17 |
-| B. Message types and content | 17 |
+| A. Webhooks and delivery from Meta | 19 |
+| B. Message types and content | 18 |
 | C. Conversation flow and timing | 13 |
 | D. AI behaviour | 24 |
 | E. Knowledge-base ingestion | 19 |
@@ -28,7 +28,7 @@
 | N. Telegram | 39 |
 | O. Both apps (multi-channel) | 10 |
 | P. Website and app chat widget | 13 |
-| **Total** | **256** |
+| **Total** | **259** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -51,6 +51,8 @@
 | EC-A15 | Non-message webhooks (template status, account update, quality rating, ban) | Stored; account or quality problems alert the owner and us | 1/5 | Auto |
 | EC-A16 | Worker crashes halfway through an event | Job retried; one transaction per change; inserts are idempotent | 1 | Auto |
 | EC-A17 | The business also replies from the WhatsApp Business phone app (coexistence) | Echoed messages shown in the inbox as agent replies; AI pauses for that chat | 5 | Manual |
+| EC-A18 | Two businesses receive byte-identical webhook bodies | The dedupe key includes the channel (`wa:<channel>:<SHA-256>`), so they never collide (D-005) | 1 | Auto |
+| EC-A19 | A webhook body contains a NUL character | Dropped before saving (jsonb can't store it); otherwise the save fails and Meta retries for 7 days | 1 | Auto |
 
 ## B. Message types and content
 
@@ -73,6 +75,7 @@
 | EC-B15 | Same text sent twice on purpose (two message IDs) | Two messages, merged by the debounce into one reply | 1 | Auto |
 | EC-B16 | Group messages | Out of scope; ignored safely (Telegram: the bot leaves the group — EC-N17) | 1 | Auto |
 | EC-B17 | Mixed scripts, emoji, right-to-left characters | Stored as UTF-8; displayed safely | 1 | Auto |
+| EC-B18 | A WhatsApp customer is known only by a username-based ID (BSUID) because Meta hid the number, and the number appears later | Today: the BSUID is the contact's ID, no phone is recorded, and order lookups fail safe. Phase 2 decides whether to key contacts on the BSUID, as Meta recommends | 2 | Manual |
 
 ## C. Conversation flow and timing
 

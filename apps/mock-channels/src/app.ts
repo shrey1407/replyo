@@ -1,25 +1,29 @@
 import type { Logger } from '@replyo/observability';
 import express, { type Express } from 'express';
 import { FakeTelegram, telegramFakeRouter } from './telegram-fake.js';
+import { FakeWhatsApp, whatsAppFakeRouter } from './whatsapp-fake.js';
 
 /**
  * Fake WhatsApp Cloud API and fake Telegram Bot API, for local development and CI
- * (D-034: CI can't talk to real Telegram). Telegram is faked from Phase 1, milestone 1;
- * WhatsApp and the chat simulator arrive in milestone 3.
+ * (D-034: CI can't talk to real Telegram, and WhatsApp needs a verified business). Each has a
+ * control API that plays the customer and shows what Replyo sent.
  */
 
 const PLACEHOLDER_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Replyo mock channels</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;line-height:1.5">
 <h1>Replyo mock channels</h1>
-<p>Fake Telegram Bot API at <code>/telegram</code>; fake WhatsApp in milestone 3.</p>
-<p>Play the customer: <code>POST /_control/telegram/&lt;bot id&gt;/updates</code>.
-See what the bot sent: <code>GET /_control/telegram/&lt;bot id&gt;/calls</code>.</p>
+<p>Fake Telegram Bot API at <code>/telegram</code>; fake WhatsApp Cloud API at <code>/graph</code>.</p>
+<p>Play the customer: <code>POST /_control/telegram/&lt;bot id&gt;/updates</code> or
+<code>POST /_control/whatsapp/&lt;phone number id&gt;/inbound</code>.
+See what Replyo sent: <code>GET /_control/telegram/&lt;bot id&gt;/calls</code> or
+<code>GET /_control/whatsapp/&lt;phone number id&gt;/calls</code>.</p>
 </body></html>`;
 
 export function createMockChannelsApp(
   logger: Logger,
   fakeTelegram: FakeTelegram = new FakeTelegram(logger),
+  fakeWhatsApp: FakeWhatsApp = new FakeWhatsApp(logger),
 ): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -42,13 +46,7 @@ export function createMockChannelsApp(
   });
 
   app.use(telegramFakeRouter(fakeTelegram));
-
-  // Fake Graph API (WhatsApp): milestone 3.
-  app.all('/meta/*path', (_req, res) => {
-    res
-      .status(501)
-      .json({ error: { message: 'The fake Graph API arrives in milestone 3', code: 501 } });
-  });
+  app.use(whatsAppFakeRouter(fakeWhatsApp));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'not_found' });
@@ -57,3 +55,4 @@ export function createMockChannelsApp(
 }
 
 export { FakeTelegram } from './telegram-fake.js';
+export { FakeWhatsApp } from './whatsapp-fake.js';

@@ -1,0 +1,223 @@
+import { BSUID_PATTERN } from './parse.js';
+
+/**
+ * A small WhatsApp Cloud API client: the three Graph calls Replyo makes (D-035's reasoning
+ * applies: we own the send loop, the retries and the token handling).
+ *
+ * The access token travels only in the Authorization header. Errors carry the operation, the
+ * HTTP status and Meta's error fields — never the token and never a URL.
+ * Requests and responses checked 24 Nov 2026:
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/text-messages
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/contextual-replies
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/typing-indicators
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes
+ */
+
+export interface WhatsAppClientOptions {
+  /** https://graph.facebook.com, or the fake Graph API (`<mock-channels>/graph`). */
+  baseUrl: string;
+  /** The pinned Graph API version, e.g. "v27.0" (EC-H08). */
+  apiVersion: string;
+  phoneNumberId: string;
+  accessToken: string;
+  timeoutMs?: number;
+}
+
+export interface SendTextParams {
+  /** The customer's wa_id (phone number) or, for customers Meta knows only by it, their BSUID. */
+  to: string;
+  /** At most 4,096 characters: split first (format.ts). */
+  text: string;
+  /** Shows our reply quoting this message (a wamid). */
+  replyToMessageId?: string;
+}
+
+export interface PhoneNumberInfo {
+  id: string;
+  displayPhoneNumber: string;
+  verifiedName: string;
+}
+
+export interface WhatsAppApi {
+  /** Resolves with the wamid that status webhooks will refer to. */
+  sendText(params: SendTextParams): Promise<{ wamid: string }>;
+  /** Blue ticks, plus "typing…" for up to 25 s or until we reply. Best effort (EC-H11). */
+  markRead(params: { messageId: string; typing?: boolean }): Promise<void>;
+  /** Checks the credentials while connecting a number. */
+  getPhoneNumber(): Promise<PhoneNumberInfo>;
+}
+
+/** Meta answered with an error (or with something we couldn't read). */
+export class WhatsAppApiError extends Error {
+  constructor(
+    readonly method: string,
+    readonly httpStatus: number,
+    /** Meta's error.code; undefined when the answer wasn't a Graph error at all. */
+    readonly code: number | undefined,
+    /** error_subcode: Meta stopped sending it in v16.0, but older errors may carry one. */
+    readonly subcode: number | undefined,
+    readonly apiMessage: string,
+    /** error.error_data.details: Meta's explanation, often with the fix. */
+    readonly details?: string,
+    /** Quote this to Meta support. */
+    readonly fbtraceId?: string,
+  ) {
+    super(`WhatsApp ${method} failed: HTTP ${httpStatus}, code ${code ?? 'none'}: ${apiMessage}`);
+    this.name = 'WhatsAppApiError';
+  }
+}
+
+/** Meta couldn't be reached, or didn't answer in time. Whether it acted is unknown (D-006). */
+export class WhatsAppNetworkError extends Error {
+  constructor(
+    readonly method: string,
+    readonly reason: string,
+  ) {
+    super(`WhatsApp ${method}: ${reason}`);
+    this.name = 'WhatsAppNetworkError';
+  }
+}
+
+interface GraphErrorBody {
+  error?: {
+    message?: unknown;
+    code?: unknown;
+    error_subcode?: unknown;
+    error_data?: { details?: unknown };
+    fbtrace_id?: unknown;
+  };
+}
+
+const API_VERSION = /^v\d{1,3}\.\d{1,2}$/;
+const PHONE_NUMBER_ID = /^\d{1,32}$/;
+
+const asInt = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value)
+    ? value
+    : typeof value === 'string' && /^\d{1,9}$/.test(value)
+      ? Number(value)
+      : undefined;
+
+export function createWhatsAppClient({
+  baseUrl,
+  apiVersion,
+  phoneNumberId,
+  accessToken,
+  timeoutMs = 10_000,
+}: WhatsAppClientOptions): WhatsAppApi {
+  // Both go into the URL path: anything else could reach another Graph object with our token.
+  if (!API_VERSION.test(apiVersion)) throw new Error(`invalid Graph API version: ${apiVersion}`);
+  if (!PHONE_NUMBER_ID.test(phoneNumberId)) throw new Error('invalid WhatsApp phone number ID');
+  if (!accessToken) throw new Error('missing WhatsApp access token');
+  const root = `${baseUrl.replace(/\/+$/, '')}/${apiVersion}/${phoneNumberId}`;
+
+  // Defence in depth: nothing Meta echoes back may carry the token into an error.
+  const scrub = (text: string) => text.split(accessToken).join('[redacted]');
+
+  async function call(
+    method: string,
+    request: { verb: 'GET' | 'POST'; path: string; body?: Record<string, unknown> },
+  ): Promise<{ status: number; data: Record<string, unknown> }> {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    let response: Response;
+    let data: unknown;
+    try {
+      response = await fetch(root + request.path, {
+        method: request.verb,
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          ...(request.body ? { 'content-type': 'application/json' } : {}),
+        },
+        body: request.body ? JSON.stringify(request.body) : undefined,
+        signal: timeout,
+      });
+    } catch (err) {
+      if (timeout.aborted) throw new WhatsAppNetworkError(method, 'timed out');
+      const code = (err as { cause?: { code?: unknown } }).cause?.code;
+      throw new WhatsAppNetworkError(method, typeof code === 'string' ? code : 'network error');
+    }
+    try {
+      data = await response.json();
+    } catch {
+      if (timeout.aborted) throw new WhatsAppNetworkError(method, 'timed out');
+      throw new WhatsAppApiError(
+        method,
+        response.status,
+        undefined,
+        undefined,
+        'response was not JSON',
+      );
+    }
+
+    const error = (data as GraphErrorBody | null)?.error;
+    if (response.ok && !error && typeof data === 'object' && data !== null) {
+      return { status: response.status, data: data as Record<string, unknown> };
+    }
+    const details = error?.error_data?.details;
+    throw new WhatsAppApiError(
+      method,
+      response.status,
+      asInt(error?.code),
+      asInt(error?.error_subcode),
+      typeof error?.message === 'string' ? scrub(error.message) : 'unknown error',
+      typeof details === 'string' ? scrub(details) : undefined,
+      typeof error?.fbtrace_id === 'string' ? error.fbtrace_id : undefined,
+    );
+  }
+
+  /** A 2xx that lacks what we need: Meta probably acted, so this must not look retryable. */
+  const unexpected = (method: string, status: number, what: string) =>
+    new WhatsAppApiError(method, status, undefined, undefined, `response had no ${what}`);
+
+  return {
+    async sendText({ to, text, replyToMessageId }) {
+      const { status, data } = await call('sendText', {
+        verb: 'POST',
+        path: '/messages',
+        body: {
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          // Customers known only by BSUID are addressed with `recipient` (since July 2026).
+          ...(BSUID_PATTERN.test(to) ? { recipient: to } : { to }),
+          ...(replyToMessageId ? { context: { message_id: replyToMessageId } } : {}),
+          type: 'text',
+          text: { body: text, preview_url: false },
+        },
+      });
+      const wamid = (data.messages as { id?: unknown }[] | undefined)?.[0]?.id;
+      if (typeof wamid !== 'string' || !wamid) throw unexpected('sendText', status, 'message id');
+      return { wamid };
+    },
+
+    async markRead({ messageId, typing }) {
+      const { status, data } = await call('markRead', {
+        verb: 'POST',
+        path: '/messages',
+        body: {
+          messaging_product: 'whatsapp',
+          status: 'read',
+          message_id: messageId,
+          ...(typing ? { typing_indicator: { type: 'text' } } : {}),
+        },
+      });
+      if (data.success !== true) throw unexpected('markRead', status, 'success flag');
+    },
+
+    async getPhoneNumber() {
+      const { status, data } = await call('getPhoneNumber', {
+        verb: 'GET',
+        path: '?fields=display_phone_number,verified_name',
+      });
+      const { id, display_phone_number: displayPhoneNumber, verified_name: verifiedName } = data;
+      if (
+        typeof id !== 'string' ||
+        typeof displayPhoneNumber !== 'string' ||
+        typeof verifiedName !== 'string'
+      ) {
+        throw unexpected('getPhoneNumber', status, 'phone number fields');
+      }
+      return { id, displayPhoneNumber, verifiedName };
+    },
+  };
+}

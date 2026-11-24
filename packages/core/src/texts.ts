@@ -80,10 +80,35 @@ export const privacyText = (lang: Lang, business: string, url: string) =>
     ? html`${business} की गोपनीयता सूचना: ${url}`
     : html`Privacy notice for ${business}: ${url}`;
 
-export const stoppedText: Template = (lang, business) =>
-  lang === 'hi'
-    ? html`अब आपको ${business} से स्वचालित जवाब नहीं मिलेंगे। इन्हें फिर से चालू करने के लिए /start भेजें।`
-    : html`You won't get automated replies from ${business} any more. Send /start to turn them back on.`;
+export const stoppedText = (
+  lang: Lang,
+  business: string,
+  channel: 'telegram' | 'whatsapp' = 'telegram',
+) => {
+  // Telegram has commands; on WhatsApp, START is a keyword.
+  const start = channel === 'telegram' ? '/start' : 'START';
+  return lang === 'hi'
+    ? html`अब आपको ${business} से स्वचालित जवाब नहीं मिलेंगे। इन्हें फिर से चालू करने के लिए ${start} भेजें।`
+    : html`You won't get automated replies from ${business} any more. Send ${start} to turn them back on.`;
+};
+
+/** WhatsApp's first-contact notice: no Agree button (notice only, PLAN §13 question 7). */
+export function whatsappNotice(lang: Lang, f: NoticeFacts): string {
+  if (lang === 'hi') {
+    return [
+      html`<b>नमस्ते! मैं ${f.business} का सहायक हूँ।</b>`,
+      html`मैं आपके सवालों के जवाब देने के लिए AI का इस्तेमाल करता हूँ, और ${f.business} की टीम का कोई व्यक्ति कभी भी बातचीत संभाल सकता है।`,
+      html`आपकी मदद के लिए यह चैट ${f.retentionMonths} महीने तक रखी जाती है। गोपनीयता सूचना: ${f.privacyUrl}`,
+      'स्वचालित जवाब बंद करने के लिए कभी भी STOP भेजें।',
+    ].join('\n\n');
+  }
+  return [
+    html`<b>Hi! I'm the assistant for ${f.business}.</b>`,
+    html`I use AI to answer your questions, and a person from ${f.business} can take over at any time.`,
+    html`This chat is kept for up to ${f.retentionMonths} months to help you. Privacy notice: ${f.privacyUrl}`,
+    'Send STOP at any time to turn off automated replies.',
+  ].join('\n\n');
+}
 
 /** When the AI can't answer (the provider is down, or its answer was unusable — §4.8). */
 export const aiUnavailable: Template = (lang, business) =>

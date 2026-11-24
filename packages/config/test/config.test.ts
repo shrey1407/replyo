@@ -11,6 +11,8 @@ import {
 // Built at runtime so secret scanners never see a token-shaped literal in the repo.
 const fakeTelegramToken = (botId: string) => `${botId}:${'AA'}${'x'.repeat(33)}`;
 
+const realKey = () => `1:${Buffer.alloc(32, 7).toString('base64')}`;
+
 const localApi = {
   NODE_ENV: 'development',
   APP_ENV: 'local',
@@ -18,6 +20,7 @@ const localApi = {
   REDIS_URL: 'redis://localhost:6379',
   APP_BASE_URL: 'http://localhost:3000',
   DASHBOARD_ORIGINS: 'http://localhost:5173',
+  ENCRYPTION_KEYS: `1:${DEV_ENCRYPTION_KEY}`,
 };
 
 const productionApi = {
@@ -27,9 +30,8 @@ const productionApi = {
   REDIS_URL: 'rediss://cache.internal:6379',
   APP_BASE_URL: 'https://api.replyo.example',
   DASHBOARD_ORIGINS: 'https://app.replyo.example',
+  ENCRYPTION_KEYS: realKey(),
 };
-
-const realKey = () => `1:${Buffer.alloc(32, 7).toString('base64')}`;
 
 const localWorker = {
   NODE_ENV: 'development',

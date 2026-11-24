@@ -1,8 +1,8 @@
 # Replyo — Project Plan
 
 > **Every customer, answered.**
-> Plan v1.2 · 24 Nov 2026 · Status: **Phase 1, milestone 1 built (24 Nov 2026) — your live
-> Telegram check next, then milestone 2**
+> Plan v1.2 · 24 Nov 2026 · Status: **Phase 1 built (24 Nov 2026) — your live check with real
+> AI replies next, then Phase 2**
 > v1.1: Telegram is now a second channel, and all live testing happens on Telegram (your
 > addition of 24 Nov 2026 — see the addendum in [BRIEF.md](BRIEF.md)).
 > v1.2: Replyo is open source under the MIT license — a personal project for your resume, with
@@ -324,8 +324,29 @@ description for now; real knowledge arrives in Phase 2.
     model reads it in the order the customer wrote it (Telegram's message numbers), while
     arrival order still decides which job answers. And "pin code 560001" is an Indian postal
     code, not a PIN: it is kept.
-- **Milestone 3 — WhatsApp through the same pipeline, plus self-healing:** fake Meta API,
-  reconciler, webhook drift check.
+- **Milestone 3 — WhatsApp through the same pipeline, plus self-healing: built 24 Nov 2026.**
+  - WhatsApp, bring-your-own (D-029): each number has its own webhook URL, verify token and
+    app secret. The signature is checked on the raw bytes before anything is parsed. A notice
+    goes out on first contact (no Agree button on WhatsApp), receipts only move a message
+    forward, and the 24-hour window is checked before every send.
+  - A fake WhatsApp in `mock-channels`, and `pnpm demo:whatsapp`, which runs whatever Telegram
+    is set to.
+  - The reconciler re-queues stuck work every minute; the drift check looks at every webhook
+    bot every 15 minutes. Both run as scheduled jobs, once per tick however many workers run.
+  - One contract test suite runs the same cases against both adapters.
+  - *As built:*
+    - The WhatsApp adapter was built in parallel by a helper agent, from a written brief,
+      against Meta's docs as of 24 Nov 2026: Graph API v27.0, payloads up to 3 MB, and
+      username-based customer IDs (BSUIDs) since 2026.
+    - Its review caught three things, now fixed: a NUL character would have failed the save,
+      and Meta would have retried for 7 days; one customer's rate limit (131056) would have
+      paused the whole number; and a late "failed" receipt for a payment problem now pauses
+      the number.
+    - The full test run then caught a fourth: WhatsApp's dedupe key was the body's fingerprint
+      alone, so two businesses receiving identical bodies would collide. It is now per channel,
+      like Telegram's.
+    - Re-adding a finished job in BullMQ is silently ignored, so the reconciler removes a
+      finished copy before queuing again.
 
 **We build**
 - **Channel layer:** normalised events, capability flags, and the shared adapter contract test
@@ -372,12 +393,11 @@ between two tenants (two bots).
       *(The round trip works from your phone (milestone 1) and the AI is in (milestone 2);
       "in your language" needs your OpenAI key: README, "Real AI replies".)*
 - [x] A second demo business with its own bot never sees the first business's chats.
-- [ ] Same update delivered 5× → exactly 1 reply (and the same for a WhatsApp webhook through
-      the fake API). *(Telegram: done in milestone 1. WhatsApp: milestone 3.)*
+- [x] Same update delivered 5× → exactly 1 reply (and the same for a WhatsApp webhook through
+      the fake API).
 - [x] Worker killed mid-reply → the reply still arrives once after restart. *(At-least-once: a crash
       in the instant after Telegram accepts a reply, before we record it, can repeat it — D-006.)*
-- [ ] Telegram `429` and fake-Meta `500` → send retried and succeeds. *(Telegram `429`: done in
-      milestone 1. Fake Meta: milestone 3.)*
+- [x] Telegram `429` and fake-Meta `500` → send retried and succeeds.
 - [x] 4 rapid messages → 1 combined reply.
 - [x] No AI reply before "Agree"; `/stop` silences the AI; `/start` brings it back.
 - [x] Webhook with a wrong secret → `401`; bot added to a group → it leaves.

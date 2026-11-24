@@ -41,6 +41,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@replyo/channels':
+        specifier: workspace:*
+        version: link:../../packages/channels
       '@replyo/config':
         specifier: workspace:*
         version: link:../../packages/config

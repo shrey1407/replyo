@@ -8,16 +8,21 @@
 
 name: replyo
 
-# Telegram settings shared by migrate (connects the dev bots and encrypts their tokens) and
-# worker (decrypts the tokens to talk to Telegram): both must use the same keys.
-# The defaults are public dev-only values; production refuses to start with them.
-x-telegram-env: &telegram-env
+# The master key that encrypts bot tokens and WhatsApp secrets (D-044), shared by migrate
+# (encrypts while connecting), api (checks WhatsApp signatures) and worker (talks to the apps):
+# all three must use the same key. The default is a public dev-only value; production refuses it.
+x-secrets-env: &secrets-env
   ENCRYPTION_KEYS: ${ENCRYPTION_KEYS:-1:cmVwbHlvLWRldi1vbmx5LWtleS1kby1ub3QtdXNlISE=}
+
+# The apps, as migrate and worker reach them.
+x-telegram-env: &telegram-env
   PRIVACY_POLICY_URL: ${PRIVACY_POLICY_URL:-http://localhost:5173/privacy}
   # The fake Telegram, unless .env says https://api.telegram.org (README: "Real Telegram").
   TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-http://mock-channels:4010/telegram}
   # A laptop has no public address for webhooks, so locally the worker polls Telegram.
   TELEGRAM_TRANSPORT: polling
+  # WhatsApp is always the fake locally (D-034): Meta's API needs a verified business.
+  META_GRAPH_BASE_URL: ${META_GRAPH_BASE_URL:-http://mock-channels:4010/graph}
 
 services:
   postgres:
@@ -99,7 +104,9 @@ services:
       DATABASE_MIGRATOR_URL: postgres://replyo_migrator:${REPLYO_MIGRATOR_DB_PASSWORD:-migrator_dev_only}@postgres:5432/replyo
       DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
       DATABASE_OPS_URL: postgres://replyo_ops:${REPLYO_OPS_DB_PASSWORD:-ops_role_dev_only}@postgres:5432/replyo
-      <<: *telegram-env
+      <<: [*secrets-env, *telegram-env]
+      # Where the fake WhatsApp delivers webhooks: the api, inside this network.
+      APP_BASE_URL: http://api:3000
       # Your own dev bots, from .env. Only this one-off container ever sees the raw tokens.
       DEV_TELEGRAM_BOT_TOKENS: ${DEV_TELEGRAM_BOT_TOKENS:-}
     depends_on:
@@ -125,6 +132,7 @@ services:
       DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
       REDIS_URL: redis://redis:6379
       SENTRY_DSN: ${SENTRY_DSN:-}
+      <<: *secrets-env
     ports:
       - 127.0.0.1:3000:3000
     depends_on:
@@ -156,7 +164,7 @@ services:
       REDIS_URL: redis://redis:6379
       SENTRY_DSN: ${SENTRY_DSN:-}
       WORKER_HEALTH_PORT: '3001'
-      <<: *telegram-env
+      <<: [*secrets-env, *telegram-env]
       IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER:-replyo-dev-only-pepper-do-not-use-in-production}
       # The AI: a free mock unless .env says otherwise (README: "Real AI replies").
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}

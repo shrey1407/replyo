@@ -107,6 +107,11 @@
   single point of failure.
 - **Trade-off:** One extra table and a sweeper job. Raw events contain personal data, so they're
   kept only 14 days and included in erasure.
+- **As built (Phase 1):** the reconciler that makes this safe runs every minute as a scheduled
+  job. It finds stuck work through one narrow lookup that returns IDs only. One BullMQ subtlety:
+  adding a job whose ID belongs to a finished job is silently ignored, so the reconciler removes
+  the finished copy first. A test saves a message without queuing it — as when Redis is down —
+  and the reconciler still gets it answered.
 - **Say it like this:** "We acknowledge only after the event is durable, and treat the queue as
   an accelerator, not the source of truth."
 
@@ -135,6 +140,10 @@
 - **Why:** Exactly-once *effects* come from at-least-once *delivery* plus idempotent steps — the
   standard pattern for reliable systems.
 - **Trade-off:** Every handler must be written, and tested, to be re-runnable.
+- **As built (Phase 1):** a dedupe key must be scoped to the business's channel. WhatsApp's
+  first key was the body's fingerprint alone, so two businesses receiving identical bodies would
+  collide, and the second would get a 500 and be retried for a week. A rerun of the tests caught
+  it. Keys are now `tg:<channel>:<update_id>` and `wa:<channel>:<SHA-256 of the body>`.
 - **Say it like this:** "We assume every event arrives twice and make the second time a no-op."
 
 ### D-006 · Sends are at-least-once: a rare duplicate beats silence
@@ -479,6 +488,12 @@ the Telegram-only testing decision (D-034).*
 - **Why:** We test only on Telegram, and Embedded Signup can't be built or tested without Meta's
   approvals and a live account. Bring-your-own needs no approval and is fully testable with fakes.
 - **Trade-off:** Clunkier onboarding for the first WhatsApp businesses; a second path to build later.
+- **As built (Phase 1, milestone 3):** the bring-your-own path is built, ahead of Phase 5's
+  screens. Connecting checks the credentials with Meta, encrypts the token and app secret
+  (D-044), and keeps only a hash of the verify token. The webhook checks the signature with that
+  number's own secret. A business knows its own app secret and could sign anything, so only items
+  for the authenticated number are processed (T-40). `migrate connect-whatsapp` connects a real
+  number for the live check.
 - **Say it like this:** "We built the onboarding path we could test end to end first, and left
   the approval-gated one for when the approvals exist."
 

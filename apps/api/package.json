@@ -9,6 +9,7 @@
     "start": "node --enable-source-maps dist/index.js"
   },
   "dependencies": {
+    "@replyo/channels": "workspace:*",
     "@replyo/config": "workspace:*",
     "@replyo/core": "workspace:*",
     "@replyo/crypto": "workspace:*",

@@ -19,6 +19,7 @@
     "test:int": "vitest run --project integration",
     "db:setup": "pnpm --filter @replyo/migrate run cli all",
     "demo": "node scripts/demo-telegram.mjs",
+    "demo:whatsapp": "node scripts/demo-whatsapp.mjs",
     "secrets:scan": "gitleaks dir . --redact --no-banner"
   },
   "devDependencies": {

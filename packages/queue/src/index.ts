@@ -7,7 +7,12 @@ import { Redis } from 'ioredis';
  * in Redis.
  */
 
-export const QUEUE_NAMES = { events: 'events', ai: 'ai', outbound: 'outbound' } as const;
+export const QUEUE_NAMES = {
+  events: 'events',
+  ai: 'ai',
+  outbound: 'outbound',
+  maintenance: 'maintenance',
+} as const;
 export const QUEUE_PREFIX = 'replyo';
 
 export interface ProcessEventJob {
@@ -21,6 +26,9 @@ export interface AiReplyJob {
   conversationId: string;
   messageId: string;
 }
+
+/** Housekeeping on a schedule (ARCHITECTURE §3); the job's name says which. */
+export type MaintenanceJobName = 'reconcile' | 'telegram-webhook-check';
 
 export interface SendMessageJob {
   tenantId: string;
@@ -42,6 +50,7 @@ export const JOB_OPTIONS = {
   ai: { attempts: 3, backoff: { type: 'custom' }, ...keep },
   // 'custom' → sendBackoffMs below, which honours Telegram's retry_after.
   outbound: { attempts: 8, backoff: { type: 'custom' }, ...keep },
+  maintenance: { attempts: 3, backoff: { type: 'exponential', delay: 10_000 }, ...keep },
 } satisfies Record<keyof typeof QUEUE_NAMES, JobsOptions>;
 
 /**
@@ -67,6 +76,7 @@ export interface Queues {
   events: Queue<ProcessEventJob>;
   ai: Queue<AiReplyJob>;
   outbound: Queue<SendMessageJob>;
+  maintenance: Queue<Record<string, never>, unknown, MaintenanceJobName>;
   close(): Promise<void>;
 }
 
@@ -86,13 +96,18 @@ export function createQueues(connection: Redis, prefix = QUEUE_PREFIX): Queues {
     prefix,
     defaultJobOptions: JOB_OPTIONS.outbound,
   });
+  const maintenance = new Queue<Record<string, never>, unknown, MaintenanceJobName>(
+    QUEUE_NAMES.maintenance,
+    { connection, prefix, defaultJobOptions: JOB_OPTIONS.maintenance },
+  );
   return {
     prefix,
     events,
     ai,
     outbound,
+    maintenance,
     close: async () => {
-      await Promise.all([events.close(), ai.close(), outbound.close()]);
+      await Promise.all([events.close(), ai.close(), outbound.close(), maintenance.close()]);
     },
   };
 }
@@ -109,6 +124,27 @@ export const enqueueAiReply = (queues: Pick<Queues, 'ai'>, job: AiReplyJob, dela
     jobId: jobIds.aiReply(job.conversationId, job.messageId),
     delay: delayMs,
   });
+
+/**
+ * For the reconciler: queue a job again. A job that's waiting, delayed or running is left alone
+ * (it will run). One that already finished is removed first — otherwise BullMQ would silently
+ * ignore the new job, because its ID is still taken.
+ */
+export async function requeue<T extends object>(
+  queue: Queue<T>,
+  name: string,
+  data: T,
+  jobId: string,
+): Promise<boolean> {
+  const existing = await queue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state !== 'completed' && state !== 'failed') return false;
+    await existing.remove();
+  }
+  await (queue as Queue).add(name, data, { jobId });
+  return true;
+}
 
 export const enqueueSend = (queues: Pick<Queues, 'outbound'>, job: SendMessageJob) =>
   queues.outbound.add('send-message', job, { jobId: jobIds.sendMessage(job.messageId) });

@@ -1,4 +1,4 @@
-import { telegram, type InboundEvent, type InboundMessage } from '@replyo/channels';
+import { telegram, whatsapp, type InboundEvent, type InboundMessage } from '@replyo/channels';
 import { identityHash, randomToken, type Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
@@ -18,11 +18,17 @@ const {
   telegramBots,
   tenants,
   webhookEvents,
+  whatsappAccounts,
 } = schema;
 
 interface Logger {
   warn(obj: object, msg?: string): void;
+  error?(obj: object, msg?: string): void;
 }
+
+type ChannelType = 'telegram' | 'whatsapp';
+/** Everything either app can send us. */
+type AnyEvent = InboundEvent | whatsapp.WhatsAppStatusUpdate | whatsapp.WhatsAppAccountErrors;
 
 export interface ProcessEventDependencies {
   db: Db;
@@ -61,6 +67,7 @@ interface Context {
   tx: TenantTx;
   tenantId: string;
   channelId: string;
+  channelType: ChannelType;
   eventId: string;
   business: string;
   retentionMonths: number;
@@ -83,6 +90,7 @@ export async function processEvent(
   const { tenantId, eventId } = job;
   let afterCommit: Context['afterCommit'] = [];
   let channelId = '';
+  let channelType: ChannelType = 'telegram';
 
   const result = await withTenant(deps.db, tenantId, async (tx): Promise<ProcessEventResult> => {
     const [event] = await tx
@@ -111,11 +119,19 @@ export async function processEvent(
     const [tenant] = await tx
       .select({ name: tenants.name, settings: tenants.settings })
       .from(tenants);
+    const [channel] = await tx
+      .select({ type: channels.type, phoneNumberId: whatsappAccounts.phoneNumberId })
+      .from(channels)
+      .leftJoin(whatsappAccounts, eq(whatsappAccounts.channelId, channels.id))
+      .where(eq(channels.id, event.channelId));
+    if (!channel) return { status: 'not_found', sends: [], aiTurns: [] };
+    channelType = channel.type;
     const retention = Number((tenant?.settings as { retentionMonths?: unknown })?.retentionMonths);
     const ctx: Context = {
       tx,
       tenantId,
       channelId: event.channelId,
+      channelType: channel.type,
       eventId,
       business: tenant?.name ?? 'this business',
       retentionMonths: Number.isInteger(retention) && retention > 0 ? retention : 12,
@@ -125,7 +141,22 @@ export async function processEvent(
       afterCommit: [],
     };
 
-    const inbound = telegram.parseTelegramUpdate(event.payload);
+    let inbound: AnyEvent[];
+    if (channel.type === 'telegram') {
+      inbound = telegram.parseTelegramUpdate(event.payload);
+    } else {
+      // Only this channel's number: a Meta app can send several numbers to one URL (EC-A09).
+      inbound = whatsapp.parseWhatsAppWebhook(event.payload).flatMap((item) => {
+        if (item.event.type === 'ignored' || item.phoneNumberId === channel.phoneNumberId) {
+          return [item.event];
+        }
+        deps.logger.warn(
+          { event_id: eventId },
+          'WhatsApp webhook for a number this channel does not own',
+        );
+        return [];
+      });
+    }
     let handled = false;
     for (const item of inbound) handled = (await handle(ctx, item, deps)) || handled;
 
@@ -137,13 +168,24 @@ export async function processEvent(
     return { status: handled ? 'processed' : 'ignored', sends: ctx.sends, aiTurns: ctx.aiTurns };
   });
 
-  if (afterCommit.length > 0) await runAfterCommit(deps, tenantId, channelId, afterCommit);
+  if (afterCommit.length > 0 && channelType === 'telegram') {
+    await runAfterCommit(deps, tenantId, channelId, afterCommit);
+  }
   return result;
 }
 
 /** Returns true if the event did something (false = ignored). */
-async function handle(ctx: Context, event: InboundEvent, deps: ProcessEventDependencies) {
+async function handle(ctx: Context, event: AnyEvent, deps: ProcessEventDependencies) {
   switch (event.type) {
+    case 'wa_status':
+      return handleStatus(ctx, event);
+    case 'wa_errors':
+      // Problems with the business's WhatsApp account or app: alert material (EC-A15).
+      (deps.logger.error ?? deps.logger.warn)(
+        { channel_id: ctx.channelId, codes: event.errors.map((e) => e.code) },
+        'WhatsApp reported account errors',
+      );
+      return true;
     case 'message':
       // Private chats with people only: groups (EC-B16) and other bots (EC-N18) are ignored.
       if (event.chat.kind !== 'private' || event.sender.isBot) return false;
@@ -182,6 +224,11 @@ async function upsertContact(ctx: Context, event: InboundMessage): Promise<Conta
       displayName: event.sender.displayName,
       username: event.sender.username,
       languageCode: event.sender.languageCode,
+      // On WhatsApp the sender's ID is their phone number, verified by WhatsApp (D-036). Not
+      // when Meta sends only a username-based ID (BSUID) instead.
+      ...(ctx.channelType === 'whatsapp' && /^\d{6,15}$/.test(event.sender.externalId)
+        ? { phoneE164: `+${event.sender.externalId}`, phoneVerifiedAt: new Date() }
+        : {}),
     })
     .onConflictDoUpdate({
       target: [contacts.tenantId, contacts.channelId, contacts.externalId],
@@ -282,7 +329,10 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       }
       const wasOptedOut = contact.optedOutAt !== null;
       if (wasOptedOut) await optIn(ctx, contact, deps);
-      if (hasConsent(contact) && !wasOptedOut) {
+      if (ctx.channelType === 'whatsapp') {
+        // WhatsApp's START keyword: replies are back on (no consent tap on WhatsApp).
+        await reply(texts.welcomeBack(lang, ctx.business), 'compliance');
+      } else if (hasConsent(contact) && !wasOptedOut) {
         await reply(texts.welcomeBack(lang, ctx.business), 'command');
       } else {
         await sendNotice(ctx, contact, lang, reply);
@@ -291,7 +341,7 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
     }
     case 'stop':
       await optOut(ctx, contact, deps);
-      await reply(texts.stoppedText(lang, ctx.business), 'compliance');
+      await reply(texts.stoppedText(lang, ctx.business, ctx.channelType), 'compliance');
       return true;
     case 'help':
       await reply(texts.helpText(lang, ctx.business), 'command');
@@ -315,7 +365,23 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
 
   // An ordinary message. Opted out or with a person: saved for the team, no automated reply.
   if (contact.optedOutAt || conversation.mode === 'human') return true;
-  if (!hasConsent(contact)) {
+  if (ctx.channelType === 'whatsapp') {
+    // WhatsApp: a notice the first time, no Agree button (PLAN §13, question 7), then answers.
+    if (!contact.consentPromptedAt) {
+      await ctx.tx
+        .update(contacts)
+        .set({ consentPromptedAt: new Date() })
+        .where(eq(contacts.id, contact.id));
+      await reply(
+        texts.whatsappNotice(lang, {
+          business: ctx.business,
+          privacyUrl: ctx.privacyUrl,
+          retentionMonths: ctx.retentionMonths,
+        }),
+        'notice',
+      );
+    }
+  } else if (!hasConsent(contact)) {
     // Nothing reaches the AI before "Agree" (D-037); the notice repeats at most daily (EC-N12).
     const lastPrompt = contact.consentPromptedAt?.getTime() ?? 0;
     if (Date.now() - lastPrompt > CONSENT_PROMPT_EVERY_MS)
@@ -374,8 +440,8 @@ async function optOut(ctx: Context, contact: Contact, deps: ProcessEventDependen
     .insert(optOuts)
     .values({
       tenantId: ctx.tenantId,
-      channelType: 'telegram',
-      identityHash: identityHash(deps.pepper, 'telegram', contact.externalId),
+      channelType: ctx.channelType,
+      identityHash: identityHash(deps.pepper, ctx.channelType, contact.externalId),
     })
     .onConflictDoNothing({ target: [optOuts.tenantId, optOuts.identityHash] });
 }
@@ -384,7 +450,9 @@ async function optIn(ctx: Context, contact: Contact, deps: ProcessEventDependenc
   await ctx.tx.update(contacts).set({ optedOutAt: null }).where(eq(contacts.id, contact.id));
   await ctx.tx
     .delete(optOuts)
-    .where(eq(optOuts.identityHash, identityHash(deps.pepper, 'telegram', contact.externalId)));
+    .where(
+      eq(optOuts.identityHash, identityHash(deps.pepper, ctx.channelType, contact.externalId)),
+    );
 }
 
 async function handleButton(ctx: Context, event: Extract<InboundEvent, { type: 'button_tap' }>) {
@@ -531,6 +599,65 @@ async function handleMembership(
     case 'removed_from_group':
       return false;
   }
+}
+
+const STATUS_RANK: Record<string, number> = {
+  queued: 0,
+  sending: 1,
+  sent: 2,
+  delivered: 3,
+  read: 4,
+};
+
+/**
+ * A WhatsApp receipt for a message we sent (ARCHITECTURE §2 Step 5). Statuses only move
+ * forward (§5): a late "delivered" never undoes "read". What Meta charged is kept with the
+ * message for cost tracking (D-021, Phase 4).
+ */
+async function handleStatus(ctx: Context, event: whatsapp.WhatsAppStatusUpdate) {
+  const [message] = await ctx.tx
+    .select({ id: messages.id, status: messages.status, payload: messages.payload })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.channelId, ctx.channelId),
+        eq(messages.providerMessageId, event.providerMessageId),
+        eq(messages.direction, 'outbound'),
+      ),
+    )
+    .for('update');
+  if (!message) return false; // a receipt for a message we don't know
+  const payload = event.pricing ? { ...message.payload, pricing: event.pricing } : message.payload;
+
+  if (event.status === 'failed') {
+    // Many WhatsApp send errors arrive only this way, after the API accepted the message.
+    const code = event.errors?.[0]?.code;
+    const decision = code === undefined ? undefined : whatsapp.classifyWhatsAppErrorCode(code);
+    const known = decision && 'reason' in decision ? decision.reason : undefined;
+    await ctx.tx
+      .update(messages)
+      .set({
+        status: 'failed',
+        errorCode: known ?? (code === undefined ? 'wa_failed' : `wa_${code}`),
+        payload,
+      })
+      .where(eq(messages.id, message.id));
+    if (decision?.action === 'pause_channel') {
+      // The account is the problem (payment, restriction, token): nothing else would go out.
+      await ctx.tx.update(channels).set({ status: 'paused' }).where(eq(channels.id, ctx.channelId));
+    }
+    return true;
+  }
+  const next = event.status === 'played' ? 'read' : event.status;
+  const forward =
+    (STATUS_RANK[next] ?? -1) > (STATUS_RANK[message.status] ?? Number.MAX_SAFE_INTEGER);
+  if (forward || event.pricing) {
+    await ctx.tx
+      .update(messages)
+      .set({ ...(forward ? { status: next } : {}), payload })
+      .where(eq(messages.id, message.id));
+  }
+  return true;
 }
 
 /** Best effort: a failure here never fails the event, which is already committed. */

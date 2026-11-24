@@ -20,7 +20,24 @@ export {
   type TelegramConnectErrorCode,
 } from './telegram/connect.js';
 export * as texts from './texts.js';
+export { findStuckWork, type StuckWork } from './maintenance/reconcile.js';
+export {
+  checkTelegramWebhooks,
+  type DriftCheckDependencies,
+  type DriftCheckResult,
+} from './telegram/drift.js';
 export { recordTelegramUpdate, type RecordResult } from './telegram/record.js';
+export {
+  connectWhatsAppNumber,
+  whatsAppAppSecretContext,
+  WhatsAppConnectError,
+  whatsAppTokenContext,
+  type ConnectedWhatsApp,
+  type ConnectWhatsAppOptions,
+  type WhatsAppConnectErrorCode,
+} from './whatsapp/connect.js';
+export { recordWhatsAppEvent } from './whatsapp/record.js';
+export { htmlToWhatsApp } from './whatsapp/render.js';
 export {
   startTelegramPolling,
   type TelegramPoller,

@@ -99,6 +99,18 @@ export const telegramSection = z.object({
   TELEGRAM_TRANSPORT: z.enum(['webhook', 'polling']).default('webhook'),
 });
 
+/**
+ * WhatsApp Cloud API (Meta's Graph API). The version is pinned and upgraded deliberately
+ * (EC-H08); locally the base URL points at the fake in mock-channels.
+ */
+export const metaSection = z.object({
+  META_GRAPH_BASE_URL: httpUrl().default('https://graph.facebook.com'),
+  META_GRAPH_API_VERSION: z
+    .string()
+    .regex(/^v\d{1,3}\.\d$/, 'must look like v27.0')
+    .default('v27.0'),
+});
+
 /** Local development only: one bot per demo business (D-034). */
 export const devBotsSection = z.object({
   DEV_TELEGRAM_BOT_TOKENS: telegramTokens,
@@ -252,6 +264,12 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     }
     if (typeof env.LLM_BASE_URL === 'string' && !env.LLM_BASE_URL.startsWith('https://')) {
       fail('LLM_BASE_URL', 'must be https in production');
+    }
+    if (
+      typeof env.META_GRAPH_BASE_URL === 'string' &&
+      !env.META_GRAPH_BASE_URL.startsWith('https://')
+    ) {
+      fail('META_GRAPH_BASE_URL', 'must be https in production');
     }
   });
 }

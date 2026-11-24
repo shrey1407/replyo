@@ -115,7 +115,10 @@ const AI_REPLIES_PER_HOUR = 15;
 const INBOUND_PER_MINUTE = 20;
 const SENT_STATUSES = ['sent', 'delivered', 'read'] as const;
 
-type Pending = Pick<typeof messages.$inferSelect, 'id' | 'kind' | 'text' | 'payload'>;
+type Pending = Pick<
+  typeof messages.$inferSelect,
+  'id' | 'kind' | 'text' | 'payload' | 'providerMessageId'
+>;
 
 interface Prepared {
   pending: Pending[];
@@ -157,6 +160,7 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
       createdAt: messages.createdAt,
       providerTimestamp: messages.providerTimestamp,
       providerSeq: messages.providerSeq,
+      providerMessageId: messages.providerMessageId,
     })
     .from(messages)
     .where(and(eq(messages.conversationId, job.conversationId), eq(messages.aiState, 'pending')))
@@ -255,7 +259,13 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   return {
     kind: 'ready',
     prepared: {
-      pending: written.map(({ id, kind, text, payload }) => ({ id, kind, text, payload })),
+      pending: written.map(({ id, kind, text, payload, providerMessageId }) => ({
+        id,
+        kind,
+        text,
+        payload,
+        providerMessageId,
+      })),
       history: recent.reverse().map((m) => ({
         from: m.direction === 'inbound' ? 'customer' : 'business',
         kind: m.kind,
@@ -352,6 +362,7 @@ export async function runAiTurn(
     channelId: p.channelId,
     chatId: p.chatId,
     threadId,
+    replyingTo: p.pending.at(-1)!.providerMessageId ?? undefined,
   });
   let decision: ReplyDecision | undefined;
   let failure: LlmError | undefined;

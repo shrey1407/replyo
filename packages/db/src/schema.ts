@@ -63,6 +63,8 @@ export const whatsappAccounts = pgTable('whatsapp_accounts', {
   displayPhone: text('display_phone').notNull(),
   tokenCiphertext: bytea('token_ciphertext'),
   keyVersion: integer('key_version'),
+  appSecretCiphertext: bytea('app_secret_ciphertext'),
+  verifyTokenHash: bytea('verify_token_hash'),
   ...timestamps,
 });
 

@@ -1,10 +1,15 @@
-import { telegram } from '@replyo/channels';
+import { telegram, whatsapp } from '@replyo/channels';
 import type { Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { telegramTokenContext } from '../telegram/connect.js';
+import { whatsAppTokenContext } from '../whatsapp/connect.js';
+import { htmlToWhatsApp } from '../whatsapp/render.js';
 
-const { channels, contacts, conversations, messages, telegramBots } = schema;
+const { channels, contacts, conversations, messages, telegramBots, whatsappAccounts } = schema;
+
+/** WhatsApp only allows free-form replies within 24 h of the customer's last message. */
+const WHATSAPP_WINDOW_MS = 24 * 3_600_000;
 
 /** Makes the queue retry later; carries Telegram's retry_after when there is one (§4.5). */
 export class RetryableSendError extends Error {
@@ -37,6 +42,8 @@ export interface SendDependencies {
   db: Db;
   keyring: Keyring;
   telegramBaseUrl: string;
+  /** WhatsApp Cloud API: Meta's Graph API, or the fake one locally. */
+  whatsapp?: { graphBaseUrl: string; apiVersion: string };
   pacer?: Pacer;
   logger: { warn(obj: object, msg?: string): void };
 }
@@ -47,6 +54,7 @@ export interface SendOutcome {
 }
 
 interface Snapshot {
+  channelType: 'telegram' | 'whatsapp';
   chatId: string;
   text: string;
   payload: Record<string, unknown>;
@@ -54,6 +62,13 @@ interface Snapshot {
   conversationId: string;
   contactId: string;
   token: Buffer;
+  phoneNumberId?: string;
+}
+
+/** What the app said when it accepted our message. */
+interface Accepted {
+  providerMessageId: string;
+  sentAt: Date;
 }
 
 /**
@@ -84,17 +99,21 @@ export async function sendOutboundMessage(
           conversation: conversations,
           contact: contacts,
           channel: channels,
-          token: telegramBots.tokenCiphertext,
+          telegramToken: telegramBots.tokenCiphertext,
+          whatsappToken: whatsappAccounts.tokenCiphertext,
+          phoneNumberId: whatsappAccounts.phoneNumberId,
         })
         .from(messages)
         .innerJoin(conversations, eq(conversations.id, messages.conversationId))
         .innerJoin(contacts, eq(contacts.id, conversations.contactId))
         .innerJoin(channels, eq(channels.id, messages.channelId))
         .leftJoin(telegramBots, eq(telegramBots.channelId, channels.id))
+        .leftJoin(whatsappAccounts, eq(whatsappAccounts.channelId, channels.id))
         .where(eq(messages.id, messageId))
         .for('update', { of: messages });
       if (!row) return { outcome: { status: 'skipped', reason: 'not_found' } };
-      const { message, conversation, contact, channel, token } = row;
+      const { message, conversation, contact, channel } = row;
+      const token = channel.type === 'telegram' ? row.telegramToken : row.whatsappToken;
       if (message.direction !== 'outbound' || !['queued', 'sending'].includes(message.status)) {
         return { outcome: { status: 'skipped', reason: message.status } }; // already handled
       }
@@ -116,8 +135,19 @@ export async function sendOutboundMessage(
       }
       if (channel.status === 'disconnected') return stop('cancelled', 'channel_disconnected');
       if (channel.status !== 'active' || !token) return stop('failed', 'channel_paused');
+      // WhatsApp: free-form replies only within 24 h of the customer's last message (§18.2);
+      // after that only approved templates, which arrive with the inbox (Phase 3).
+      if (
+        channel.type === 'whatsapp' &&
+        (!conversation.lastInboundAt ||
+          Date.now() - conversation.lastInboundAt.getTime() > WHATSAPP_WINDOW_MS)
+      ) {
+        return stop('cancelled', 'window_closed');
+      }
       return {
         snapshot: {
+          channelType: channel.type,
+          phoneNumberId: row.phoneNumberId ?? undefined,
           chatId: conversation.externalChatId,
           text: message.text ?? '',
           payload: message.payload,
@@ -141,13 +171,88 @@ export async function sendOutboundMessage(
     })) ?? 0;
   if (waitMs > 0) throw new SendPacedError(waitMs);
 
-  // 3. Mark sending, then call Telegram.
+  // 3. Mark sending, then call the app.
   await withTenant(db, tenantId, (tx) =>
     tx
       .update(messages)
       .set({ status: 'sending', attempts: sql`${messages.attempts} + 1` })
       .where(and(eq(messages.id, messageId), inArray(messages.status, ['queued', 'sending']))),
   );
+  let sent: Accepted | undefined;
+  let failure: unknown;
+  try {
+    sent =
+      s.channelType === 'telegram'
+        ? await sendTelegram(s, deps, messageId)
+        : await sendWhatsApp(s, deps);
+  } catch (err) {
+    failure = err;
+  }
+
+  // 4. Record what happened.
+  if (sent) {
+    await setStatus({
+      status: 'sent',
+      providerMessageId: sent.providerMessageId,
+      sentAt: sent.sentAt,
+      errorCode: null,
+    });
+    return { status: 'sent' };
+  }
+
+  const decision =
+    s.channelType === 'telegram'
+      ? telegram.classifyTelegramError(failure)
+      : whatsapp.classifyWhatsAppError(failure);
+  switch (decision.action) {
+    case 'retry':
+    case 'retry_after': {
+      if (job.isLastAttempt) {
+        await setStatus({ status: 'failed', errorCode: 'retries_exhausted' });
+        return { status: 'failed', reason: 'retries_exhausted' };
+      }
+      // Back to queued, so the reconciler sees it as waiting rather than stuck mid-send.
+      await setStatus({ status: 'queued', errorCode: 'retrying' });
+      const retryAfterMs = decision.action === 'retry_after' ? decision.seconds * 1000 : undefined;
+      // WhatsApp's 131056 is one customer's limit (pair rate): that chat waits, the number doesn't.
+      const oneCustomer = failure instanceof whatsapp.WhatsAppApiError && failure.code === 131056;
+      if (retryAfterMs && !oneCustomer) {
+        // Flood control is per bot or number: everything from it waits (EC-N29, EC-H04).
+        await deps.pacer?.pauseChannel({ tenantId, channelId: s.channelId }, retryAfterMs);
+      }
+      throw new RetryableSendError(decision.action, retryAfterMs);
+    }
+    case 'give_up': {
+      await setStatus({ status: 'failed', errorCode: decision.reason });
+      // Telegram says plainly when a customer is unreachable; WhatsApp's errors don't (131026).
+      if (
+        s.channelType === 'telegram' &&
+        ['blocked', 'deactivated', 'chat_not_found'].includes(decision.reason)
+      ) {
+        await withTenant(db, tenantId, (tx) =>
+          tx.update(contacts).set({ blockedAt: new Date() }).where(eq(contacts.id, s.contactId)),
+        );
+      }
+      return { status: 'failed', reason: decision.reason };
+    }
+    case 'pause_channel': {
+      // The token was revoked, or the account is restricted: pause the channel, keep the message
+      // visible as failed (EC-N30, EC-H06).
+      await withTenant(db, tenantId, (tx) =>
+        tx.update(channels).set({ status: 'paused' }).where(eq(channels.id, s.channelId)),
+      );
+      await setStatus({ status: 'failed', errorCode: 'channel_paused' });
+      return { status: 'failed', reason: 'channel_paused' };
+    }
+  }
+}
+
+/** Telegram: HTML, with one plain-text retry if Telegram rejects our markup (EC-N28). */
+async function sendTelegram(
+  s: Snapshot,
+  deps: SendDependencies,
+  messageId: string,
+): Promise<Accepted> {
   const api = telegram.createTelegramClient({
     baseUrl: deps.telegramBaseUrl,
     token: deps.keyring.open(s.token, telegramTokenContext(s.channelId)),
@@ -163,70 +268,42 @@ export async function sendOutboundMessage(
         ? (s.payload.buttons as telegram.InlineButton[][])
         : undefined,
     });
-
-  let sent: telegram.SentMessage | undefined;
-  let failure: unknown;
+  let sent: telegram.SentMessage;
   try {
     sent = await send(s.text, html ? 'HTML' : undefined);
   } catch (err) {
-    failure = err;
     const decision = telegram.classifyTelegramError(err);
-    if (html && decision.action === 'give_up' && decision.reason === 'bad_formatting') {
-      // Our HTML was rejected: resend once as plain text, and flag the bug (EC-N28).
-      deps.logger.warn({ message_id: messageId }, 'telegram rejected our HTML; sent as plain text');
-      try {
-        sent = await send(telegram.stripHtml(s.text));
-        failure = undefined;
-      } catch (plainErr) {
-        failure = plainErr;
-      }
-    }
+    if (!(html && decision.action === 'give_up' && decision.reason === 'bad_formatting')) throw err;
+    deps.logger.warn({ message_id: messageId }, 'telegram rejected our HTML; sent as plain text');
+    sent = await send(telegram.stripHtml(s.text));
   }
+  return {
+    providerMessageId: `${s.chatId}:${sent.message_id}`,
+    sentAt: new Date(sent.date * 1000),
+  };
+}
 
-  // 4. Record what happened.
-  if (sent) {
-    await setStatus({
-      status: 'sent',
-      providerMessageId: `${s.chatId}:${sent.message_id}`,
-      sentAt: new Date(sent.date * 1000),
-      errorCode: null,
-    });
-    return { status: 'sent' };
+/**
+ * WhatsApp: our stored HTML becomes WhatsApp markup (*bold*, _italic_), split into at most two
+ * messages (each one is billed). Status webhooks then move it to delivered and read (§2 Step 5).
+ */
+async function sendWhatsApp(s: Snapshot, deps: SendDependencies): Promise<Accepted> {
+  if (!deps.whatsapp || !s.phoneNumberId) throw new Error('WhatsApp sending is not configured');
+  const api = whatsapp.createWhatsAppClient({
+    baseUrl: deps.whatsapp.graphBaseUrl,
+    apiVersion: deps.whatsapp.apiVersion,
+    phoneNumberId: s.phoneNumberId,
+    accessToken: deps.keyring.open(s.token, whatsAppTokenContext(s.channelId)),
+  });
+  const text = s.payload.parse_mode === 'HTML' ? htmlToWhatsApp(s.text) : s.text;
+  const parts = whatsapp
+    .splitWhatsAppText(text)
+    .slice(0, whatsapp.WHATSAPP_LIMITS.maxMessagesPerReply);
+  let first: string | undefined;
+  for (const part of parts) {
+    const { wamid } = await api.sendText({ to: s.chatId, text: part });
+    first ??= wamid;
   }
-
-  const decision = telegram.classifyTelegramError(failure);
-  switch (decision.action) {
-    case 'retry':
-    case 'retry_after': {
-      if (job.isLastAttempt) {
-        await setStatus({ status: 'failed', errorCode: 'retries_exhausted' });
-        return { status: 'failed', reason: 'retries_exhausted' };
-      }
-      // Back to queued, so the reconciler sees it as waiting rather than stuck mid-send.
-      await setStatus({ status: 'queued', errorCode: 'retrying' });
-      const retryAfterMs = decision.action === 'retry_after' ? decision.seconds * 1000 : undefined;
-      if (retryAfterMs) {
-        // Flood control is per bot: everything from this bot waits (EC-N29).
-        await deps.pacer?.pauseChannel({ tenantId, channelId: s.channelId }, retryAfterMs);
-      }
-      throw new RetryableSendError(decision.action, retryAfterMs);
-    }
-    case 'give_up': {
-      await setStatus({ status: 'failed', errorCode: decision.reason });
-      if (['blocked', 'deactivated', 'chat_not_found'].includes(decision.reason)) {
-        await withTenant(db, tenantId, (tx) =>
-          tx.update(contacts).set({ blockedAt: new Date() }).where(eq(contacts.id, s.contactId)),
-        );
-      }
-      return { status: 'failed', reason: decision.reason };
-    }
-    case 'pause_channel': {
-      // The token was revoked: pause the bot, keep the message visible as failed (EC-N30).
-      await withTenant(db, tenantId, (tx) =>
-        tx.update(channels).set({ status: 'paused' }).where(eq(channels.id, s.channelId)),
-      );
-      await setStatus({ status: 'failed', errorCode: 'channel_paused' });
-      return { status: 'failed', reason: 'channel_paused' };
-    }
-  }
+  // Receipts for the first part move the message along; a second part is rare.
+  return { providerMessageId: first!, sentAt: new Date() };
 }

@@ -7,6 +7,7 @@ import {
   httpSection,
   identitySection,
   llmSection,
+  metaSection,
   migrateExtrasSection,
   migrateRoleUrlsSection,
   migratorSection,
@@ -48,7 +49,12 @@ function parse<T extends z.ZodType>(schema: T, env: Env): z.output<T> {
 }
 
 const apiSchema = withEnvironmentRules(
-  baseSection.extend(databaseSection.shape).extend(redisSection.shape).extend(httpSection.shape),
+  baseSection
+    .extend(databaseSection.shape)
+    .extend(redisSection.shape)
+    .extend(httpSection.shape)
+    // WhatsApp webhooks are proven with each business's app secret, stored encrypted (D-029).
+    .extend(cryptoSection.shape),
 );
 
 const workerSchema = withEnvironmentRules(
@@ -56,6 +62,7 @@ const workerSchema = withEnvironmentRules(
     .extend(databaseSection.shape)
     .extend(redisSection.shape)
     .extend(telegramSection.shape)
+    .extend(metaSection.shape)
     .extend(cryptoSection.shape)
     .extend(identitySection.shape)
     .extend(privacySection.shape)
@@ -68,6 +75,7 @@ const migrateSchema = withEnvironmentRules(
     .extend(migratorSection.shape)
     .extend(migrateRoleUrlsSection.shape)
     .extend(telegramSection.shape)
+    .extend(metaSection.shape)
     .extend(devBotsSection.shape)
     .extend(migrateExtrasSection.shape),
 );

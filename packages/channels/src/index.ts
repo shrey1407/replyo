@@ -90,3 +90,4 @@ export interface ChannelAdapter {
 }
 
 export * as telegram from './telegram/index.js';
+export * as whatsapp from './whatsapp/index.js';

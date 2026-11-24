@@ -84,6 +84,7 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-37 | The host page and the widget reading each other's data | Iframe isolation; no shared cookies; `postMessage` only with origin checks and a tiny message format | 3 | Auto |
 | T-38 | A business's own order API is spoofed, points at internal addresses (SSRF), or returns the wrong customer's order | Replyo signs requests, uses the SSRF-safe fetcher and HTTPS only, checks the answer's shape, and does the identity match itself (D-048) | 2 | Auto |
 | T-39 | Vulnerabilities found in the public code (D-046) | Nothing relies on the code being secret; GitHub's private vulnerability reporting switched on; fixes released quickly | 6 | Review |
+| T-40 | A business signs WhatsApp webhooks for a number it doesn't own (with bring-your-own it knows its own app secret, so it can sign anything) | Events are stored under the channel that authenticated them, and only items for that channel's number are processed | 1 | Auto |
 
 ## 5. Controls by layer (checklist)
 

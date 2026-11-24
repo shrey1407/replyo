@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import { loadApiConfig, loadOrExit } from '@replyo/config';
+import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
 import {
   assertAppRoleSafe,
   createDb,
@@ -14,6 +15,7 @@ import { createProducerConnection, createQueues, enqueueEvent } from '@replyo/qu
 import { createShutdown, redisReadinessCheck } from '@replyo/shared';
 import { createApp } from './app.js';
 import { telegramWebhookRouter } from './telegram-webhook.js';
+import { whatsappWebhookRouter } from './whatsapp-webhook.js';
 
 const config = loadOrExit(() => loadApiConfig());
 const logger = createLogger({ service: 'api', level: config.LOG_LEVEL, env: config.APP_ENV });
@@ -62,6 +64,14 @@ const app = createApp({
     telegramWebhookRouter({
       pool,
       db: createDb(pool),
+      enqueueEvent: (job) => enqueueEvent(queues, job),
+      logger,
+    }),
+    whatsappWebhookRouter({
+      pool,
+      db: createDb(pool),
+      // Each business's app secret is stored encrypted (D-029, D-044).
+      keyring: createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS)),
       enqueueEvent: (job) => enqueueEvent(queues, job),
       logger,
     }),

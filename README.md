@@ -6,9 +6,9 @@ Telegram, and — from Phase 3 — in a chat widget on their own website or app.
 Replyo is open source under the MIT license (the `LICENSE` file arrives before the repo goes
 public; [D-046](docs/DECISIONS.md)).
 
-> Status: **Phase 1, milestone 1 done.** Telegram messages come in, are saved and
-> deduplicated, and get a reply through a send queue: a fixed acknowledgement until the AI
-> arrives in milestone 2.
+> Status: **Phase 1 done.** Telegram and WhatsApp messages come in, are saved and
+> deduplicated, and get AI replies through a send queue, with a reconciler that re-queues
+> anything stuck. Next: the knowledge base and tools (Phase 2).
 > The plan, architecture, security model and design decisions live in [docs/](docs/PLAN.md).
 
 ## Quick start
@@ -56,6 +56,13 @@ The demo:
 
 It prints every reply and checks each result. `pnpm demo --crash` also kills the worker in
 mid-chat, to show that nothing is lost. Without pnpm, run `node scripts/demo-telegram.mjs`.
+
+WhatsApp is always the fake locally (a real WhatsApp number needs a verified business), so this
+one works whatever Telegram is set to:
+
+```bash
+pnpm demo:whatsapp
+```
 
 ## Talk to your bot on real Telegram
 
@@ -148,15 +155,16 @@ request, plus a full-history secret scan, a dependency audit and a Docker image 
 ```text
 apps/
   api/            Express: health, readiness and the Telegram webhook
-  worker/         Background jobs: process events, send replies; polls Telegram locally
-  migrate/        Database CLI: bootstrap | migrate | seed | status | all | connect-telegram
+  worker/         Background jobs: events, AI replies, sends, the reconciler; polls Telegram locally
+  migrate/        Database CLI: bootstrap | migrate | seed | status | all | connect-telegram | connect-whatsapp
   mock-channels/  Fake WhatsApp Cloud API + fake Telegram Bot API, with a control API
   dashboard/      React + Vite
 packages/
   config/         Environment variables, validated at startup
   observability/  Logger that masks secrets and personal data; Sentry with scrubbing
   db/             SQL migrations, Row-Level Security, withTenant(), schema
-  channels/       Channel adapters: Telegram parsing, formatting and API client
+  channels/       Channel adapters for Telegram and WhatsApp: parsing, formatting, API clients
+  llm/            The AI behind an interface: OpenAI (or any compatible API), a mock, costs
   core/           The pipeline: record updates, process events, consent and STOP, send replies
   crypto/         Envelope encryption for bot tokens; keyed hashes of customer identities
   queue/          BullMQ queues, job options and retry backoff
