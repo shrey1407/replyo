@@ -477,6 +477,12 @@
 - **Built in Phase 0:** the app generates the IDs (`packages/shared`). PostgreSQL 17 has no
   `uuidv7()` (PostgreSQL 18 does), so a small SQL function provides the column default for rows
   written by plain SQL. Tests check the version bits and the embedded timestamp.
+- **Changed at the Phases 3–5 merge (25 Nov 2026):** IDs made in the same millisecond now keep
+  their order within a process. The 12 `rand_a` bits are a counter that starts at a random value
+  each millisecond and counts up (RFC 9562 §6.2, method 1). The dashboard lists a chat's
+  messages by ID, and a reply and its follow-up written in one transaction could swap places;
+  `created_at` can't break the tie, since PostgreSQL's `now()` is the same for a whole
+  transaction. An explicit timestamp is still kept exactly.
 - **Say it like this:** "Unguessable but index-friendly IDs."
 
 ### D-028 · Voice notes and media in the MVP
