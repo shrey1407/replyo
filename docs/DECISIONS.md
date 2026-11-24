@@ -1247,3 +1247,21 @@ D-030.*
   phases to follow at once instead of one.
 - **Say it like this:** "We split the work along the dependency graph, agreed the one interface
   the tracks share before starting, and merged in a fixed order."
+
+### D-059 · Phase 4 joins as a third track
+**Phase 4 · Accepted** · *24 Nov 2026, your request to build Phase 4 too.*
+
+- **Problem:** D-058 started Phase 4 only after Phase 3's API settled, because the dashboard is
+  built on Phase 3's kit and keys. You asked for Phase 4 to be built at the same time.
+- **Options:** (a) wait for track A; (b) start Phase 4 now, without the parts built on track A.
+- **Decision:** (b): track C builds sign-in, roles, the dashboard API and live updates, the bot
+  builder, conversations, the gap list, costs, connecting Telegram and WhatsApp, and privacy.
+  The test chat and the web publish options follow after track A merges. [TRACKS.md](TRACKS.md)
+  gives track C its own files, numbers and port range, and adds a fifth contract: every table
+  holding a person's data can be erased, whichever track made it.
+- **Why:** most of Phase 4 doesn't touch track A's work; the two meet in `apps/api` only where
+  routers are mounted.
+- **Trade-off:** three branches to merge, two of them renumbered, and three phases to follow at
+  once.
+- **Say it like this:** "The dashboard was built alongside the SDK it depends on, with the
+  dependent screens left for after the merge."
