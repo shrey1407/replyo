@@ -179,6 +179,9 @@ importers:
       '@replyo/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@replyo/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@replyo/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -234,6 +237,9 @@ importers:
       '@replyo/db':
         specifier: workspace:*
         version: link:../db
+      '@replyo/llm':
+        specifier: workspace:*
+        version: link:../llm
       '@replyo/observability':
         specifier: workspace:*
         version: link:../observability
@@ -246,6 +252,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/pg':
         specifier: ^8.23.1
@@ -268,6 +277,12 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+
+  packages/llm:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/observability:
     dependencies:

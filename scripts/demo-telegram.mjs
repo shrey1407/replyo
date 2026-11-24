@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Milestone 1 demo. Plays a customer on the fake Telegram that `docker compose up` starts,
+ * Phase 1 demo. Plays a customer on the fake Telegram that `docker compose up` starts,
  * prints what the bots answer, and checks each promise of the milestone on the way.
  *
  *   docker compose up -d --build --wait
@@ -106,13 +106,19 @@ function show(call) {
   if (buttons.length > 0) console.log(`        ${buttons.map((b) => `[ ${b.text} ]`).join('  ')}`);
 }
 
+/** A real answer from the AI (mock or not) — not the "team will reply shortly" fallback. */
+const isAiAnswer = (call) => {
+  const text = plain(String(call?.params.text ?? ''));
+  return text.length > 0 && !text.includes('will reply here shortly');
+};
+
 function check(ok, claim) {
   console.log(`   ${ok ? '✓' : '✗'} ${claim}`);
   if (!ok) failures += 1;
 }
 
 async function demo() {
-  console.log('Replyo · milestone 1 demo, on the fake Telegram');
+  console.log('Replyo · Phase 1 demo, on the fake Telegram');
   console.log(`Customer: ${customer.first_name}, Telegram user ${customer.id}`);
 
   console.log(`\n1. ${customer.first_name} sends /start to Demo Store's bot`);
@@ -136,20 +142,25 @@ async function demo() {
   await say(STORE_BOT, 'mera order kab aayega?');
   const answer = await nextReply(STORE_BOT, seen++);
   show(answer);
-  check(
-    plain(answer.params.text).includes('got your message'),
-    'round trip: saved → queued → processed → sent (the AI arrives in milestone 2)',
-  );
+  check(isAiAnswer(answer), 'round trip: saved → processed → AI turn → sent');
+
+  console.log('\n4. She sends four quick messages in a row');
+  for (const text of ['hi', 'do you have kurtas?', 'in blue?', 'size XL']) {
+    await say(STORE_BOT, text);
+  }
+  show(await nextReply(STORE_BOT, seen++));
+  await sleep(4_000); // time for any extra reply to show up
+  check((await sentTo(STORE_BOT)).length === seen, 'a burst of 4 messages, exactly 1 reply');
 
   console.log(
-    '\n4. Telegram delivers her next message 5 times (it re-sends when unsure we got it)',
+    '\n5. Telegram delivers her next message 5 times (it re-sends when unsure we got it)',
   );
   await say(STORE_BOT, 'is cash on delivery available?', 5);
   show(await nextReply(STORE_BOT, seen++));
   await sleep(2_500); // time for any duplicate reply to show up
   check((await sentTo(STORE_BOT)).length === seen, '5 deliveries, exactly 1 reply');
 
-  console.log('\n5. Telegram answers the next send with "Too Many Requests: retry after 3"');
+  console.log('\n6. Telegram answers the next send with "Too Many Requests: retry after 3"');
   await control(`/${STORE_BOT}/failures`, {
     method: 'sendMessage',
     error_code: 429,
@@ -162,7 +173,7 @@ async function demo() {
   const waited = (Date.now() - started) / 1000;
   check(waited >= 3, `waited as told, retried, delivered after ${waited.toFixed(1)} s`);
 
-  console.log("\n6. She writes to Demo Clinic's bot too");
+  console.log("\n7. She writes to Demo Clinic's bot too");
   let clinicSeen = (await sentTo(CLINIC_BOT)).length;
   await say(CLINIC_BOT, 'hi, can I book an appointment?');
   const clinicNotice = await nextReply(CLINIC_BOT, clinicSeen++);
@@ -173,14 +184,14 @@ async function demo() {
     "the clinic asks for consent itself: it can't see what she agreed with the store",
   );
 
-  console.log('\n7. She sends STOP to the store, then writes again');
+  console.log('\n8. She sends STOP to the store, then writes again');
   await say(STORE_BOT, 'STOP');
   show(await nextReply(STORE_BOT, seen++));
   await say(STORE_BOT, 'are you there?');
   await sleep(3_000);
   check((await sentTo(STORE_BOT)).length === seen, 'after STOP: no more automated replies');
 
-  console.log('\n8. Someone posts a forged update to the webhook with a guessed secret');
+  console.log('\n9. Someone posts a forged update to the webhook with a guessed secret');
   const forged = await fetch(`${API}/webhooks/telegram/${'x'.repeat(22)}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'guess' },
@@ -193,7 +204,7 @@ async function demo() {
 
   if (CRASH) {
     console.log(
-      '\n9. She agrees with the clinic. Then the worker crashes while her question waits',
+      '\n10. She agrees with the clinic. Then the worker crashes while her question waits',
     );
     const clinicAgree = clinicNotice.params.reply_markup.inline_keyboard
       .flat()
@@ -213,10 +224,7 @@ async function demo() {
     console.log('   (worker restarted)');
     const afterRestart = await nextReply(CLINIC_BOT, clinicSeen, 90_000);
     show(afterRestart);
-    check(
-      plain(afterRestart.params.text).includes('got your message'),
-      'worker back: the waiting question is answered, nothing lost',
-    );
+    check(isAiAnswer(afterRestart), 'worker back: the waiting question is answered, nothing lost');
   }
 
   console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);

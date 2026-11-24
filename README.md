@@ -88,6 +88,28 @@ mid-chat, to show that nothing is lost. Without pnpm, run `node scripts/demo-tel
    anything. Until the AI arrives (milestone 2), it answers with a fixed acknowledgement.
 
 To go back to the fake Telegram, remove both lines from `.env` and run step 3 again.
+`pnpm demo` plays a customer on the fake Telegram, so it needs this fake mode.
+
+## Real AI replies
+
+Out of the box the AI is a free mock: replies start with "(mock AI)" and repeat the question.
+For real answers, in your customer's language:
+
+1. Create an API key at platform.openai.com, and set a monthly spend limit there first.
+2. Save it to `.env`. The key is typed hidden, so it never shows on screen or in shell history:
+
+   ```bash
+   bash scripts/set-llm-key.sh
+   ```
+
+3. Restart the worker:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+The default model is `gpt-5-mini` (`LLM_MODEL_ANSWER` in `.env` changes it). Every call is
+recorded in the `llm_runs` table with its tokens and cost — never the text.
 
 ## Developing with hot reload
 

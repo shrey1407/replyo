@@ -37,6 +37,11 @@ export interface InboundMessage {
   /** Unique per channel: Telegram "<chat id>:<message id>", WhatsApp wamid. */
   providerMessageId: string;
   sentAt: Date;
+  /**
+   * The app's own order of messages in this chat (Telegram: message_id). Events are processed
+   * in parallel, so arrival order isn't the order the customer wrote in.
+   */
+  sequence?: number;
   kind: MessageKind;
   /** Text, caption, or a sticker's emoji. */
   text?: string;

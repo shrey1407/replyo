@@ -6,6 +6,7 @@ import {
   devBotsSection,
   httpSection,
   identitySection,
+  llmSection,
   migrateExtrasSection,
   migrateRoleUrlsSection,
   migratorSection,
@@ -58,6 +59,7 @@ const workerSchema = withEnvironmentRules(
     .extend(cryptoSection.shape)
     .extend(identitySection.shape)
     .extend(privacySection.shape)
+    .extend(llmSection.shape)
     .extend(workerSection.shape),
 );
 

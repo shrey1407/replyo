@@ -310,8 +310,20 @@ description for now; real knowledge arrives in Phase 2.
     - the workers listened for jobs under a different Redis prefix than the one jobs were added
       under;
     - the poller's saved offset skipped new messages once update IDs went backwards (D-045).
-- **Milestone 2 — the AI brain:** debounce, one AI turn per conversation, LLM interface,
-  replies in the customer's language.
+- **Milestone 2 — the AI brain: built 24 Nov 2026.**
+  - A burst of messages waits 2.5 s and gets one reply. A lease on the conversation means two
+    workers never answer the same chat. The draft is checked once more just before saving, so
+    a newer message or a human takeover wins.
+  - The AI answers in a strict structure — a reply, "no reply needed", or "needs a person" — so
+    code, not the model, decides what happens (D-049).
+  - OpenAI by default (`gpt-5-mini`), any OpenAI-compatible API through `LLM_BASE_URL`, and a free
+    mock without a key. A circuit breaker and a polite fallback cover outages.
+  - Card numbers, OTPs, Aadhaar and PAN are removed before anything reaches the model. Every
+    call is recorded with tokens and cost, never text.
+  - *As built:* a burst can arrive out of order, because events are processed in parallel. The
+    model reads it in the order the customer wrote it (Telegram's message numbers), while
+    arrival order still decides which job answers. And "pin code 560001" is an Indian postal
+    code, not a PIN: it is kept.
 - **Milestone 3 — WhatsApp through the same pipeline, plus self-healing:** fake Meta API,
   reconciler, webhook drift check.
 
@@ -357,8 +369,8 @@ between two tenants (two bots).
 
 **Done when**
 - [ ] Your phone ↔ your dev bot on Telegram: the round trip works, in your language.
-      *(Milestone 1: the round trip works on the fake Telegram. Next is your phone; "in your
-      language" needs the AI, milestone 2.)*
+      *(The round trip works from your phone (milestone 1) and the AI is in (milestone 2);
+      "in your language" needs your OpenAI key: README, "Real AI replies".)*
 - [x] A second demo business with its own bot never sees the first business's chats.
 - [ ] Same update delivered 5× → exactly 1 reply (and the same for a WhatsApp webhook through
       the fake API). *(Telegram: done in milestone 1. WhatsApp: milestone 3.)*
@@ -366,14 +378,14 @@ between two tenants (two bots).
       in the instant after Telegram accepts a reply, before we record it, can repeat it — D-006.)*
 - [ ] Telegram `429` and fake-Meta `500` → send retried and succeeds. *(Telegram `429`: done in
       milestone 1. Fake Meta: milestone 3.)*
-- [ ] 4 rapid messages → 1 combined reply. *(Milestone 2.)*
-- [x] No AI reply before "Agree"; `/stop` silences the AI; `/start` brings it back. *(The gate
-      is built and tested around milestone 1's fixed reply; the AI plugs in behind it.)*
+- [x] 4 rapid messages → 1 combined reply.
+- [x] No AI reply before "Agree"; `/stop` silences the AI; `/start` brings it back.
 - [x] Webhook with a wrong secret → `401`; bot added to a group → it leaves.
 
 **Interview takeaway:** webhooks, signatures vs shared secrets, queues, idempotency, backoff,
 debounce, the adapter pattern.
-**Decisions:** D-003 – D-008, D-011, D-016, D-030 – D-033, D-035, D-037, D-038, D-043 – D-045.
+**Decisions:** D-003 – D-008, D-011, D-016, D-030 – D-033, D-035, D-037, D-038, D-043 – D-045,
+D-049.
 
 ### Phase 2 — Knowledge base, RAG and tools
 

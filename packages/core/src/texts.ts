@@ -85,11 +85,17 @@ export const stoppedText: Template = (lang, business) =>
     ? html`अब आपको ${business} से स्वचालित जवाब नहीं मिलेंगे। इन्हें फिर से चालू करने के लिए /start भेजें।`
     : html`You won't get automated replies from ${business} any more. Send /start to turn them back on.`;
 
-/** Milestone 1's stand-in for the AI reply: proves the round trip. Replaced in milestone 2. */
-export const acknowledgement: Template = (lang, business) =>
+/** When the AI can't answer (the provider is down, or its answer was unusable — §4.8). */
+export const aiUnavailable: Template = (lang, business) =>
   lang === 'hi'
-    ? html`धन्यवाद — आपका संदेश मिल गया। ${business} से कोई जल्द ही जवाब देगा।`
-    : html`Thanks — got your message. Someone from ${business} will reply soon.`;
+    ? html`धन्यवाद! ${business} की टीम जल्द ही यहाँ जवाब देगी।`
+    : html`Thanks! The ${business} team will reply here shortly.`;
+
+/** Voice notes, photos and files: the AI can't read them yet (D-028). */
+export const mediaFallback: Template = (lang) =>
+  lang === 'hi'
+    ? 'धन्यवाद! मैं अभी फ़ोटो, फ़ाइलें या वॉइस नोट नहीं देख सकता — कृपया अपना सवाल लिखकर भेजें।'
+    : "Thanks! I can't open photos, files or voice notes yet — please type your question.";
 
 export const privateChatsOnly = (botUsername: string) =>
   html`I only work in private chats. Message me directly: @${botUsername}`;

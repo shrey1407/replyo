@@ -14,7 +14,8 @@ const rendered = (lang: texts.Lang): [string, string][] => [
   ['handoffText', texts.handoffText(lang, business)],
   ['privacyText', texts.privacyText(lang, business, url)],
   ['stoppedText', texts.stoppedText(lang, business)],
-  ['acknowledgement', texts.acknowledgement(lang, business)],
+  ['aiUnavailable', texts.aiUnavailable(lang, business)],
+  ['mediaFallback', texts.mediaFallback(lang, business)],
   ['privateChatsOnly', texts.privateChatsOnly('asha_clinic_bot')],
 ];
 

@@ -1,4 +1,16 @@
+export {
+  AiTurnBusyError,
+  RetryableAiError,
+  runAiTurn,
+  type AiSettings,
+  type AiTurnDependencies,
+  type AiTurnJob,
+  type AiTurnResult,
+  type AiTurnRun,
+} from './ai/turn.js';
+export { redactSensitive, REDACTED } from './ai/redact.js';
 export { complianceIntent } from './compliance.js';
+export { hasConsent } from './consent.js';
 export {
   connectTelegramBot,
   TelegramConnectError,
@@ -16,6 +28,7 @@ export {
 } from './telegram/poller.js';
 export {
   processEvent,
+  type AiTurnRequest,
   type ProcessEventDependencies,
   type ProcessEventResult,
 } from './inbound/process-event.js';

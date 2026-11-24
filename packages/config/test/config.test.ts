@@ -46,6 +46,9 @@ const productionWorker = {
   ENCRYPTION_KEYS: realKey(),
   IDENTITY_HASH_PEPPER: 'a-real-pepper-from-secrets-manager-0123456789',
   PRIVACY_POLICY_URL: 'https://replyo.example/privacy',
+  LLM_PROVIDER: 'openai',
+  // Built at runtime so secret scanners never see a key-shaped literal in the repo.
+  LLM_API_KEY: ['sk', 'prod', 'k'.repeat(24)].join('-'),
 };
 
 const localMigrate = {
@@ -159,6 +162,25 @@ describe('production safety rules', () => {
       'PRIVACY_POLICY_URL',
       'TELEGRAM_TRANSPORT',
     ]);
+  });
+
+  it('refuses the mock AI and a plain-http AI endpoint in production', () => {
+    const problems = problemsOf(() =>
+      loadWorkerConfig({
+        ...productionWorker,
+        LLM_PROVIDER: 'mock',
+        LLM_BASE_URL: 'http://llm.internal/v1',
+      }),
+    );
+    expect(variablesIn(problems).sort()).toEqual(['LLM_BASE_URL', 'LLM_PROVIDER']);
+  });
+
+  it('needs an API key when the AI provider is OpenAI, anywhere', () => {
+    const problems = problemsOf(() =>
+      loadWorkerConfig({ ...localWorker, LLM_PROVIDER: 'openai', LLM_API_KEY: '' }),
+    );
+    expect(variablesIn(problems)).toEqual(['LLM_API_KEY']);
+    expect(loadWorkerConfig(localWorker).LLM_PROVIDER).toBe('mock'); // the keyless default
   });
 
   it('refuses dev bot tokens in production', () => {

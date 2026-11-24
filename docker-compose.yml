@@ -158,6 +158,13 @@ services:
       WORKER_HEALTH_PORT: '3001'
       <<: *telegram-env
       IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER:-replyo-dev-only-pepper-do-not-use-in-production}
+      # The AI: a free mock unless .env says otherwise (README: "Real AI replies").
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-gpt-5-mini}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-minimal}
+      AI_REPLY_DEBOUNCE_MS: ${AI_REPLY_DEBOUNCE_MS:-2500}
     depends_on:
       migrate:
         condition: service_completed_successfully

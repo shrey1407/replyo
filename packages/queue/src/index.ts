@@ -7,12 +7,19 @@ import { Redis } from 'ioredis';
  * in Redis.
  */
 
-export const QUEUE_NAMES = { events: 'events', outbound: 'outbound' } as const;
+export const QUEUE_NAMES = { events: 'events', ai: 'ai', outbound: 'outbound' } as const;
 export const QUEUE_PREFIX = 'replyo';
 
 export interface ProcessEventJob {
   tenantId: string;
   eventId: string;
+}
+
+/** One customer message waiting for the AI; the turn answers every unanswered one (D-007). */
+export interface AiReplyJob {
+  tenantId: string;
+  conversationId: string;
+  messageId: string;
 }
 
 export interface SendMessageJob {
@@ -23,6 +30,7 @@ export interface SendMessageJob {
 /** Deterministic job IDs: adding the same job twice is a no-op (D-005). */
 export const jobIds = {
   processEvent: (eventId: string) => `evt_${eventId}`,
+  aiReply: (conversationId: string, messageId: string) => `ai_${conversationId}_${messageId}`,
   sendMessage: (messageId: string) => `send_${messageId}`,
 };
 
@@ -30,6 +38,8 @@ const keep = { removeOnComplete: { age: 3_600 }, removeOnFail: { age: 7 * 24 * 3
 
 export const JOB_OPTIONS = {
   events: { attempts: 8, backoff: { type: 'exponential', delay: 2_000 }, ...keep },
+  // 'custom' → retryBackoffMs, which honours the LLM provider's Retry-After.
+  ai: { attempts: 3, backoff: { type: 'custom' }, ...keep },
   // 'custom' → sendBackoffMs below, which honours Telegram's retry_after.
   outbound: { attempts: 8, backoff: { type: 'custom' }, ...keep },
 } satisfies Record<keyof typeof QUEUE_NAMES, JobsOptions>;
@@ -55,6 +65,7 @@ export interface Queues {
   /** Redis key prefix. Workers read it from here, so producers and consumers always match. */
   readonly prefix: string;
   events: Queue<ProcessEventJob>;
+  ai: Queue<AiReplyJob>;
   outbound: Queue<SendMessageJob>;
   close(): Promise<void>;
 }
@@ -65,6 +76,11 @@ export function createQueues(connection: Redis, prefix = QUEUE_PREFIX): Queues {
     prefix,
     defaultJobOptions: JOB_OPTIONS.events,
   });
+  const ai = new Queue<AiReplyJob>(QUEUE_NAMES.ai, {
+    connection,
+    prefix,
+    defaultJobOptions: JOB_OPTIONS.ai,
+  });
   const outbound = new Queue<SendMessageJob>(QUEUE_NAMES.outbound, {
     connection,
     prefix,
@@ -73,15 +89,26 @@ export function createQueues(connection: Redis, prefix = QUEUE_PREFIX): Queues {
   return {
     prefix,
     events,
+    ai,
     outbound,
     close: async () => {
-      await Promise.all([events.close(), outbound.close()]);
+      await Promise.all([events.close(), ai.close(), outbound.close()]);
     },
   };
 }
 
 export const enqueueEvent = (queues: Pick<Queues, 'events'>, job: ProcessEventJob) =>
   queues.events.add('process-event', job, { jobId: jobIds.processEvent(job.eventId) });
+
+/**
+ * Trailing debounce (D-007): every message schedules its own turn after `delayMs`; only the
+ * newest unanswered message's turn goes on to answer, the others exit at once.
+ */
+export const enqueueAiReply = (queues: Pick<Queues, 'ai'>, job: AiReplyJob, delayMs: number) =>
+  queues.ai.add('ai-reply', job, {
+    jobId: jobIds.aiReply(job.conversationId, job.messageId),
+    delay: delayMs,
+  });
 
 export const enqueueSend = (queues: Pick<Queues, 'outbound'>, job: SendMessageJob) =>
   queues.outbound.add('send-message', job, { jobId: jobIds.sendMessage(job.messageId) });
@@ -91,6 +118,11 @@ export const enqueueSend = (queues: Pick<Queues, 'outbound'>, job: SendMessageJo
  * otherwise min(5 s × 2^attempt, 10 min) — both plus 0–20% jitter, so retries don't stampede.
  */
 export function sendBackoffMs(attemptsMade: number, err?: Error): number {
+  return retryBackoffMs(attemptsMade, err);
+}
+
+/** Shared retry delay: the server's own Retry-After when it sent one, else exponential. */
+export function retryBackoffMs(attemptsMade: number, err?: Error): number {
   const jitter = 1 + Math.random() * 0.2;
   const retryAfterMs = (err as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
   if (typeof retryAfterMs === 'number' && retryAfterMs > 0) {

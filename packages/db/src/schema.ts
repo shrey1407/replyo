@@ -139,6 +139,8 @@ export const conversations = pgTable('conversations', {
     .default('open'),
   lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
   lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+  aiLeaseOwner: text('ai_lease_owner'),
+  aiLeaseExpiresAt: timestamp('ai_lease_expires_at', { withTimezone: true }),
   ...timestamps,
 });
 
@@ -174,6 +176,8 @@ export const messages = pgTable('messages', {
   errorCode: text('error_code'),
   editedAt: timestamp('edited_at', { withTimezone: true }),
   sentAt: timestamp('sent_at', { withTimezone: true }),
+  aiState: text('ai_state', { enum: ['pending', 'answered', 'skipped', 'failed'] }),
+  providerSeq: bigint('provider_seq', { mode: 'number' }),
   ...timestamps,
 });
 
@@ -196,6 +200,27 @@ export const optOuts = pgTable('opt_outs', {
   optedOutAt: timestamp('opted_out_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** One model call: tokens, cost and latency — never message text (ARCHITECTURE §6). */
+export const llmRuns = pgTable('llm_runs', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  conversationId: uuid('conversation_id'),
+  purpose: text('purpose', { enum: ['reply'] }).notNull(),
+  provider: text('provider').notNull(),
+  model: text('model').notNull(),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  cachedInputTokens: integer('cached_input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  reasoningTokens: integer('reasoning_tokens').notNull().default(0),
+  costMicroUsd: bigint('cost_micro_usd', { mode: 'number' }),
+  latencyMs: integer('latency_ms').notNull(),
+  outcome: text('outcome', {
+    enum: ['replied', 'no_reply', 'handoff', 'discarded', 'error'],
+  }).notNull(),
+  errorCode: text('error_code'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Every table that belongs to a tenant. */
 export const tenantTables = {
   tenants,
@@ -208,4 +233,5 @@ export const tenantTables = {
   messages,
   pendingActions,
   optOuts,
+  llmRuns,
 };

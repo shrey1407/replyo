@@ -3,6 +3,7 @@ import { identityHash, randomToken, type Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { complianceIntent } from '../compliance.js';
+import { hasConsent } from '../consent.js';
 import { queueReply } from '../outbound/queue.js';
 import { telegramTokenContext } from '../telegram/connect.js';
 import * as texts from '../texts.js';
@@ -33,10 +34,18 @@ export interface ProcessEventDependencies {
   logger: Logger;
 }
 
+/** An AI turn to schedule after commit (debounced: ARCHITECTURE §4.3). */
+export interface AiTurnRequest {
+  conversationId: string;
+  messageId: string;
+}
+
 export interface ProcessEventResult {
   status: 'processed' | 'ignored' | 'already_done' | 'not_found';
   /** Outbound messages to put on the send queue (all `queued`). */
   sends: string[];
+  /** Customer messages waiting for the AI. */
+  aiTurns: AiTurnRequest[];
 }
 
 const BUTTON_DATA = /^v1:(consent|handoff):([A-Za-z0-9_-]{22,43})$/;
@@ -57,6 +66,7 @@ interface Context {
   retentionMonths: number;
   privacyUrl: string;
   sends: string[];
+  aiTurns: AiTurnRequest[];
   /** Best-effort Telegram calls made after commit (button acknowledgements, leaving groups). */
   afterCommit: ((api: telegram.TelegramApi) => Promise<void>)[];
 }
@@ -80,16 +90,22 @@ export async function processEvent(
       .from(webhookEvents)
       .where(eq(webhookEvents.id, eventId))
       .for('update');
-    if (!event) return { status: 'not_found', sends: [] };
+    if (!event) return { status: 'not_found', sends: [], aiTurns: [] };
     channelId = event.channelId;
 
     if (event.status !== 'received') {
-      // A retried job: re-queue whatever this event left queued (enqueueing is idempotent).
-      const queued = await tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.sourceEventId, eventId), eq(messages.status, 'queued')));
-      return { status: 'already_done', sends: queued.map((m) => m.id) };
+      // A retried job: re-queue whatever this event left waiting (enqueueing is idempotent).
+      const [queued, waiting] = await Promise.all([
+        tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(and(eq(messages.sourceEventId, eventId), eq(messages.status, 'queued'))),
+        tx
+          .select({ messageId: messages.id, conversationId: messages.conversationId })
+          .from(messages)
+          .where(and(eq(messages.sourceEventId, eventId), eq(messages.aiState, 'pending'))),
+      ]);
+      return { status: 'already_done', sends: queued.map((m) => m.id), aiTurns: waiting };
     }
 
     const [tenant] = await tx
@@ -105,6 +121,7 @@ export async function processEvent(
       retentionMonths: Number.isInteger(retention) && retention > 0 ? retention : 12,
       privacyUrl: deps.privacyUrl,
       sends: [],
+      aiTurns: [],
       afterCommit: [],
     };
 
@@ -117,7 +134,7 @@ export async function processEvent(
       .set({ status: handled ? 'processed' : 'ignored', processedAt: new Date() })
       .where(eq(webhookEvents.id, eventId));
     afterCommit = ctx.afterCommit;
-    return { status: handled ? 'processed' : 'ignored', sends: ctx.sends };
+    return { status: handled ? 'processed' : 'ignored', sends: ctx.sends, aiTurns: ctx.aiTurns };
   });
 
   if (afterCommit.length > 0) await runAfterCommit(deps, tenantId, channelId, afterCommit);
@@ -133,7 +150,7 @@ async function handle(ctx: Context, event: InboundEvent, deps: ProcessEventDepen
       return handleMessage(ctx, event, deps);
     case 'message_edited': {
       if (event.chat.kind !== 'private') return false;
-      // Shown as edited; no new reply (EC-N20, the debounce arrives in milestone 2).
+      // Shown as edited; no new reply (EC-N20). An edit before the AI answers is what the AI reads.
       const updated = await ctx.tx
         .update(messages)
         .set({ text: event.text ?? null, editedAt: event.editedAt })
@@ -226,7 +243,9 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       },
       providerMessageId: event.providerMessageId,
       providerTimestamp: event.sentAt,
+      providerSeq: event.sequence,
       status: 'received',
+      sourceEventId: ctx.eventId,
     })
     .onConflictDoNothing({
       target: [messages.tenantId, messages.channelId, messages.providerMessageId],
@@ -303,14 +322,16 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       await sendNotice(ctx, contact, lang, reply);
     return true;
   }
-  // Milestone 1's stand-in for the AI: proves the round trip.
-  await reply(texts.acknowledgement(lang, ctx.business), 'conversation');
+  // Voice notes, photos and files without text: the AI can't read them yet (D-028).
+  if (event.kind !== 'text' && !event.text?.trim()) {
+    await reply(texts.mediaFallback(lang, ctx.business), 'conversation');
+    return true;
+  }
+  // For the AI. Its job runs after a short pause, so a burst gets one reply (D-007).
+  await ctx.tx.update(messages).set({ aiState: 'pending' }).where(eq(messages.id, stored.id));
+  ctx.aiTurns.push({ conversationId: conversation.id, messageId: stored.id });
   return true;
 }
-
-const hasConsent = (contact: Contact) =>
-  contact.aiConsentAt !== null &&
-  (contact.consentNoticeVersion ?? 0) >= texts.CONSENT_NOTICE_VERSION;
 
 async function sendNotice(
   ctx: Context,

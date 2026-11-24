@@ -94,7 +94,7 @@ describe('first contact and consent (D-037)', () => {
         .sent()
         .slice(before)
         .map((s) => s.text),
-    ).toEqual([expect.stringContaining('got your message')]);
+    ).toEqual([expect.stringContaining('(mock AI)')]);
   });
 
   it('refuses forged, replayed or someone else’s buttons (EC-N34)', async () => {
@@ -208,7 +208,7 @@ describe('the edges of Telegram (ARCHITECTURE §18.5)', () => {
 
     expect((await contactOf(shop, zoya))?.blockedAt).toBeInstanceOf(Date);
     const [reply] = await shop.query((tx) =>
-      tx.select().from(schema.messages).where(eq(schema.messages.id, queued.sends[0]!)),
+      tx.select().from(schema.messages).where(eq(schema.messages.id, queued.ai[0]!.sends[0]!)),
     );
     expect(reply).toMatchObject({ status: 'cancelled', errorCode: 'blocked' });
 
@@ -226,7 +226,7 @@ describe('the edges of Telegram (ARCHITECTURE §18.5)', () => {
   it('ignores messages from other bots, which could loop with ours (EC-N18)', async () => {
     const bot = { userId: (personCounter += 1), isBot: true };
     const result = await shop.receive(textUpdate('hello fellow bot', bot));
-    expect(result).toEqual({ status: 'ignored', sends: [] });
+    expect(result).toEqual({ status: 'ignored', sends: [], aiTurns: [], ai: [] });
   });
 });
 

@@ -57,6 +57,7 @@ beforeAll(async () => {
   workers = startJobWorkers({
     connection,
     queues,
+    aiDebounceMs: 300,
     core: { ...h.deps, pacer: createRedisPacer(connection) },
     logger: createLogger({ service: 'worker-test', level: 'silent' }),
   });
@@ -71,16 +72,27 @@ afterAll(async () => {
   await h.close();
 });
 
-describe('the milestone-1 pipeline, through real queues', () => {
-  it('round trip: /start → notice, Agree → thanks, a question → a reply', async () => {
+describe('the Phase 1 pipeline, through real queues', () => {
+  it('round trip: /start → notice, Agree → thanks, a question → an AI reply', async () => {
     const person = await consentedPerson();
     await deliver(textUpdate('mera order kab aayega?', person));
-    await waitFor(
-      () => sentTo(person).some((s) => s.text.includes('got your message')) || undefined,
-      {
-        what: 'the reply',
-      },
-    );
+    await waitFor(() => sentTo(person).some((s) => s.text.includes('(mock AI)')) || undefined, {
+      what: 'the AI reply',
+    });
+  });
+
+  it('answers a burst of 4 quick messages with one combined reply (D-007)', async () => {
+    const person = await consentedPerson();
+    const before = h.llm.requests.length;
+    for (const text of ['hi', 'price?', 'the blue one', 'size XL']) {
+      await deliver(textUpdate(text, person));
+    }
+    await waitFor(() => sentTo(person).length === 3 || undefined, { what: 'the reply' });
+    await new Promise((resolve) => setTimeout(resolve, 1_500)); // time for any extra reply
+    expect(sentTo(person)).toHaveLength(3); // notice, thanks, one reply
+    const calls = h.llm.requests.slice(before);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.messages.at(-1)!.content).toBe('hi\nprice?\nthe blue one\nsize XL');
   });
 
   it('the same update delivered 5 times gets exactly 1 reply (EC-N01)', async () => {
@@ -114,8 +126,9 @@ describe('the milestone-1 pipeline, through real queues', () => {
 
   it('keeps at least a second between messages to the same chat (ARCHITECTURE §4.6)', async () => {
     const person = await consentedPerson();
-    await deliver(textUpdate('first', person));
-    await deliver(textUpdate('second', person));
+    // Commands answer at once (no AI pause), so the two replies leave back to back.
+    await deliver(textUpdate('/help', person));
+    await deliver(textUpdate('/privacy', person));
     await waitFor(() => sentTo(person).length === 4 || undefined, { what: 'both replies' });
     const [third, fourth] = h.telegram.fake
       .calls(shop.botId, 'sendMessage')

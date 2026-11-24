@@ -56,6 +56,8 @@ export interface TelegramApi {
   /** Stops the button's spinner; `text` shows as a small toast (e.g. "This button has expired"). */
   answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void>;
   leaveChat(chatId: string): Promise<void>;
+  /** "typing…" for up to 5 seconds, or until the next message (ARCHITECTURE §18.2). */
+  sendChatAction(chatId: string, threadId?: number): Promise<void>;
   setMyCommands(
     commands: readonly { command: string; description: string }[],
     languageCode?: string,
@@ -191,6 +193,14 @@ export function createTelegramClient({
 
     leaveChat: async (chatId) => {
       await call('leaveChat', { chat_id: chatId });
+    },
+
+    sendChatAction: async (chatId, threadId) => {
+      await call('sendChatAction', {
+        chat_id: chatId,
+        action: 'typing',
+        ...(threadId !== undefined ? { message_thread_id: threadId } : {}),
+      });
     },
 
     setMyCommands: async (commands, languageCode) => {

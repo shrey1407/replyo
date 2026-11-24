@@ -1,0 +1,139 @@
+import { z } from 'zod';
+import { LlmError } from './errors.js';
+import type { LlmProvider, LlmRequest, LlmResult } from './types.js';
+
+/**
+ * A small client for OpenAI's Chat Completions API with structured outputs. Plain fetch, no
+ * SDK: one endpoint, typed, easy to test (like our Telegram client, D-035). Chat Completions
+ * rather than the newer Responses API, because other providers speak it too (D-011) — e.g.
+ * DeepSeek, through LLM_BASE_URL.
+ *
+ * Checked against OpenAI's docs on 24 Nov 2026: reasoning models (the GPT-5 family) reject
+ * `temperature` and count hidden reasoning tokens inside `max_completion_tokens`.
+ */
+
+export interface OpenAiOptions {
+  apiKey: string;
+  /** Default https://api.openai.com/v1. */
+  baseUrl?: string;
+}
+
+const Usage = z.object({
+  prompt_tokens: z.number().int().nonnegative(),
+  completion_tokens: z.number().int().nonnegative(),
+  prompt_tokens_details: z.object({ cached_tokens: z.number().int().nonnegative() }).nullish(),
+  completion_tokens_details: z
+    .object({ reasoning_tokens: z.number().int().nonnegative() })
+    .nullish(),
+});
+
+const ChatCompletion = z.object({
+  model: z.string(),
+  choices: z
+    .array(
+      z.object({
+        finish_reason: z.string().nullish(),
+        message: z.object({
+          content: z.string().nullish(),
+          refusal: z.string().nullish(),
+        }),
+      }),
+    )
+    .min(1),
+  usage: Usage.nullish(),
+});
+
+const ErrorBody = z.object({
+  error: z.object({ code: z.string().nullish(), type: z.string().nullish() }).nullish(),
+});
+
+/** Seconds or milliseconds, whichever header the server sent. */
+function retryAfterMs(headers: Headers): number | undefined {
+  const ms = Number(headers.get('retry-after-ms'));
+  if (Number.isFinite(ms) && ms > 0) return ms;
+  const seconds = Number(headers.get('retry-after'));
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
+}
+
+async function errorFor(res: Response): Promise<LlmError> {
+  const body = ErrorBody.safeParse(await res.json().catch(() => ({})));
+  const code = body.success ? (body.data.error?.code ?? body.data.error?.type ?? '') : '';
+  const label = `LLM provider answered HTTP ${res.status}${code ? ` (${code})` : ''}`;
+  if (res.status === 401 || res.status === 403) return new LlmError('auth', label, res.status);
+  if (res.status === 429) {
+    // "insufficient_quota" also arrives as 429, but waiting won't fix an empty account.
+    if (code === 'insufficient_quota') return new LlmError('quota', label, res.status);
+    return new LlmError('rate_limited', label, res.status, retryAfterMs(res.headers));
+  }
+  if (res.status >= 500)
+    return new LlmError('server', label, res.status, retryAfterMs(res.headers));
+  return new LlmError('bad_request', label, res.status);
+}
+
+export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
+  const endpoint = `${(options.baseUrl ?? 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
+
+  return {
+    name: 'openai',
+    async complete(request: LlmRequest): Promise<LlmResult> {
+      const started = Date.now();
+      const body = {
+        model: request.model,
+        messages: [{ role: 'system', content: request.system }, ...request.messages],
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: request.output.name, strict: true, schema: request.output.schema },
+        },
+        max_completion_tokens: request.maxOutputTokens,
+        ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
+      };
+
+      let res: Response;
+      try {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${options.apiKey}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(request.timeoutMs),
+        });
+      } catch (err) {
+        const name = (err as { name?: string }).name;
+        if (name === 'TimeoutError' || name === 'AbortError') {
+          throw new LlmError('timeout', `LLM call timed out after ${request.timeoutMs} ms`);
+        }
+        throw new LlmError('network', 'could not reach the LLM provider');
+      }
+      if (!res.ok) throw await errorFor(res);
+
+      const parsed = ChatCompletion.safeParse(await res.json().catch(() => undefined));
+      if (!parsed.success) throw new LlmError('invalid_output', 'unexpected response shape');
+      const choice = parsed.data.choices[0]!;
+      if (choice.message.refusal) throw new LlmError('refused', 'the model refused to answer');
+      if (choice.finish_reason === 'length') {
+        throw new LlmError('invalid_output', 'the reply was cut off (max tokens)');
+      }
+      let json: unknown;
+      try {
+        json = JSON.parse(choice.message.content ?? '');
+      } catch {
+        throw new LlmError('invalid_output', 'the reply was not valid JSON');
+      }
+
+      const usage = parsed.data.usage;
+      return {
+        json,
+        model: parsed.data.model,
+        latencyMs: Date.now() - started,
+        usage: {
+          inputTokens: usage?.prompt_tokens ?? 0,
+          cachedInputTokens: usage?.prompt_tokens_details?.cached_tokens ?? 0,
+          outputTokens: usage?.completion_tokens ?? 0,
+          reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
+        },
+      };
+    },
+  };
+}

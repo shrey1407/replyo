@@ -4,6 +4,7 @@ import { CHANNEL_TYPES } from '@replyo/channels';
 import { loadOrExit, loadWorkerConfig } from '@replyo/config';
 import { startTelegramPolling, type TelegramPoller } from '@replyo/core';
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
+import { createOpenAiProvider, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
 import {
   assertAppRoleSafe,
   createDb,
@@ -64,6 +65,14 @@ shutdown.register({ name: 'redis', close: async () => void (await redis.quit()) 
 const queues = createQueues(redis);
 shutdown.register({ name: 'queues', close: () => queues.close() });
 
+// The AI (D-011). The breaker stops hammering a provider that is down (ARCHITECTURE §4.8).
+const llm =
+  config.LLM_PROVIDER === 'openai'
+    ? withCircuitBreaker(
+        createOpenAiProvider({ apiKey: config.LLM_API_KEY!, baseUrl: config.LLM_BASE_URL }),
+      )
+    : new MockLlmProvider();
+
 const core = {
   db,
   keyring,
@@ -71,9 +80,22 @@ const core = {
   pepper: config.IDENTITY_HASH_PEPPER,
   privacyUrl: config.PRIVACY_POLICY_URL,
   pacer: createRedisPacer(redis),
+  llm,
+  ai: {
+    model: config.LLM_MODEL_ANSWER,
+    reasoningEffort: config.LLM_REASONING_EFFORT,
+    maxOutputTokens: config.LLM_MAX_OUTPUT_TOKENS,
+    timeoutMs: config.LLM_TIMEOUT_MS,
+  },
   logger,
 };
-const workers = startJobWorkers({ connection: redis, queues, core, logger });
+const workers = startJobWorkers({
+  connection: redis,
+  queues,
+  core,
+  aiDebounceMs: config.AI_REPLY_DEBOUNCE_MS,
+  logger,
+});
 shutdown.register({ name: 'job workers', close: () => workers.close() });
 
 let poller: TelegramPoller | undefined;
@@ -124,6 +146,8 @@ healthServer.listen(config.WORKER_HEALTH_PORT, '127.0.0.1', () => {
       schema_version: schemaVersion,
       channels: CHANNEL_TYPES,
       telegram_transport: config.TELEGRAM_TRANSPORT,
+      // Which AI answers — never the key.
+      llm: { provider: llm.name, model: config.LLM_MODEL_ANSWER },
     },
     'worker ready',
   );

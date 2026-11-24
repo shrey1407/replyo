@@ -1,0 +1,40 @@
+import type { LlmUsage } from './types.js';
+
+/**
+ * US dollars per million tokens. Checked 24 Nov 2026 against public price trackers; confirm at
+ * https://openai.com/api/pricing before relying on a figure. Where the cached-input price
+ * wasn't published, it is the full input price (it never undercounts). Phase 4 moves prices
+ * into a dated `llm_prices` table.
+ */
+const PRICES: Record<string, { input: number; cachedInput: number; output: number }> = {
+  'gpt-5-mini': { input: 0.25, cachedInput: 0.025, output: 2.0 },
+  'gpt-5-nano': { input: 0.05, cachedInput: 0.005, output: 0.4 },
+  'gpt-5.4-mini': { input: 0.75, cachedInput: 0.75, output: 4.5 },
+  'gpt-5.4-nano': { input: 0.2, cachedInput: 0.2, output: 1.25 },
+};
+
+/** "gpt-5-mini-2025-08-07" → "gpt-5-mini": snapshots cost the same as their family. */
+function priceFor(model: string) {
+  const name = model.replace(/^mock\//, '');
+  if (PRICES[name]) return PRICES[name];
+  const family = Object.keys(PRICES)
+    .filter((key) => name.startsWith(`${key}-`))
+    .sort((a, b) => b.length - a.length)[0];
+  return family ? PRICES[family] : undefined;
+}
+
+/**
+ * Cost in millionths of a dollar (integers, D-021: money is never a float in the database).
+ * Reasoning tokens are billed as output tokens and already counted in `outputTokens`.
+ * `undefined` for a model we have no price for.
+ */
+export function costMicroUsd(model: string, usage: LlmUsage): number | undefined {
+  const price = priceFor(model);
+  if (!price) return undefined;
+  const uncached = Math.max(0, usage.inputTokens - usage.cachedInputTokens);
+  return Math.round(
+    uncached * price.input +
+      usage.cachedInputTokens * price.cachedInput +
+      usage.outputTokens * price.output,
+  );
+}

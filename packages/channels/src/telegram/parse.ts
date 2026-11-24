@@ -141,6 +141,7 @@ export function parseTelegramUpdate(payload: unknown): InboundEvent[] {
         sender: toSender(m.from),
         providerMessageId: providerId(m),
         sentAt: new Date(m.date * 1000),
+        sequence: m.message_id,
         kind: kindOf(m),
         text: m.text ?? m.caption ?? m.sticker?.emoji,
         command: commandOf(m),

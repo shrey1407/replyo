@@ -60,6 +60,7 @@
 | [D-046](#d-046--open-source-under-the-mit-license) | Open source, MIT license | All |
 | [D-047](#d-047--a-chat-widget-for-businesses-own-websites-and-apps-the-third-channel) | Website and app chat widget: the third channel | 3 |
 | [D-048](#d-048--plugins-instead-of-forks-and-a-built-in-your-own-api-order-connector) | Plugins, not forks; "your own API" connector | 2 |
+| [D-049](#d-049--the-ai-answers-in-a-fixed-structure-and-code-decides-what-happens) | The AI answers in a fixed structure; code decides | 1 |
 
 ---
 
@@ -164,6 +165,10 @@
 - **Why:** One coherent reply per burst, fewer billable messages, never two writers per chat. The
   lease frees itself if a worker dies, and it's visible and debuggable in the database.
 - **Trade-off:** +2.5 s latency; a few extra database writes.
+- **As built (milestone 2):** two kinds of order matter. Events are processed in parallel, so
+  a burst can arrive out of order. *Arrival* order decides which job answers (the latest
+  arrival's job runs last). *Written* order, from Telegram's message numbers, is what the model
+  reads, so "the blue one" comes before "size XL".
 - **Say it like this:** "Trailing-edge debounce plus a lease: one reply per burst, never two
   writers per chat."
 
@@ -951,3 +956,25 @@ for a paid hosted service were dropped.*
   versioned and changed rarely.
 - **Say it like this:** "You extend Replyo with plugins, not forks, and the core enforces the
   identity checks for every tool, including yours."
+
+### D-049 · The AI answers in a fixed structure, and code decides what happens
+**Phase 1 · Accepted** · *Made while building milestone 2.*
+
+- **Problem:** A model that answers in free text leaves everything else to guesswork. Did it
+  mean to hand over to a person? Is "ok" worth a reply? Was the answer cut off? Every guess is a
+  bug, and some cost money (on WhatsApp every reply is billed).
+- **Options:** (a) free text, plus keyword checks on the output; (b) function calling for the
+  decisions; (c) strict structured output: a JSON schema the model must fill in.
+- **Decision:** (c). Every answer is `{ reply, no_reply, needs_human }`, enforced by the
+  provider's strict mode and checked again with zod:
+  - `no_reply` → nothing is sent ("ok 👍" isn't worth a billable message);
+  - `needs_human` → the chat switches to a person, with our own fixed handover text;
+  - anything else that's malformed or empty → the polite fallback, never a half-answer.
+  The model writes words; code decides whether, what and how to send. Phase 2's tools come on
+  top of this (D-012, D-015).
+- **Why:** the decision points are explicit, testable without a model (the mock fills in the
+  same structure), and can't be talked out of by a customer.
+- **Trade-off:** a few extra output tokens per reply, and a schema to keep in step with the
+  prompt.
+- **Say it like this:** "The model fills in a form — reply, no reply, or hand over — and code
+  acts on it; nothing is inferred from free text."

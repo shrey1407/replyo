@@ -391,6 +391,16 @@ flowchart TD
 9. **Check before send** (§4.3), then in one transaction: save the reply, enqueue the send, and
    write an `llm_runs` record (tokens, cost, latency, chunk IDs, tools used — no message text).
 
+**As built in Phase 1 (milestone 2).** Steps 1–3, 5 (the "no reply" path), 8 and 9 are in place.
+Understand, search and tools (4, 6, 7) arrive in Phase 2, so for now one model call answers from
+the business profile alone:
+- the answer is strict structured output: `reply`, `no_reply`, `needs_human` (D-049);
+- it goes through OpenAI's Chat Completions API with a plain `fetch` client, `gpt-5-mini` with
+  minimal reasoning by default, and a per-process circuit breaker (§4.8);
+- "typing…" repeats every 4 s while the model works;
+- a burst is shown to the model in the order the customer wrote it (`messages.provider_seq`,
+  Telegram's `message_id`), while arrival order decides which job answers (§4.3).
+
 ### Prompt layout (earlier sections win)
 
 1. **Platform rules** (fixed by Replyo): you are {business}'s assistant on {WhatsApp |
@@ -577,7 +587,7 @@ Timestamps are `timestamptz` in UTC and shown in the business's timezone.
 | `imported_orders` | Orders from CSV | `order_number`, `phone_e164`, `status`, `tracking_url`, `eta` — never embedded |
 | `integrations` | Order sources: Shopify, or the business's own API (D-048) | `kind` (shopify / http), `shop_domain` or `endpoint_url`, `secret_ciphertext` + `key_version`, `scopes`, `status`, `last_error` |
 | `web_widgets` | Web details of a channel (D-047) | `channel_id`, `public_key` (in the snippet; not a secret), `allowed_origins`, `identity_secret_ciphertext` + `key_version` (signs logged-in customers), `theme`, `greeting` |
-| `llm_runs` | Every AI call (no message text) | `purpose`, `model`, token counts, `cost_micro_usd`, `cost_paise`, `latency_ms`, `outcome`, `confidence`, chunk IDs, tools used |
+| `llm_runs` | Every AI call (no message text) | `purpose`, `provider`, `model`, token counts (input, cached input, output, reasoning), `cost_micro_usd`, `latency_ms`, `outcome` (replied / no_reply / handoff / discarded / error), `error_code`; from Phase 2: `cost_paise`, `confidence`, chunk IDs, tools used |
 | `knowledge_gaps` | What the AI couldn't answer | Masked question, `query_en`, embedding, `occurrences`, `status`, `faq_id` |
 | `wa_billing_events` | Delivered, priced WhatsApp messages | `category`, `pricing_type`, `subtype`, `billable`, `market`, `rate_paise`, `day` |
 | `analytics_daily` | Rollups per tenant, per day, per channel | Counts, response-time percentiles, costs — no personal data |
@@ -706,9 +716,12 @@ secrets live in AWS Secrets Manager.
 | `TELEGRAM_TRANSPORT` | `polling` locally, `webhook` elsewhere | Polling is refused when `NODE_ENV=production` (§18.4) |
 | `DEV_TELEGRAM_BOT_TOKENS` | *(secret)* | Dev seed only: your dev bots, comma-separated (first → Demo Store, second → Demo Clinic). Needs `TELEGRAM_API_BASE_URL=https://api.telegram.org`. Only the one-off migrate container sees them; refused in production |
 | `PRIVACY_POLICY_URL` | `http://localhost:5173/privacy` | Linked from the first-contact notice and `/privacy` (D-037); https in production |
-| `LLM_PROVIDER` | `openai` | `openai` / `deepseek` / `mock` |
-| `LLM_API_KEY` | *(secret)* | |
-| `LLM_MODEL_UNDERSTAND`, `LLM_MODEL_ANSWER` | | Chosen on current price and quality at Phase 1 |
+| `LLM_PROVIDER` | `mock` locally | `openai` (any OpenAI-compatible API, DeepSeek included) or `mock` (free, no key; refused in production) |
+| `LLM_API_KEY` | *(secret)* | Required for `openai`. Set it with `bash scripts/set-llm-key.sh` (hidden input) |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | https in production |
+| `LLM_MODEL_ANSWER` | `gpt-5-mini` | Chosen 24 Nov 2026 on price and quality; `LLM_MODEL_UNDERSTAND` arrives with the understand step (Phase 2) |
+| `LLM_REASONING_EFFORT` | `minimal` | Reasoning models only (newer GPT-5.x use `none`); empty for models that don't reason |
+| `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS` | `2000`, `20000` | The token limit includes hidden reasoning tokens |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `text-embedding-3-small`, `1536` | |
 | `ENCRYPTION_KEYS` / `KMS_KEY_ID` | *(secret)* | Master keys for tenant tokens (D-044): `<version>:<base64 of 32 bytes>`, comma-separated while rotating; AWS KMS in production (Phase 6). The public dev key is refused in production |
 | `IDENTITY_HASH_PEPPER` | *(secret)* | Keyed hashes of customer identities (Telegram user IDs, phone numbers) in opt-out and erasure records; 32+ characters. The public dev value is refused in production |

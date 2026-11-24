@@ -142,6 +142,24 @@ export const privacySection = z.object({
   PRIVACY_POLICY_URL: httpUrl(),
 });
 
+/**
+ * The AI (D-011). `mock` answers without a key — the default locally, refused in production.
+ * Any OpenAI-compatible API works through LLM_BASE_URL.
+ */
+export const llmSection = z.object({
+  LLM_PROVIDER: z.enum(['openai', 'mock']).default('mock'),
+  LLM_API_KEY: optional(required()),
+  LLM_BASE_URL: httpUrl().default('https://api.openai.com/v1'),
+  LLM_MODEL_ANSWER: required().default('gpt-5-mini'),
+  /** For reasoning models only; leave empty for models that reject it. */
+  LLM_REASONING_EFFORT: optional(z.enum(['none', 'minimal', 'low', 'medium', 'high'])),
+  /** Includes a reasoning model's hidden reasoning tokens. */
+  LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(200).max(32_000).default(2_000),
+  LLM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
+  /** The pause that turns a burst of messages into one reply (D-007): 0–10 s. */
+  AI_REPLY_DEBOUNCE_MS: z.coerce.number().int().min(0).max(10_000).default(2_500),
+});
+
 export const workerSection = z.object({
   WORKER_HEALTH_PORT: port(3001),
 });
@@ -177,6 +195,9 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
 
     const production = env.NODE_ENV === 'production';
     const deployed = env.APP_ENV === 'staging' || env.APP_ENV === 'production';
+    if (env.LLM_PROVIDER === 'openai' && !env.LLM_API_KEY) {
+      fail('LLM_API_KEY', 'is required when LLM_PROVIDER is openai');
+    }
     if (deployed && !production) {
       fail('NODE_ENV', 'must be "production" when APP_ENV is staging or production');
     }
@@ -225,6 +246,12 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
       !env.PRIVACY_POLICY_URL.startsWith('https://')
     ) {
       fail('PRIVACY_POLICY_URL', 'must be https in production');
+    }
+    if (env.LLM_PROVIDER === 'mock') {
+      fail('LLM_PROVIDER', 'mock is for development and tests; use openai');
+    }
+    if (typeof env.LLM_BASE_URL === 'string' && !env.LLM_BASE_URL.startsWith('https://')) {
+      fail('LLM_BASE_URL', 'must be https in production');
     }
   });
 }
