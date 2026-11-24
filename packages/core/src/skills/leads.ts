@@ -8,6 +8,9 @@ import { defineCoreTool, type ToolChat } from './tool.js';
 
 const { channels, conversations, leads, messages, notifications, skillSettings } = schema;
 
+/** A reply counts as seen once the app accepted it. */
+const DELIVERED = ['sent', 'delivered', 'read'] as const;
+
 /**
  * Lead capture (PLAN Phase 5, D-087): when someone is interested, the bot asks for their name
  * and phone — once per chat, under a fixed consent line saying how the details will be used —
@@ -39,6 +42,16 @@ export function contactDetailsIn(texts: string[]): { phone?: string; email?: str
     }
   }
   return { ...(phone ? { phone } : {}), ...(email ? { email } : {}) };
+}
+
+/** Each word of the name is in what they wrote: the AI can't save a name it made up. */
+export function nameTheyWrote(name: string, written: string[]): boolean {
+  const said = written.join(' ').toLowerCase();
+  const words = name
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  return words.length > 0 && words.every((word) => said.includes(word));
 }
 
 /** What the person wrote in this chat since `since`, oldest first. */
@@ -76,8 +89,37 @@ async function answeredSince(tx: TenantTx, conversationId: string, since: Date) 
 export type CaptureStep = 'ask' | 'save' | 'declined';
 
 export type CaptureResult =
-  | { status: 'asking' | 'already_asked' | 'waiting' | 'declined' | 'already_saved' | 'saved' }
+  | { status: 'already_asked' | 'waiting' | 'declined' | 'already_saved' | 'saved' }
+  /** Not asked yet: the turn shows the consent line, and records the ask with it. */
+  | { status: 'asking'; interest?: string }
   | { status: 'invalid'; details: string };
+
+/** Records an ask with the reply that carries the consent line (the turn, same transaction). */
+export async function recordLeadAsk(
+  tx: TenantTx,
+  input: {
+    tenantId: string;
+    botId: string;
+    conversationId: string;
+    contactId: string;
+    consentMessageId: string;
+    interest?: string;
+  },
+): Promise<void> {
+  await tx
+    .insert(leads)
+    .values({
+      tenantId: input.tenantId,
+      botId: input.botId,
+      conversationId: input.conversationId,
+      contactId: input.contactId,
+      status: 'asked',
+      consentVersion: texts.LEAD_CONSENT_VERSION,
+      consentMessageId: input.consentMessageId,
+      ...(input.interest ? { interest: input.interest } : {}),
+    })
+    .onConflictDoNothing();
+}
 
 /** The whole lead flow, for one chat: ask once, then save with consent, or note a no. */
 export async function captureLead(
@@ -90,7 +132,7 @@ export async function captureLead(
     interest?: string;
     name?: string;
   },
-): Promise<CaptureResult & { asked?: boolean }> {
+): Promise<CaptureResult> {
   return withTenant(db, input.tenantId, async (tx) => {
     const { chat } = input;
     const [existing] = await tx
@@ -119,26 +161,32 @@ export async function captureLead(
       return { status: 'declined' };
     }
 
-    if (!existing) {
-      // Asking — or saving before the consent line was ever shown: show it first, always.
-      await tx.insert(leads).values({
-        tenantId: input.tenantId,
-        botId: input.botId,
-        conversationId: chat.conversationId,
-        contactId: chat.contactId,
-        status: 'asked',
-        consentVersion: texts.LEAD_CONSENT_VERSION,
-        ...(interest ? { interest } : {}),
-      });
-      return { status: 'asking', asked: true };
-    }
+    // Asking — or saving before the consent line was ever shown: show it first, always. The
+    // turn records the ask with the message that carries the line.
+    if (!existing) return { status: 'asking', ...(interest ? { interest } : {}) };
     if (input.step === 'ask') return { status: 'already_asked' };
 
-    // Saving: the person must have answered after seeing the consent line.
+    // Saving: the consent line reached them, and they answered after it.
+    const [line] = existing.consentMessageId
+      ? await tx
+          .select({ status: messages.status })
+          .from(messages)
+          .where(eq(messages.id, existing.consentMessageId))
+      : [];
+    if (!line || !(DELIVERED as readonly string[]).includes(line.status)) {
+      return { status: 'waiting' };
+    }
     if (!(await answeredSince(tx, chat.conversationId, existing.askedAt))) {
       return { status: 'waiting' };
     }
-    const typed = contactDetailsIn(await writtenSince(tx, chat.conversationId, existing.askedAt));
+    // Their own words in this chat (the last day: details given just before the line count once
+    // they've answered it), or what the channel verified.
+    const written = await writtenSince(
+      tx,
+      chat.conversationId,
+      new Date(Math.min(existing.askedAt.getTime(), Date.now() - 86_400_000)),
+    );
+    const typed = contactDetailsIn(written);
     const phone = typed.phone ?? chat.identity.phoneE164;
     const email = typed.email ?? chat.identity.email;
     if (!phone && !email) {
@@ -148,9 +196,10 @@ export async function captureLead(
           'No phone number or email in their messages. Ask them to check it (an Indian mobile has 10 digits). Do not ask for consent again.',
       };
     }
-    const name = input.name
-      ? maskString(input.name).replace(/\s+/g, ' ').trim().slice(0, 120)
-      : undefined;
+    const name =
+      input.name && nameTheyWrote(input.name, written)
+        ? maskString(input.name).replace(/\s+/g, ' ').trim().slice(0, 120)
+        : undefined;
     const [saved] = await tx
       .update(leads)
       .set({
@@ -220,7 +269,9 @@ export const captureLeadTool = defineCoreTool({
       ...(input.interest ? { interest: input.interest } : {}),
       ...(input.name ? { name: input.name } : {}),
     });
-    if (result.asked) ctx.effects.leadConsent = true;
+    if (result.status === 'asking') {
+      ctx.effects.leadConsent = result.interest ? { interest: result.interest } : {};
+    }
     return 'details' in result
       ? { status: result.status, details: result.details }
       : { status: result.status, details: STATUS_NOTE[result.status] };

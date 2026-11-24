@@ -443,7 +443,7 @@ async function answerWithTools(
           });
           continue;
         }
-        const run = await session.run(toolCall);
+        const run = await session.run(toolCall, deadline);
         if (run.outcome === 'invalid') invalidCalls += 1;
         toolResults.push(run.content);
         messages.push({ role: 'tool', toolCallId: toolCall.id, content: run.content });

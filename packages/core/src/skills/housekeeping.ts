@@ -1,7 +1,7 @@
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { costMicroUsd, NO_USAGE, type LlmProvider, type OutputSchema } from '@replyo/llm';
 import { maskString } from '@replyo/observability';
-import { and, desc, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { z } from 'zod';
 import type { AiSettings } from '../ai/answer.js';
@@ -328,11 +328,19 @@ async function render(
 
 async function deliver(deps: HousekeepingDependencies, tenantId: string, notificationId: string) {
   const prepared = await withTenant(deps.db, tenantId, async (tx) => {
+    // Take a 2-minute lease: another run (another worker, a slow mail server) skips it.
     const [notification] = await tx
-      .select()
-      .from(notifications)
-      .where(eq(notifications.id, notificationId));
-    if (!notification || notification.status !== 'pending') return undefined;
+      .update(notifications)
+      .set({ lockedUntil: sql`now() + interval '2 minutes'` })
+      .where(
+        and(
+          eq(notifications.id, notificationId),
+          eq(notifications.status, 'pending'),
+          or(isNull(notifications.lockedUntil), lt(notifications.lockedUntil, sql`now()`)),
+        ),
+      )
+      .returning();
+    if (!notification) return undefined;
     const settings = await getSkillSettings(tx, notification.botId);
     return { notification, to: settings.alertEmail, email: await render(tx, notification) };
   });
@@ -361,6 +369,8 @@ async function deliver(deps: HousekeepingDependencies, tenantId: string, notific
     await finish({
       attempts,
       lastError: 'the mail server refused or could not be reached',
+      // Back off: a minute more for every failed try.
+      lockedUntil: new Date(Date.now() + attempts * 60_000),
       ...(attempts >= EMAIL_ATTEMPTS ? { status: 'failed' as const } : {}),
     });
     return false;

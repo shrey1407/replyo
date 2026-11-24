@@ -186,6 +186,8 @@ export const leads = pgTable('leads', {
   phoneE164: text('phone_e164'),
   email: text('email'),
   consentVersion: integer('consent_version').notNull(),
+  /** The reply that carried the consent line: an ask exists only if its line went out. */
+  consentMessageId: uuid('consent_message_id'),
   askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
   consentedAt: timestamp('consented_at', { withTimezone: true }),
   ...timestamps,
@@ -202,6 +204,7 @@ export const notifications = pgTable('notifications', {
     .notNull()
     .default('pending'),
   attempts: integer('attempts').notNull().default(0),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
   lastError: text('last_error'),
   sentAt: timestamp('sent_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

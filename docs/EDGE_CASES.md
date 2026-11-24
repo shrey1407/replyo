@@ -21,20 +21,20 @@
 | C. Conversation flow and timing | 13 |
 | D. AI behaviour | 29 |
 | E. Knowledge-base ingestion | 19 |
-| F. Tools (orders, hours, products, tickets) | 18 |
-| G. Handoff and inbox | 19 |
+| F. Tools (orders, hours, products, tickets) | 19 |
+| G. Handoff and inbox | 20 |
 | H. Sending and WhatsApp rules | 11 |
 | I. Multi-tenancy and accounts | 17 |
 | J. Privacy (DPDP) | 14 |
 | K. Analytics and cost | 10 |
 | L. Infrastructure failures | 15 |
 | M. Onboarding and billing | 11 |
-| N. Telegram | 41 |
+| N. Telegram | 42 |
 | O. Both apps (multi-channel) | 10 |
 | P. Web chat: the bubble and link pages | 13 |
-| Q. Bots and bot types | 14 |
+| Q. Bots and bot types | 15 |
 | R. Chat API and developer kit | 12 |
-| **Total** | **303** |
+| **Total** | **307** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -181,6 +181,7 @@
 | EC-F84 | An order CSV exported from Shopify (one row per item; phones as "+91 98765 43210") | Rows of one order merged; phones normalised; bad rows reported by row number | 5 | Auto |
 | EC-F85 | A customer misspells a product ("kurtha") or types a SKU | Near spellings match (pg_trgm); an exact SKU comes first | 5 | Auto |
 | EC-F86 | A Dev Dashboard app's 24-hour Shopify token runs out or is revoked early | A new one is fetched a minute before expiry, and once more after a 401 | 5 | Auto |
+| EC-F87 | A gift is shipped to someone else's phone | That phone's owner can see the order's status, like on a courier's tracking page; never the address or the buyer's details | 5 | Auto |
 
 ## G. Handoff and inbox
 
@@ -205,6 +206,7 @@
 | EC-G81 | An agent answers before 15 minutes | No email: an agent's message ends the wait | 5 | Auto |
 | EC-G82 | The daily AI budget is used up when a chat is handed over | No AI summary ("read the chat"); the handover itself costs nothing | 5 | Auto |
 | EC-G83 | The mail server refuses the owner's email | Retried by the minute job, 5 tries, then marked failed; the reason in the log, never the address or content | 5 | Auto |
+| EC-G84 | Two runs of the minute job overlap (two workers, a slow mail server) | Each email is leased to one sender first: sent once | 5 | Auto |
 
 ## H. Sending and WhatsApp rules
 
@@ -346,6 +348,7 @@
 | EC-N26 | Verified phone is old, or the order used another number | Asked again after 90 days; a mismatch gets the same "couldn't find it" + a human | 5 | Auto |
 | EC-N80 | The customer shares their phone while a person is handling the chat | The phone is recorded (it's verified); no automated reply | 5 | Auto |
 | EC-N81 | The customer types their phone number instead of tapping the button | It never counts: the fixed message with the button comes again | 5 | Auto |
+| EC-N82 | A number moves to a new Telegram account (recycled), and the new owner shares it | It comes off the old contact at once; the old account can no longer see that number's orders | 5 | Auto |
 | EC-N27 | AI text contains `<`, `>` or `&` ("under ₹500 & free delivery") | Escaped before sending | 1 | Auto |
 | EC-N28 | Telegram rejects our formatting ("can't parse entities") | Resent once as plain text; bug alert | 1 | Auto |
 | EC-N29 | Flood control (`429` with `retry_after`) | Wait exactly that long; the bot's other sends pause too | 1 | Auto |
@@ -416,6 +419,7 @@ Accounts with many bots, and the four bot types (D-050, D-051).
 | EC-Q81 | The number given isn't a phone number ("12345") | Not saved; the AI asks them to check it, without asking for consent again | 5 | Auto |
 | EC-Q82 | They say no | Recorded as declined; never asked again in that chat | 5 | Auto |
 | EC-Q83 | On WhatsApp, "yes, call me" without typing a number | The number WhatsApp verified is used | 5 | Auto |
+| EC-Q84 | The turn that asks for a lead ends in a handoff, or its message hasn't gone out yet | No ask is recorded without its message; details count only once the consent line was sent | 5 | Auto |
 
 ## R. Chat API and developer kit
 

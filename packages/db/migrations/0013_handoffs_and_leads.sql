@@ -51,8 +51,11 @@ CREATE TABLE leads (
   name             text CHECK (length(name) BETWEEN 1 AND 120),
   phone_e164       text CHECK (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
   email            text CHECK (length(email) BETWEEN 3 AND 254),
-  -- The consent line's version, as shown; and when they agreed by giving their details.
+  -- The consent line's version, as shown; the message that carried it (written in the same
+  -- transaction, so an ask exists only if its line went out); and when they agreed by giving
+  -- their details.
   consent_version  integer NOT NULL CHECK (consent_version > 0),
+  consent_message_id uuid,
   asked_at         timestamptz NOT NULL DEFAULT now(),
   consented_at     timestamptz,
   created_at       timestamptz NOT NULL DEFAULT now(),
@@ -66,7 +69,8 @@ CREATE TABLE leads (
   FOREIGN KEY (tenant_id, contact_id) REFERENCES contacts (tenant_id, id) ON DELETE CASCADE,
   CHECK ((status = 'saved') = (consented_at IS NOT NULL)),
   CHECK (status <> 'saved' OR phone_e164 IS NOT NULL OR email IS NOT NULL),
-  CHECK (status = 'saved' OR (name IS NULL AND phone_e164 IS NULL AND email IS NULL))
+  CHECK (status = 'saved' OR (name IS NULL AND phone_e164 IS NULL AND email IS NULL)),
+  CHECK (status = 'declined' OR consent_message_id IS NOT NULL)
 );
 
 CREATE INDEX leads_bot_idx ON leads (tenant_id, bot_id, consented_at DESC) WHERE status = 'saved';
@@ -85,6 +89,9 @@ CREATE TABLE notifications (
   subject_id  uuid NOT NULL,
   status      text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed')),
   attempts    integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  -- A sender holds it until then: two overlapping runs never send one email twice. After a
+  -- failure it's the backoff before the next try.
+  locked_until timestamptz,
   last_error  text CHECK (length(last_error) <= 200),
   sent_at     timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now(),
@@ -134,7 +141,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   UNION ALL
   (SELECT 'email'::text, n.tenant_id, n.id
      FROM notifications n
-    WHERE n.status = 'pending'
+    WHERE n.status = 'pending' AND (n.locked_until IS NULL OR n.locked_until < now())
     ORDER BY n.created_at
     LIMIT p_limit)
 $$;

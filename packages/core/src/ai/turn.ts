@@ -38,6 +38,7 @@ import {
   unsureLastTime,
   type HandoffReason,
 } from '../skills/handoff.js';
+import { recordLeadAsk } from '../skills/leads.js';
 import type { ToolChat } from '../skills/tool.js';
 
 export type { AiSettings } from './answer.js';
@@ -588,6 +589,18 @@ export async function runAiTurn(
         notSure: llmDecision.not_sure,
         ...(replyKeyboard ? { replyKeyboard } : {}),
       });
+      const lead = answer!.effects?.leadConsent;
+      if (lead) {
+        // The ask exists only with the message that shows the consent line (D-087).
+        await recordLeadAsk(tx, {
+          tenantId,
+          botId: p.botId,
+          conversationId,
+          contactId: p.chat.contactId,
+          consentMessageId: id,
+          ...(lead.interest ? { interest: lead.interest } : {}),
+        });
+      }
       if (llmDecision.not_sure) await gap();
       await settle(tx, pendingIds, 'answered');
       result = {

@@ -25,6 +25,7 @@ import {
   leadsCsv,
   listLeads,
   runSkillsHousekeeping,
+  sendOutboundMessage,
   setAlertEmail,
   setOpeningHours,
   texts,
@@ -358,6 +359,26 @@ describe('after a handoff: the summary and the 15-minute alert (EC-G03)', () => 
     expect(await answered.query((tx) => tx.select().from(schema.notifications))).toEqual([]);
   });
 
+  it('sends an email once, even when two runs overlap', async () => {
+    const shop = await h.business('Overlap Shop');
+    await setAlertEmail(h.db, shop.tenantId, shop.replyoBotId, 'owner@example.in');
+    const asha = await consented(shop);
+    await shop.receive(textUpdate('/human', asha));
+    await shop.query((tx) =>
+      tx.update(schema.handoffs).set({ createdAt: sql`now() - interval '16 minutes'` }),
+    );
+    // A slow mail server: the first run queues the alert and is still sending when the second
+    // starts.
+    const sent: string[] = [];
+    const slow: Mailer = {
+      send: (m) =>
+        new Promise((resolve) => setTimeout(() => (sent.push(m.subject), resolve()), 200)),
+    };
+    await housekeeping(shop, recorder().mailer);
+    await Promise.all([housekeeping(shop, slow), housekeeping(shop, slow)]);
+    expect(sent).toHaveLength(1);
+  });
+
   it('retries a failing mail server, then gives up', async () => {
     const shop = await h.business('Flaky Mail Shop');
     await setAlertEmail(h.db, shop.tenantId, shop.replyoBotId, 'owner@example.in');
@@ -367,7 +388,11 @@ describe('after a handoff: the summary and the 15-minute alert (EC-G03)', () => 
       tx.update(schema.handoffs).set({ createdAt: sql`now() - interval '16 minutes'` }),
     );
     const broken: Mailer = { send: () => Promise.reject(new Error('550 relay denied')) };
-    for (let i = 0; i < 6; i += 1) await housekeeping(shop, broken);
+    for (let i = 0; i < 6; i += 1) {
+      await housekeeping(shop, broken);
+      // Skip the backoff between tries.
+      await shop.query((tx) => tx.update(schema.notifications).set({ lockedUntil: null }));
+    }
     const [notification] = await shop.query((tx) => tx.select().from(schema.notifications));
     expect(notification).toMatchObject({ status: 'failed', attempts: 5 });
     expect(notification?.lastError).not.toContain('relay');
@@ -447,7 +472,9 @@ describe('lead capture (D-087, T-45)', () => {
       },
     });
     await withAi(hasty, () => academy.receive(textUpdate('admission please, 9822222222', meera)));
-    expect(lastTo(academy, meera).text).toContain('waiting');
+    // Both calls were told "asking": nothing was asked yet, so nothing could be saved.
+    expect(lastTo(academy, meera).text.match(/asking/g)).toHaveLength(2);
+    expect(lastTo(academy, meera).text).toContain(texts.leadConsentLine('en', 'Coaching Centre'));
     const leads = await academy.query((tx) => tx.select().from(schema.leads));
     expect(leads.every((l) => l.status === 'asked' && l.phoneE164 === null)).toBe(true);
 
@@ -491,9 +518,21 @@ describe('lead capture (D-087, T-45)', () => {
           ? { toolCalls: [{ name: 'capture_lead', arguments: { step: 'save', name: 'Neha' } }] }
           : reply('Thanks Neha, we will call you.'),
     });
-    await withAi(save, () => wa.receive({ from: '919833333333', text: 'yes please call me' }));
+    await withAi(save, () =>
+      wa.receive({ from: '919833333333', text: "yes please call me, I'm Neha" }),
+    );
     const [lead] = await wa.query((tx) => tx.select().from(schema.leads));
     expect(lead).toMatchObject({ status: 'saved', name: 'Neha', phoneE164: '+919833333333' });
+
+    // A name the person never wrote isn't saved: the AI can't make one up.
+    await wa.receive({ from: '919844444444', text: 'hello' });
+    await wa.receive({ from: '919844444444', text: "I'm interested in the IELTS course" });
+    await withAi(save, () => wa.receive({ from: '919844444444', text: 'yes please call me' }));
+    const leads = await wa.query((tx) => tx.select().from(schema.leads));
+    expect(leads.find((l) => l.phoneE164 === '+919844444444')).toMatchObject({
+      status: 'saved',
+      name: null,
+    });
   });
 
   it('goes with the customer when their data is erased', async () => {
@@ -503,5 +542,51 @@ describe('lead capture (D-087, T-45)', () => {
     await academy.receive(textUpdate('Asha, 9876543210', asha));
     await academy.query((tx) => tx.delete(schema.contacts));
     expect(await academy.query((tx) => tx.select().from(schema.leads))).toEqual([]);
+  });
+
+  it('records an ask only with the message that shows the consent line (D-087)', async () => {
+    // Asked, but the same turn ends in a handoff: the line never went out, so no ask is kept.
+    const shop = await h.business('Care And Leads');
+    await shop.query((tx) =>
+      tx
+        .update(schema.bots)
+        .set({ skills: { handoff: true, tickets: true, orders: true, leads: true } })
+        .where(eq(schema.bots.id, shop.replyoBotId)),
+    );
+    const asha = await consented(shop);
+    const askThenHandOver = new MockLlmProvider({
+      respond: (request) => {
+        const seen = toolResults(request).length;
+        if (seen === 0)
+          return { toolCalls: [{ name: 'capture_lead', arguments: { step: 'ask' } }] };
+        if (seen === 1)
+          return { toolCalls: [{ name: 'handoff_to_human', arguments: { reason: 'complex' } }] };
+        return reply('');
+      },
+    });
+    const result = await withAi(askThenHandOver, () =>
+      shop.receive(textUpdate('I want a bulk order quote', asha)),
+    );
+    expect(result.ai[0]?.status).toBe('handoff');
+    expect(await shop.query((tx) => tx.select().from(schema.leads))).toEqual([]);
+
+    // The line is queued but not yet sent: details given meanwhile can't be saved.
+    const academy = await h.business('Slow Line Academy', { template: 'leads' });
+    const ravi = await consented(academy);
+    await academy.receive(textUpdate("I'm interested in your course", ravi), { deliver: false });
+    const [ask] = await academy.query((tx) => tx.select().from(schema.leads));
+    expect(ask).toMatchObject({ status: 'asked' });
+    await academy.receive(textUpdate('Ravi, 98111 11111', ravi), { deliver: false });
+    expect((await academy.query((tx) => tx.select().from(schema.leads)))[0]?.status).toBe('asked');
+    // Once it's out, the next answer counts.
+    await sendOutboundMessage(
+      { tenantId: academy.tenantId, messageId: ask!.consentMessageId!, isLastAttempt: false },
+      h.deps,
+    );
+    await academy.receive(textUpdate('yes, Ravi, 98111 11111', ravi));
+    expect((await academy.query((tx) => tx.select().from(schema.leads)))[0]).toMatchObject({
+      status: 'saved',
+      phoneE164: '+919811111111',
+    });
   });
 });

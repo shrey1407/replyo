@@ -513,7 +513,8 @@ business's API can't show one customer another customer's order.
 - *Plugins* (D-081): `@replyo/plugin-api` is the whole interface (v1). Plugins sit in
   `plugins/` and are listed in `plugins/index.ts`; the worker and the command line load them at
   start and refuse a broken one. A plugin's `run` gets a frozen context: the account, the bot,
-  the chat's channel and language, the verified customer and an abort signal — no database.
+  the chat's channel and language and an abort signal — no database; the verified customer
+  only for tools that set `needsCustomer`. Every call also stops at the answer step's deadline.
 - *Tools so far:* `handoff_to_human`, `get_store_hours` (a weekly table, holidays and special
   days, overnight hours, the bot's or the account's time zone; computed in
   `core/skills/hours.ts`), `create_support_ticket` (numbers per account from T-1001, one open
@@ -528,9 +529,10 @@ business's API can't show one customer another customer's order.
   nothing verified, the order tools set `effects.identityNeeded` and the turn sends a fixed
   message (D-082): on Telegram with a reply keyboard holding one `request_contact` button, on
   the web "please log in, or continue on WhatsApp". A shared contact counts only when its
-  `user_id` is the sender's (EC-N24); the phone goes on the contact with a keyed hash and is
-  asked for again after 90 days; the next reply removes the keyboard, and the AI turn runs on
-  the card, so the original question is answered.
+  `user_id` is the sender's (EC-N24); the phone goes on the contact with a keyed hash (and comes
+  off any other Telegram contact of the account: a number has one owner at a time) and is asked
+  for again after 90 days; the next reply removes the keyboard, and the AI turn runs on the
+  card, so the original question is answered.
 - *Every source, one shape* (`core/skills/orders/`): `find(number)` and `recent(customer,
   since)`. The core then keeps only orders whose number is the one asked for (`#1042` = `1042` =
   `ORD-1042`, but `A-1042` ≠ `B-1042`) and that belong to the verified phone, email or user ID —
@@ -579,13 +581,15 @@ business's API can't show one customer another customer's order.
 - *Lead capture* (D-087): `capture_lead` with `ask`, `save` or `declined`. One `leads` row per
   chat: `asked` (the consent line was shown, nothing personal kept), `saved` (with consent
   version and time), `declined`. The turn appends the fixed consent line (and on Telegram the
-  share-phone button) whenever the tool asked; `save` needs a message from the person after the
-  line, and takes the last valid phone and email from their own words (or the number the
-  channel verified). The owner gets an email; `leads:export` writes a CSV no spreadsheet can
+  share-phone button) whenever the tool asked, and records the ask with that message's ID in
+  the same transaction; `save` needs that message sent and a message from the person after
+  it, and takes the last valid phone and email from their own words in the chat (the last day),
+  or the number the channel verified; a name is kept only if they wrote it. The owner gets an email; `leads:export` writes a CSV no spreadsheet can
   run as formulas.
 - *Owner emails* (D-088): `notifications` is the outbox (one per subject); emails are written at
-  send time, sent with nodemailer over SMTP (`SMTP_URL`; Mailpit locally), retried 5 times;
-  headers never contain line breaks. Alerts go to the bot's `alert_email` until Phase 4's users.
+  send time, sent with nodemailer over SMTP (`SMTP_URL`; Mailpit locally), retried 5 times with
+  a growing pause; each send takes a 2-minute lease first (`locked_until`), so two runs never
+  send one email twice; headers never contain line breaks. Alerts go to the bot's `alert_email` until Phase 4's users.
 - *Tables:* `handoffs`, `leads`, `notifications`; `skill_settings.alert_email`; `llm_runs`
   purpose `summary`.
 

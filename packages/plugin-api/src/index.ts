@@ -12,7 +12,8 @@ import type { z } from 'zod';
  *   invalid call back to the AI once (ARCHITECTURE §6, "Tools");
  * - it stops a tool after 5 seconds, and records every call (never its arguments);
  * - it decides who the customer is: `chat.customer` holds only what a channel vouched for —
- *   never something the AI chose or the person typed (D-015).
+ *   never something the AI chose or the person typed (D-015) — and only for tools that set
+ *   `needsCustomer`.
  *
  * Changing this interface breaks people's plugins, so it is versioned: a plugin says which
  * version it was written for, and the core refuses one it doesn't support.
@@ -67,6 +68,12 @@ export interface ToolDefinition<Schema extends z.ZodType = z.ZodType> {
   readonly input: Schema;
   /** The skills that switch the tool on; any one is enough. Missing or empty: every bot. */
   readonly skills?: readonly Skill[];
+  /**
+   * Set it when the tool needs to know who the customer is (an order or loyalty lookup): only
+   * then does `context.chat.customer` hold their verified phone, email or user ID. Otherwise it
+   * is empty — a tool gets no personal data it didn't ask for.
+   */
+  readonly needsCustomer?: boolean;
   /**
    * Does the work. Return plain data, only the fields the AI needs: it reaches the AI as JSON,
    * cut at 4,000 characters. Throwing (or running out of time) tells the AI the tool is

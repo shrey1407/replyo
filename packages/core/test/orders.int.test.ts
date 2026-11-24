@@ -170,6 +170,13 @@ describe('"where\'s my order?" on Telegram (D-036)', () => {
     expect(lastTo(shop, asha).text).not.toContain('#1042');
   });
 
+  it('takes a number off an older Telegram contact when another account verifies it (T-24)', async () => {
+    const old = await verified(shop, '+919822222222');
+    const fresh = await verified(shop, '+919822222222');
+    expect((await contactOf(shop, old)).phoneE164).toBeNull();
+    expect((await contactOf(shop, fresh)).phoneE164).toBe('+919822222222');
+  });
+
   it('asks again after 90 days (EC-N26)', async () => {
     const asha = await verified(shop);
     await shop.query((tx) =>

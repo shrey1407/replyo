@@ -322,6 +322,7 @@ export {
   csvCell,
   leadsCsv,
   listLeads,
+  recordLeadAsk,
   type CaptureResult,
   type CaptureStep,
   type Lead,

@@ -80,8 +80,11 @@ export interface ToolSession {
   /** Empty when the bot has no tools: the answer is then a plain answer. */
   definitions: LlmToolDefinition[];
   effects: TurnEffects;
-  /** Runs one call the AI asked for. Never throws: failures become results for the AI. */
-  run(call: ToolCall): Promise<ToolRun>;
+  /**
+   * Runs one call the AI asked for, stopping at its time limit or at `deadline` (epoch ms, the
+   * answer step's), whichever comes first. Never throws: failures become results for the AI.
+   */
+  run(call: ToolCall, deadline?: number): Promise<ToolRun>;
 }
 
 export interface Toolbox {
@@ -113,11 +116,16 @@ function fromPlugin(tool: ReplyoPlugin['tools'][number]): CoreTool {
     input: tool.input,
     ...(tool.skills ? { skills: tool.skills } : {}),
     run: (input, context: CoreToolContext) => {
+      // Who the customer is goes only to tools that say they need it (data minimisation).
+      const chat = context.chat && {
+        ...context.chat,
+        customer: tool.needsCustomer ? context.chat.customer : Object.freeze({}),
+      };
       const visible: ToolContext = Object.freeze({
         apiVersion: context.apiVersion,
         accountId: context.accountId,
         bot: context.bot,
-        ...(context.chat ? { chat: context.chat } : {}),
+        ...(chat ? { chat: Object.freeze(chat) } : {}),
         now: context.now,
         signal: context.signal,
       });
@@ -252,7 +260,7 @@ export function createToolbox(options: ToolboxOptions = {}): Toolbox {
         })),
         effects,
 
-        async run(call) {
+        async run(call, deadline) {
           const started = Date.now();
           const finish = async (outcome: ToolOutcome, result: unknown): Promise<ToolRun> => {
             await record(call.name, outcome, Date.now() - started);
@@ -278,14 +286,29 @@ export function createToolbox(options: ToolboxOptions = {}): Toolbox {
               details: invalidDetails(parsed.error),
             });
           }
-          if (tool.limit && (await usedThisHour(tool.limit.group)) >= tool.limit.perHour) {
-            return finish('limited', {
-              error: 'rate_limited',
-              details: 'Too many lookups in the last hour. Ask them to try again later.',
-            });
+          const unavailable = {
+            error: 'unavailable',
+            details: "This tool isn't working right now.",
+          };
+          try {
+            if (tool.limit && (await usedThisHour(tool.limit.group)) >= tool.limit.perHour) {
+              return finish('limited', {
+                error: 'rate_limited',
+                details: 'Too many lookups in the last hour. Ask them to try again later.',
+              });
+            }
+          } catch (err) {
+            effects.failures += 1;
+            options.logger?.warn({ err, tool: tool.name }, 'could not check a tool limit');
+            return finish('error', unavailable);
           }
-
-          const signal = AbortSignal.timeout(timeoutMs);
+          // The answer step's budget caps every call too (ARCHITECTURE §6: 20 s in all).
+          const timeLeft = Math.min(timeoutMs, (deadline ?? Infinity) - Date.now());
+          if (timeLeft <= 0) {
+            effects.failures += 1;
+            return finish('timeout', unavailable);
+          }
+          const signal = AbortSignal.timeout(timeLeft);
           const context: CoreToolContext = {
             apiVersion: PLUGIN_API_VERSION,
             accountId: turn.tenantId,
@@ -325,10 +348,7 @@ export function createToolbox(options: ToolboxOptions = {}): Toolbox {
             const outcome = signal.aborted ? 'timeout' : 'error';
             // The tool and what happened; never its input or the customer.
             options.logger?.warn({ err, tool: tool.name, outcome }, 'tool failed');
-            return finish(outcome, {
-              error: 'unavailable',
-              details: "This tool isn't working right now.",
-            });
+            return finish(outcome, unavailable);
           }
         },
       };

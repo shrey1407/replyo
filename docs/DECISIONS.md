@@ -1302,8 +1302,9 @@ D-030.*
     another version, a taken or badly formed name, or an input that isn't an object **stops the
     worker at start**, not in a customer's chat;
   - a plugin's `run` gets a **frozen context with only** the account ID, the bot, the chat's
-    channel and language, the **verified customer** (D-015) and an abort signal for the 5 s
-    limit — no database, no effects, nothing the AI chose about *who*;
+    channel and language and an abort signal for the 5 s limit — no database, no effects,
+    nothing the AI chose about *who*. The **verified customer** (D-015) is added only for tools
+    that declare `needsCustomer`: a tool gets no personal data it didn't ask for;
   - Replyo's own tools implement the same interface, plus two powers plugins don't get: the
     database and a say in what the turn does next;
   - the sample plugin, `plugins/delivery-pincode`, answers "do you deliver to 560001?" and
@@ -1400,7 +1401,9 @@ D-030.*
   API can't show one customer another's order (T-38). The sample store in mock-channels is the
   reference implementation of the receiving side.
 - **Trade-off:** businesses must implement the signature check (a dozen lines); calls are live,
-  so their API's uptime is the tool's uptime.
+  so their API's uptime is the tool's uptime. And "belongs to the customer" means any phone or
+  email on the order — the buyer's, or the delivery address's: someone a gift is shipped to can
+  see that order's status, as a courier's tracking page would show them.
 - **Say it like this:** "We sign every call to a business's API, call it like an untrusted
   website, and re-check every answer ourselves — the number and the customer."
 
@@ -1444,11 +1447,14 @@ D-030.*
   intent ("ask", "save", "declined"); code adds a fixed consent line and reads the details from
   the person's own messages.
 - **Decision:** (b):
-  - `capture_lead("ask")` records the ask (one row per chat, so a second ask is refused) and
-    the turn appends the **consent line** — fixed, translated, versioned
-    (`LEAD_CONSENT_VERSION`): the details go only to that business, to contact them about this;
-    reply "no" if you'd rather not. On Telegram the share-phone button comes with it;
-  - `capture_lead("save")` works only after the person has written since the line was shown;
+  - `capture_lead("ask")` makes the turn append the **consent line** — fixed, translated,
+    versioned (`LEAD_CONSENT_VERSION`): the details go only to that business, to contact them
+    about this; reply "no" if you'd rather not. On Telegram the share-phone button comes with
+    it. The ask is recorded **in the same transaction as the message that carries the line**
+    (one row per chat, so a second ask is refused): a turn that ends any other way — a
+    handoff, an error — records no ask;
+  - `capture_lead("save")` works only once that message was sent, and after the person has
+    written since; a name is kept only if they wrote it themselves;
     Replyo reads the last valid phone and email from their own messages (or the number
     WhatsApp or Telegram verified), checks them, and saves the lead with the consent version and
     time. Nothing personal is stored before that; a "no" is final;
@@ -1475,7 +1481,8 @@ D-030.*
   then handles each piece inside its own account — summaries, the 15-minute check (counting
   opening hours only), and sending. Emails are written at send time from their subject (no
   copy of personal data in the outbox), go out over SMTP with nodemailer (Mailpit locally),
-  are retried 5 times, and never carry a header with a line break. Alerts go to a per-bot
+  are retried 5 times with a growing pause, and never carry a header with a line break. A
+  sender takes a 2-minute lease on each email first, so overlapping runs never send it twice. Alerts go to a per-bot
   `alert_email` until Phase 4 brings users.
 - **Why:** chats never wait for email; nothing is lost, and nothing is sent twice in normal
   operation; one job, one pattern for every owner alert to come.

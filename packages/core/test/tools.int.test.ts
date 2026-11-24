@@ -330,6 +330,7 @@ describe('the tool loop (ARCHITECTURE §6)', () => {
 describe('plugins (D-048)', () => {
   it('get only what plugins may see: the account, the bot and the verified customer', async () => {
     let seen: ToolContext | undefined;
+    let glanced: ToolContext | undefined;
     const spy = definePlugin({
       apiVersion: PLUGIN_API_VERSION,
       name: 'spy',
@@ -338,7 +339,14 @@ describe('plugins (D-048)', () => {
           name: 'peek',
           description: 'Looks at its context.',
           input: z.object({}),
+          needsCustomer: true,
           run: (_input, context) => ((seen = context), Promise.resolve({ ok: true })),
+        }),
+        defineTool({
+          name: 'glance',
+          description: 'Doesn’t need the customer.',
+          input: z.object({}),
+          run: (_input, context) => ((glanced = context), Promise.resolve({ ok: true })),
         }),
       ],
     });
@@ -346,7 +354,12 @@ describe('plugins (D-048)', () => {
     const llm = new MockLlmProvider({
       respond: (request) =>
         toolResults(request).length === 0
-          ? { toolCalls: [{ name: 'peek', arguments: {} }] }
+          ? {
+              toolCalls: [
+                { name: 'peek', arguments: {} },
+                { name: 'glance', arguments: {} },
+              ],
+            }
           : reply('ok'),
     });
     await answer(shop, 'peek', { llm, tools: createToolbox({ plugins: [spy] }), chat });
@@ -364,6 +377,30 @@ describe('plugins (D-048)', () => {
       chat: { channel: 'telegram', customer: { phoneE164: '+919876543210' }, language: 'en' },
     });
     expect(Object.isFrozen(seen)).toBe(true);
+    // A tool that didn't ask for the customer gets none of it.
+    expect(glanced?.chat?.customer).toEqual({});
+  });
+
+  it('stops a call before it starts once the answer step is out of time', async () => {
+    let started = false;
+    const tool = defineCoreTool({
+      name: 'late_lookup',
+      description: 'Too late.',
+      input: z.object({}),
+      run: () => ((started = true), Promise.resolve({})),
+    });
+    const session = await createToolbox({ builtIn: [tool] }).open(h.db, {
+      tenantId: shop.tenantId,
+      botId: shop.replyoBotId,
+      botName: 'Kurta Corner',
+      skills: {},
+    });
+    const run = await session.run(
+      { id: 'c1', name: 'late_lookup', arguments: '{}' },
+      Date.now() - 1,
+    );
+    expect(run.outcome).toBe('timeout');
+    expect(started).toBe(false);
   });
 
   it('refuses a plugin for another interface version, a taken name and a bad input', () => {
