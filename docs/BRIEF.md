@@ -121,3 +121,23 @@ business (D-046, revised).
 
 How the plan handles it: [PLAN.md](PLAN.md) §4 (changes 14–17) and D-046 to D-048 in
 [DECISIONS.md](DECISIONS.md).
+
+## Addendum 3 — 24 Nov 2026
+
+Added after Phase 1 was built (your words, verbatim):
+
+> But the above you said still look like customer care service, but I already told, instead I
+> wanna build a simple chatbot service which others can use either separately via some context
+> they would feed, or by connecting on their sites. The customer care part is the option we are
+> giving. In simple words our ui will give option to users whether they want simple chatbot or
+> customer care service or etc.. Like some people also use chatbots for faqs, etc. or whatever
+> better fits which you first tell me
+
+> Also like for example rainbowkit, it gives full implementation of wallet ui itself , without
+> needing to create via api, i want devs can use it in that way as well
+
+You approved the resulting design with "Yes, write it".
+
+How the plan handles it: [PLAN.md](PLAN.md) v1.3 — §4 (changes 18–21) and the new phase order
+in §8 — and D-050 to D-053 in [DECISIONS.md](DECISIONS.md).
+

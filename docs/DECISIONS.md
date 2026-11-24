@@ -6,7 +6,9 @@
 >
 > **Status:** **Accepted** on 24 Nov 2026, when you approved the plan and Phase 0 started.
 > Entries are updated with what we learn while building. D-039 – D-042 were made while
-> building Phase 0, D-043 onwards while building Phase 1.
+> building Phase 0, D-043 – D-049 while building Phase 1, and D-050 – D-053 when Replyo became a
+> chatbot builder (plan v1.3, 24 Nov 2026). Plan v1.3 also renumbered the later phases (D-053):
+> the phase shown on each entry is the current one.
 >
 > **For interviews:** each entry ends with a one-line *"Say it like this"*.
 
@@ -26,28 +28,28 @@
 | [D-012](#d-012--two-step-ai-turn-understand-then-answer) | Two-step AI turn | 2 |
 | [D-013](#d-013--hybrid-search-in-postgres--a-structured-catalog-private-data-never-embedded) | Hybrid search; private data never embedded | 2 |
 | [D-014](#d-014--embeddings-text-embedding-3-small-with-an-hnsw-index) | Embedding model + HNSW | 2 |
-| [D-015](#d-015--tools-act-with-server-side-identity-orders-require-a-phone-match) | Tools with server-side identity | 2 |
+| [D-015](#d-015--tools-act-with-server-side-identity-orders-require-a-phone-match) | Tools with server-side identity | 5 |
 | [D-016](#d-016--compliance-keywords-are-handled-by-code-not-by-the-ai) | Compliance keywords in code | 1 |
-| [D-017](#d-017--handoff--a-per-conversation-ai-pause-checked-right-before-sending) | Handoff pause, checked before send | 2/3 |
-| [D-018](#d-018--erasure-hard-delete--keyed-hash-suppression-and-erasure-log) | Erasure: hard delete + keyed hash | 3 |
-| [D-019](#d-019--auth-the-better-auth-library) | Auth library | 3 |
-| [D-020](#d-020--real-time-socketio-with-redis-events-are-hints-rest-is-the-truth) | Real-time with Socket.IO | 3 |
-| [D-021](#d-021--cost-tracking-from-metas-own-billing-data-money-as-integers) | Cost tracking from Meta's data | 4 |
-| [D-022](#d-022--analytics-with-precise-written-definitions) | Precise analytics definitions | 4 |
+| [D-017](#d-017--handoff--a-per-conversation-ai-pause-checked-right-before-sending) | Handoff pause, checked before send | 1/5 |
+| [D-018](#d-018--erasure-hard-delete--keyed-hash-suppression-and-erasure-log) | Erasure: hard delete + keyed hash | 4 |
+| [D-019](#d-019--auth-the-better-auth-library) | Auth library | 4 |
+| [D-020](#d-020--real-time-socketio-with-redis-events-are-hints-rest-is-the-truth) | Real-time with Socket.IO (dashboard) | 4 |
+| [D-021](#d-021--cost-tracking-from-metas-own-billing-data-money-as-integers) | Cost tracking from Meta's data | 6 |
+| [D-022](#d-022--analytics-with-precise-written-definitions) | Precise analytics definitions | 6 |
 | [D-023](#d-023--logs-structured-masked-and-free-of-message-content) | Masked, content-free logs | 0 |
 | [D-024](#d-024--configuration-and-secrets) | Configuration and secrets | 0 |
-| [D-025](#d-025--aws-ecs-fargate--rds--elasticache--s3-in-mumbai-with-terraform) | AWS stack + Terraform | 6 |
+| [D-025](#d-025--aws-ecs-fargate--rds--elasticache--s3-in-mumbai-with-terraform) | AWS stack + Terraform | 7 |
 | [D-026](#d-026--testing-strategy-real-databases-fake-vendors) | Testing strategy | 0 |
 | [D-027](#d-027--ids-uuidv7) | UUIDv7 IDs | 0 |
 | [D-028](#d-028--voice-notes-and-media-in-the-mvp) | Voice notes and media | 1/2 |
-| [D-029](#d-029--connecting-whatsapp-bring-your-own-first-embedded-signup-later) | WhatsApp onboarding: bring-your-own first | 5 |
-| [D-030](#d-030--keep-every-bot-strictly-business-scoped) | Business-scoped bot | 1 |
+| [D-029](#d-029--connecting-whatsapp-bring-your-own-first-embedded-signup-later) | WhatsApp onboarding: bring-your-own first | 1/4 |
+| [D-030](#d-030--keep-every-bot-strictly-business-scoped) | Business-scoped bots (narrowed by D-050) | 1 |
 | [D-031](#d-031--one-core-many-channels-adapters-for-whatsapp-and-telegram) | One core, channel adapters | 1 |
-| [D-032](#d-032--telegram-one-bot-per-business-connected-with-its-botfather-token) | Telegram: one bot per business | 1/5 |
+| [D-032](#d-032--telegram-one-bot-per-business-connected-with-its-botfather-token) | Telegram: one Telegram bot per Replyo bot | 1/4 |
 | [D-033](#d-033--telegram-webhooks-secret-header--random-url-key-the-token-never-in-a-url) | Telegram webhook security | 1 |
 | [D-034](#d-034--live-testing-on-telegram-whatsapp-proven-with-fakes-and-recorded-payloads) | Live testing on Telegram only | 0 |
 | [D-035](#d-035--telegram-client-our-own-small-typed-client) | Our own small Telegram client | 1 |
-| [D-036](#d-036--identity-on-telegram-user-id-for-the-chat-verified-phone-only-via-share-my-phone-number) | Telegram identity and verified phone | 2 |
+| [D-036](#d-036--identity-on-telegram-user-id-for-the-chat-verified-phone-only-via-share-my-phone-number) | Telegram identity and verified phone | 5 |
 | [D-037](#d-037--explicit-ai-consent-on-telegram-humans-can-help-without-it) | Explicit AI consent on Telegram | 1 |
 | [D-038](#d-038--no-streaming-of-ai-replies-even-where-telegram-supports-it) | No streaming of AI replies | 1 |
 | [D-039](#d-039--maintenance-access-through-explicit-policies-not-bypassrls) | Maintenance via explicit policies; role check at startup | 0 |
@@ -58,9 +60,13 @@
 | [D-044](#d-044--envelope-encryption-with-each-token-bound-to-its-own-row) | Envelope encryption bound to the row | 1 |
 | [D-045](#d-045--the-local-poller-keeps-no-offset-of-its-own) | The poller keeps no offset of its own | 1 |
 | [D-046](#d-046--open-source-under-the-mit-license) | Open source, MIT license | All |
-| [D-047](#d-047--a-chat-widget-for-businesses-own-websites-and-apps-the-third-channel) | Website and app chat widget: the third channel | 3 |
-| [D-048](#d-048--plugins-instead-of-forks-and-a-built-in-your-own-api-order-connector) | Plugins, not forks; "your own API" connector | 2 |
+| [D-047](#d-047--a-chat-widget-for-businesses-own-websites-and-apps-the-third-channel) | Website chat bubble: the third channel | 3 |
+| [D-048](#d-048--plugins-instead-of-forks-and-a-built-in-your-own-api-order-connector) | Plugins, not forks; "your own API" connector | 5 |
 | [D-049](#d-049--the-ai-answers-in-a-fixed-structure-and-code-decides-what-happens) | The AI answers in a fixed structure; code decides | 1 |
+| [D-050](#d-050--replyo-is-a-chatbot-builder-bot-types-are-presets-over-one-engine) | Chatbot builder: bot types are presets over one engine | All |
+| [D-051](#d-051--accounts-have-many-bots-and-each-bots-settings-drive-the-ai) | Accounts with many bots; each bot drives the AI | 2 |
+| [D-052](#d-052--a-developer-kit-in-layers-like-rainbowkit-on-wagmi) | Developer kit in layers, like RainbowKit | 3 |
+| [D-053](#d-053--phase-order-after-phase-1-knowledge-developer-kit-builder-skills) | Phase order after Phase 1 | 2–7 |
 
 ---
 
@@ -284,7 +290,7 @@
   migration, not a mystery."
 
 ### D-015 · Tools act with server-side identity; orders require a phone match
-**Phase 2 · Accepted**
+**Phase 5 · Accepted** · *Moved from Phase 2 by D-053.*
 
 - **Problem:** The model chooses tool arguments, and customers can manipulate the model.
 - **Decision:** The model supplies only *what* (an order number, a search query). *Who*
@@ -311,7 +317,7 @@
 - **Say it like this:** "Deterministic code for compliance, AI for conversation."
 
 ### D-017 · Handoff = a per-conversation AI pause, checked right before sending
-**Phase 2 (switch) / 3 (inbox) · Accepted**
+**Phase 1 (switch, built) / 5 (inbox) · Accepted** · *The inbox moved from Phase 3 by D-053.*
 
 - **Decision:** Conversations have a `mode` (`ai` / `human`). Handoff flips it; the AI checks the
   mode under its lease immediately before saving a reply; agents claim chats with an atomic
@@ -323,7 +329,7 @@
   always wins the race."
 
 ### D-018 · Erasure: hard delete + keyed-hash suppression and erasure log
-**Phase 3 · Accepted**
+**Phase 4 · Accepted** · *Moved from Phase 3 by D-053.*
 
 - **Options:** soft delete (a flag — the data is still there); anonymise in place; hard delete
   and keep only a keyed hash of the phone number.
@@ -337,7 +343,7 @@
   prove compliance."
 
 ### D-019 · Auth: the Better Auth library
-**Phase 3 · Accepted**
+**Phase 4 · Accepted** · *Moved from Phase 3 by D-053.*
 
 - **Options:** hand-rolled sessions and password hashing (full control, highest risk); a managed
   service such as Cognito, Clerk or Auth0 (fast, but lock-in, per-user cost, user data outside
@@ -352,7 +358,7 @@
   database and got organisations and 2FA out of the box."
 
 ### D-020 · Real-time: Socket.IO with Redis; events are hints, REST is the truth
-**Phase 3 · Accepted**
+**Phase 4 · Accepted** · *Moved from Phase 3 by D-053. The public chat API uses Server-Sent Events instead (D-052).*
 
 - **Options:** polling; Server-Sent Events; raw WebSockets; Socket.IO (rooms, reconnection,
   Redis adapter, an emitter usable from workers).
@@ -365,7 +371,7 @@
 - **Say it like this:** "Events tell the UI when to look; the API tells it what's true."
 
 ### D-021 · Cost tracking from Meta's own billing data; money as integers
-**Phase 4 · Accepted**
+**Phase 6 · Accepted** · *Moved from Phase 4 by D-053.*
 
 - **Problem:** Since 1 Oct 2026, service replies are billable (after 1,000 free per number per
   month); the price depends on the category and the customer's country; Meta changes rates.
@@ -380,7 +386,7 @@
   versioned rate card."
 
 ### D-022 · Analytics with precise, written definitions
-**Phase 4 · Accepted**
+**Phase 6 · Accepted** · *Moved from Phase 4 by D-053.*
 
 - **Decision:** A support session = one customer issue (closes on resolve or after 24 h of
   quiet). AI-resolved = at least one AI answer, no handoff, no request for a human. Response
@@ -423,7 +429,7 @@
   the application can't export."
 
 ### D-025 · AWS: ECS Fargate + RDS + ElastiCache + S3 in Mumbai, with Terraform
-**Phase 6 · Accepted**
+**Phase 7 · Accepted** · *Moved from Phase 6 by D-053.*
 
 - **Options:** one EC2 machine with Docker Compose (cheapest; single point of failure; manual
   patching); ECS Fargate (no servers to patch, rolling deploys, autoscaling); EKS / Kubernetes
@@ -475,21 +481,21 @@
 - **Say it like this:** "We shipped text first and let real usage data decide when voice was worth it."
 
 ### D-029 · Connecting WhatsApp: bring-your-own first, Embedded Signup later
-**Phase 5 · Accepted** · *Changed 24 Nov 2026: Embedded Signup was the main path; reversed after
+**Phase 1 (CLI, built) / 4 (builder screen) · Accepted** · *Changed 24 Nov 2026: Embedded Signup was the main path; reversed after
 the Telegram-only testing decision (D-034).*
 
 - **Options:** (a) Meta Embedded Signup with Replyo as a Tech Provider — best experience, but
   needs Business Verification and App Review; (b) each business creates its own Meta app and
   pastes its credentials — no approval needed, but clunky, and every business has its own webhook
   secret; (c) go through a WhatsApp solution partner (BSP) — extra fees and dependency.
-- **Decision:** (b) in Phase 5, with a per-business webhook URL (`/webhooks/whatsapp/t/<key>`)
+- **Decision:** (b) — a builder screen in Phase 4 (since D-053; it was Phase 5) — with a per-business webhook URL (`/webhooks/whatsapp/t/<key>`)
   carrying its own verify token and app secret, tested against the fake Meta API. (a) later, once
   Replyo is approved as a Tech Provider and a live WhatsApp check is possible.
 - **Why:** We test only on Telegram, and Embedded Signup can't be built or tested without Meta's
   approvals and a live account. Bring-your-own needs no approval and is fully testable with fakes.
 - **Trade-off:** Clunkier onboarding for the first WhatsApp businesses; a second path to build later.
-- **As built (Phase 1, milestone 3):** the bring-your-own path is built, ahead of Phase 5's
-  screens. Connecting checks the credentials with Meta, encrypts the token and app secret
+- **As built (Phase 1, milestone 3):** the bring-your-own path is built, ahead of the builder's
+  screens (Phase 4). Connecting checks the credentials with Meta, encrypts the token and app secret
   (D-044), and keeps only a hash of the verify token. The webhook checks the signature with that
   number's own secret. A business knows its own app secret and could sign anything, so only items
   for the authenticated number are processed (T-40). `migrate connect-whatsapp` connects a real
@@ -498,7 +504,7 @@ the Telegram-only testing decision (D-034).*
   the approval-gated one for when the approvals exist."
 
 ### D-030 · Keep every bot strictly business-scoped
-**Phase 1 · Accepted**
+**Phase 1 · Accepted · Narrowed by D-050**
 
 - **Problem:** Since 15 Jan 2026, Meta bans general-purpose AI assistants on the WhatsApp
   Business API; AI used for a business's own customer support is allowed. Platforms like Replyo
@@ -510,6 +516,9 @@ the Telegram-only testing decision (D-034).*
   the prompt-injection surface. The same scope applies on Telegram, which has no such ban: one
   product, one behaviour, lower cost.
 - **Trade-off:** The bot feels narrower than a general chatbot — by design.
+- **Narrowed by D-050 (24 Nov 2026):** the scope rule now follows the bot type and the
+  channel. On WhatsApp it always holds. Q&A, customer-care and lead bots stay on their owner's
+  content everywhere; only start-from-scratch bots may be general, and never on WhatsApp.
 - **Say it like this:** "Policy compliance became a product decision: a focused bot is safer,
   cheaper and allowed."
 
@@ -537,7 +546,7 @@ the Telegram-only testing decision (D-034).*
   and the core never knows which app the customer used."
 
 ### D-032 · Telegram: one bot per business, connected with its BotFather token
-**Phase 1 (CLI) / 5 (self-serve screen) · Accepted**
+**Phase 1 (CLI) / 4 (builder screen) · Accepted**
 
 - **Options:** (a) one shared Replyo bot for every business, routed by deep links — customers
   could hop between businesses inside one chat, the branding is Replyo's rather than the shop's,
@@ -553,6 +562,8 @@ the Telegram-only testing decision (D-034).*
   only one business (a unique constraint).
 - **Trade-off:** Customers chat with "@ShopNameBot" rather than the shop's own account, and the
   owner does a short BotFather step (the connect screen walks them through it).
+- **With D-051 (24 Nov 2026):** read "business" as "Replyo bot": each Replyo bot connects its
+  own Telegram bot, so an account with three bots can have three Telegram bots.
 - **Say it like this:** "Each business brings its own bot, so isolation starts at the credential:
   one token, one tenant."
 
@@ -624,7 +635,7 @@ the Telegram-only testing decision (D-034).*
   update loop; a thin client let us control token handling and retries."
 
 ### D-036 · Identity on Telegram: user ID for the chat, verified phone only via "Share my phone number"
-**Phase 2 · Accepted**
+**Phase 5 · Accepted** · *Moved from Phase 2 by D-053.*
 
 - **Problem:** Order lookups require the order's phone to match the customer (D-015). WhatsApp
   gives us the sender's phone number; Telegram gives only a numeric user ID.
@@ -844,7 +855,7 @@ global table (ARCHITECTURE §9).*
   - Each token is bound to its row: `telegram_bots.token:<channel_id>` is authenticated along
     with it. A ciphertext copied into another row fails to decrypt.
   - Locally the master keys come from `ENCRYPTION_KEYS`. In production AWS KMS holds them
-    (Phase 6), and the stored format stays the same.
+    (Phase 7), and the stored format stays the same.
   - Every failure gives the same error ("cannot decrypt secret"): no hints for an attacker.
 - **Why:** a leaked dump holds nothing usable; a rotation doesn't need a big-bang
   re-encryption; moving to KMS later is a small change.
@@ -891,10 +902,11 @@ for a paid hosted service were dropped.*
   modified copy must publish it — a protection that only matters to a business); (d) no license
   at all, which legally means nobody may reuse it.
 - **Decision:** (a) MIT, for everything, widget included.
-  - The repo goes public whenever you like (suggested: after Phase 3, when it works end to end),
-    with the `LICENSE` file and a short note on how to report security bugs.
-  - "Hosted" means a live demo you can link from your resume (Phase 6), not a business.
-    Billing stays in Phase 5 as a feature to show, in Razorpay's test mode.
+  - The repo goes public whenever you like (since plan v1.3: by the end of Phase 3, when the
+    kit is published on npm), with the `LICENSE` file and a short note on how to report
+    security bugs.
+  - "Hosted" means a live demo you can link from your resume (Phase 7), not a business.
+    Billing stays, in Phase 6, as a feature to show, in Razorpay's test mode.
 - **Why:** it's the simplest, best-known open-source license; nobody has to read legal text to
   try Replyo.
 - **Trade-off:** anyone may reuse the code, even commercially. For a portfolio project, that's a
@@ -903,7 +915,7 @@ for a paid hosted service were dropped.*
   the whole system."
 
 ### D-047 · A chat widget for businesses' own websites and apps: the third channel
-**Phase 3 · Accepted** · *Your addition, 24 Nov 2026; timing chosen by you.*
+**Phase 3 · Accepted** · *Your addition, 24 Nov 2026; timing chosen by you. Revised by D-052: developers get a native React kit, and the iframe is for the no-code script tag.*
 
 - **Problem:** Many brands want support inside their own website or app, not only on WhatsApp
   or Telegram. But a website is open to anyone, including bots and impostors. Anything running
@@ -913,8 +925,9 @@ for a paid hosted service were dropped.*
   - (b) a tiny loader script that opens the chat in an iframe served from Replyo's domain;
   - (c) only an API, and every business builds its own chat screen.
 - **Decision:** (b), with (c) as a later addition for brands that want their own design.
-  - **Loading:** one `<script>` line under 10 KB adds the chat button; a React component
-    wraps the same thing; mobile apps show it in a WebView first, native SDKs later.
+  - **Loading:** one `<script>` line under 10 KB adds the chat button. Mobile apps show it in
+    a WebView first, native SDKs later. *(Revised by D-052: React apps use the native
+    `@replyo/react` kit instead of a React wrapper around this iframe.)*
   - **Allowed domains:** the iframe page sends `Content-Security-Policy: frame-ancestors`
     with the business's allowed domains, so browsers refuse to show the widget anywhere else.
   - **Identity:**
@@ -924,7 +937,7 @@ for a paid hosted service were dropped.*
     - Only a valid signature unlocks order tools. Anything else is treated as anonymous, and
       no phone number is needed (D-015's rule, applied to the web).
   - **Same core:** a `web` channel adapter, like WhatsApp's and Telegram's. Replies arrive
-    over the Phase 3 WebSocket layer. An AI and privacy notice appears before the first
+    live, over Server-Sent Events (D-052). An AI and privacy notice appears before the first
     message, and STOP and "delete my data" work as on the apps.
   - **Abuse limits:** per-visitor, per-IP and per-business limits, plus the daily AI budget.
     A bot check (such as Cloudflare Turnstile) switches on under attack.
@@ -941,7 +954,7 @@ for a paid hosted service were dropped.*
   for them."
 
 ### D-048 · Plugins instead of forks, and a built-in "your own API" order connector
-**Phase 2 · Accepted** · *24 Nov 2026, from your idea that brands can fork and add their own APIs.*
+**Phase 5 · Accepted** · *24 Nov 2026, from your idea that brands can fork and add their own APIs. Moved from Phase 2 by D-053.*
 
 - **Problem:** Brands with their own systems (an Amazon-like or WROGN-style app) need their own
   tools and order sources. Forking the code works, but a fork drifts: it stops receiving
@@ -993,3 +1006,140 @@ for a paid hosted service were dropped.*
   prompt.
 - **Say it like this:** "The model fills in a form — reply, no reply, or hand over — and code
   acts on it; nothing is inferred from free text."
+
+### D-050 · Replyo is a chatbot builder: bot types are presets over one engine
+**All phases · Accepted** · *Your direction, 24 Nov 2026 (Addendum 3 in BRIEF.md). Narrows
+D-030.*
+
+- **Problem:** Replyo was planned as AI customer support. But people want chatbots for many
+  jobs: FAQs, course help, docs, events, collecting enquiries — and customer care for
+  businesses with a team. Building each as its own product would multiply the work, and the hard
+  parts (channels, reliability, safety) would be written several times.
+- **Options:**
+  - (a) stay a customer-support product;
+  - (b) a separate product for each use case;
+  - (c) one engine, with bot types as presets that switch skills on or off;
+  - (d) a drag-and-drop flow builder, like Botpress or Voiceflow.
+- **Decision:** (c).
+  - **Four types:**
+    - *Q&A bot* (the default): answers from your content;
+    - *customer care*: adds handing chats to a person, a team inbox, tickets and order status;
+    - *lead capture*: adds collecting names and phone numbers, with consent;
+    - *start from scratch*: your own instructions, with every skill off until you switch it on.
+  - **Skills are the building blocks:** answering from content, handoff, tickets, order
+    lookups, lead capture — later, appointment booking. A type only decides which start on;
+    owners can change them later.
+  - **Rules that hold for every type:**
+    - Q&A, customer-care and lead bots answer only from their owner's content, or say they
+      don't know. Only start-from-scratch bots may use general knowledge.
+    - WhatsApp only takes bots about the owner's own business, never start-from-scratch bots:
+      Meta has banned general-purpose AI chatbots there since 15 Jan 2026. This narrows D-030.
+    - On Telegram, every user taps Agree before any AI processing, whatever the type (D-037).
+- **Why:** with one engine, everything hard is built and tested once, and a type is just data,
+  so adding one later is cheap. A flow builder (d) is a whole product of its own, and types plus
+  switches cover most needs.
+- **Trade-off:** the engine checks skills in a few places (the prompt, commands, tools,
+  channels). And a type can't do anything the engine doesn't support, where a flow builder could.
+- **Say it like this:** "Bot types are presets over composable skills, not separate products, so
+  channels, reliability and safety are built once."
+
+### D-051 · Accounts have many bots, and each bot's settings drive the AI
+**Phase 2 · Accepted** · *24 Nov 2026, with D-050.*
+
+- **Problem:** In Phase 1, one business is one bot: the AI reads the business's name, type and
+  description, and every channel belongs to the business. A chatbot builder needs many bots per
+  account, each with its own content, instructions and channels.
+- **Options:**
+  - (a) one account per bot: simple, but owners juggle logins, and a team can't share bots;
+  - (b) an account with many bots, with isolation still per account;
+  - (c) isolation per bot (Row-Level Security keyed on the bot).
+- **Decision:** (b).
+  - **Accounts** are today's tenants: the Row-Level Security boundary stays exactly where it is
+    (D-009).
+  - A **`bots`** table, one row per bot inside an account: type, instructions, tone, language,
+    greeting, the fallback contact, "answer only from my content", skills, health-topics
+    rules, appearance, and a secret for signing logged-in users (D-052).
+  - **Every channel belongs to one bot**, and a bot can have many channels. Content, AI
+    settings and costs belong to the bot.
+  - **The AI's prompt is built from the bot**, not from the account's business type. The clinic
+    rules become a health-topics switch any bot can turn on.
+  - **Migration:** each Phase 1 business becomes an account with one bot, and every existing
+    channel points at it, so nothing built so far breaks.
+- **Why:** bots in one account share a team and a bill, which is how people work. And one
+  isolation boundary is simpler to prove than two.
+- **Trade-off:** a bug could mix up two bots *of the same account* (never two accounts), so tests
+  check that a bot only ever searches its own content.
+- **Say it like this:** "Accounts are the security boundary and bots are the product unit: RLS
+  keeps accounts apart, and tests keep one account's bots apart."
+
+### D-052 · A developer kit in layers, like RainbowKit on wagmi
+**Phase 3 · Accepted** · *Your direction, 24 Nov 2026 (Addendum 3 in BRIEF.md). Revises D-047.*
+
+- **Problem:** Developers want a bot inside their own app. An API alone makes them build the
+  whole chat UI: messages, typing, history, reconnecting, accessibility. A fixed iframe can't be
+  made to look like their app. RainbowKit shows a better way for wallets: a complete UI that
+  works the moment you drop it in, with every layer underneath still open.
+- **Options:**
+  - (a) the API only;
+  - (b) only the iframe bubble, with a React wrapper around it (D-047's plan);
+  - (c) layers: a chat API, a framework-free client library, and a React kit with themes and a
+    headless hook — keeping the iframe bubble for sites without code.
+- **Decision:** (c).
+  - **Chat API v1:**
+    - publishable keys (`pk_`) for browsers: they can only chat with one bot, and only from its
+      allowed domains;
+    - secret keys (`sk_`) for servers: stored only as hashes, shown once, and refused when sent
+      from a browser;
+    - identity tokens, signed by the developer's own server, for logged-in users (D-047's
+      rule);
+    - each message carries a client ID, so a retry never duplicates it;
+    - live events over Server-Sent Events, which resume after a dropped connection with
+      `Last-Event-ID`.
+  - **`@replyo/client`:** framework-free TypeScript over the API, the way wagmi and viem sit
+    under RainbowKit. Vue, Svelte, plain JavaScript and React Native can use it.
+  - **`@replyo/react`:**
+    - `ReplyoProvider`, `<ChatBubble />` and `<ChatPanel />`;
+    - `useReplyoChat()` for your own design, like RainbowKit's `ConnectButton.Custom`;
+    - `lightTheme()` and `darkTheme()`;
+    - styles scoped with `--replyo-*` variables and prefixed class names; English and Hindi.
+  - **We use our own kit everywhere:** the script-tag bubble, the shareable link page and the
+    dashboard's test chat are all built from `@replyo/react`.
+  - **The kit renders inside the developer's app**, not in an iframe: it's their site and their
+    users. **The iframe stays for the no-code script tag**, where a site may run anyone's
+    scripts (D-047).
+  - Published to npm with semver, a changelog and provenance; MIT (D-046).
+- **Why:** developers get a working chat in minutes and lose nothing when they want control. One
+  UI is built and tested once. And SSE is plain HTTP that any client can use.
+- **Trade-off:** a public SDK is a promise — breaking it breaks other people's apps — so changes
+  go through semver and deprecation warnings. React comes first; other frameworks use the client
+  library (or the bubble) for now.
+- **Say it like this:** "Like RainbowKit on wagmi: a framework-free client, a React kit on top,
+  and a headless hook — and our own bubble, link page and dashboard are built from the same kit."
+
+### D-053 · Phase order after Phase 1: knowledge, developer kit, builder, skills
+**Phases 2–7 · Accepted** · *24 Nov 2026, with D-050 – D-052.*
+
+- **Problem:** The order after Phase 1 — knowledge and tools, then the dashboard and inbox, then
+  analytics, onboarding and billing — was made for a support product. For a chatbot builder, the
+  inbox and order tools matter to one bot type only, while the web and a way to build bots
+  matter to all of them.
+- **Options:** (a) keep the order and add the new work at the end; (b) reorder, so that each
+  phase leaves something usable for every bot type.
+- **Decision:** (b):
+  - Phase 2: bots and knowledge;
+  - Phase 3: developer kit and web;
+  - Phase 4: builder dashboard;
+  - Phase 5: skills — customer care and lead capture;
+  - Phase 6: sign-up, billing and analytics;
+  - Phase 7: production on AWS.
+
+  The kit comes **before** the dashboard: the dashboard's test chat is built from it, and bots
+  made from the command line can use the kit meanwhile.
+- **Why:** after every phase there's a working product to show: Q&A bots on Telegram (2), then
+  on any website and inside apps (3), made without code (4), with a team behind them (5),
+  self-serve with costs (6), and live (7).
+- **Trade-off:** one phase more than before (seven after Phase 0). The team inbox, which the brief
+  put in its Phase 3, arrives in Phase 5.
+- **Say it like this:** "We reordered so every phase ships something usable, and built the SDK
+  before the dashboard, so the dashboard is built on it."
+

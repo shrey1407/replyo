@@ -1,14 +1,17 @@
 # Replyo
 
-**Every customer, answered.** AI customer support for Indian businesses: on WhatsApp, on
-Telegram, and — from Phase 3 — in a chat widget on their own website or app.
+**Every question, answered.** Build an AI chatbot from your own content — a Q&A bot, customer
+care, lead capture, or one from scratch — and put it anywhere: a website, a shareable link,
+Telegram, WhatsApp, or inside your own app with a ready-made React kit.
 
 Replyo is open source under the MIT license (the `LICENSE` file arrives before the repo goes
 public; [D-046](docs/DECISIONS.md)).
 
 > Status: **Phase 1 done.** Telegram and WhatsApp messages come in, are saved and
 > deduplicated, and get AI replies through a send queue, with a reconciler that re-queues
-> anything stuck. Next: the knowledge base and tools (Phase 2).
+> anything stuck. Today each demo business has one bot. Next: accounts with many bots, each
+> answering from its own content (Phase 2); then the developer kit and web chat (Phase 3), the
+> builder dashboard (Phase 4), and customer-care and lead-capture skills (Phase 5).
 > The plan, architecture, security model and design decisions live in [docs/](docs/PLAN.md).
 
 ## Quick start
@@ -25,7 +28,7 @@ roles, applies migrations, seeds two demo businesses and starts everything:
 | Service       | URL                          | What it is                                                |
 | ------------- | ---------------------------- | --------------------------------------------------------- |
 | api           | http://localhost:3000/readyz | Webhooks, REST API, WebSocket (grows from Phase 1)        |
-| dashboard     | http://localhost:5173        | React app (placeholder until Phase 3)                     |
+| dashboard     | http://localhost:5173        | React app (placeholder until Phase 4)                     |
 | mock-channels | http://localhost:4010        | Fake WhatsApp and Telegram APIs for development and tests |
 | mailpit       | http://localhost:8025        | Catches every email the app sends                         |
 | PostgreSQL    | 127.0.0.1:55432              | PostgreSQL 17 + pgvector                                  |
@@ -92,7 +95,8 @@ pnpm demo:whatsapp
    ```
 
 4. Message your bot from your phone: send `/start`, tap **Agree & continue**, then ask
-   anything. Until the AI arrives (milestone 2), it answers with a fixed acknowledgement.
+   anything. Without an LLM key, replies come from the free mock AI and start with
+   "(mock AI)" — see "Real AI replies" below.
 
 To go back to the fake Telegram, remove both lines from `.env` and run step 3 again.
 `pnpm demo` plays a customer on the fake Telegram, so it needs this fake mode.
