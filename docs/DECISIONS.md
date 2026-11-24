@@ -1730,3 +1730,246 @@ D-030.*
   write their own.
 - **Say it like this:** "Each bot's privacy notice is generated from its actual configuration,
   so it can't drift from what the bot does."
+
+### D-080 · Tool calling: the model proposes, code runs it — a loop on top of the reply form
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 1. Builds on D-015 and D-049.*
+
+- **Problem:** Customer-care bots must look things up (orders, hours, products) and act (raise a
+  ticket, hand over). The answer step only filled in a fixed reply form (D-049). How does the
+  model use tools without becoming the one who decides?
+- **Options:** (a) let the model write a "command" in its reply text and parse it; (b) the
+  provider's function calling, looped: the model asks, we run, it answers; (c) decide every
+  tool call in code before the model (keyword rules), and only let the model write words.
+- **Decision:** (b), kept on a short leash, in `core/ai/answer.ts`:
+  - the model either fills in the reply form or asks for tools; Replyo runs them and hands the
+    results back as JSON. At most **3 rounds** with tools; the 4th call must answer
+    (`tool_choice: none`). The whole answer step has **20 s**; each tool **5 s**;
+  - arguments are checked with **zod** (non-strict tool schemas, so optional arguments work and
+    other OpenAI-compatible providers accept them). An invalid call goes back to the model
+    with the reason **once**; a second one ends in the polite fallback (EC-D10);
+  - **side effects are decisions, not actions**: `handoff_to_human` only records that a person
+    is needed; the turn switches the chat over at the last moment, under its lease, so a human
+    takeover still wins the race (D-017). A tool that must act at once (a ticket) is
+    idempotent, so a discarded draft and a retried turn give the same ticket;
+  - every call is recorded in `tool_calls` (tool, outcome, time taken) — **never the
+    arguments or the result**. Rate limits count from that record (order lookups: 5 an hour);
+  - tools come with **skills** (D-050): handoff → `handoff_to_human`, tickets →
+    `create_support_ticket`, orders → the order and product tools; `get_store_hours` goes to any
+    bot whose owner set opening hours. A bot without tools works exactly as in Phase 2, and
+    `composeAnswer` keeps its signature (tools arrive through its dependencies).
+- **Why:** function calling is what the models are trained for, and the loop is easy to bound.
+  Keeping decisions (handoff, identity prompts) in code keeps them testable and unarguable;
+  bounding rounds, time and retries keeps cost and latency predictable.
+- **Trade-off:** each tool round is one more model call (cost and a second or two). Non-strict
+  schemas mean the occasional malformed call — which the second-chance rule absorbs.
+- **Say it like this:** "The model proposes tool calls; code validates them, runs them with
+  server-side identity, bounds the loop, and turns side effects into decisions it applies at the
+  last moment."
+
+### D-081 · The plugin interface v1: its own tiny package, the same one built-in tools use
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 1. Implements D-048.*
+
+- **Problem:** D-048 promised plugins instead of forks. A plugin interface is a promise to
+  other people's code: what is in it, how small can it be, and how do we stop a plugin from
+  reaching what it shouldn't?
+- **Options:** (a) plugins import the core and get everything it has (the database, the
+  queues); (b) a separate, tiny package with only the interface, and a narrow context object;
+  (c) plugins as separate services called over HTTP.
+- **Decision:** (b):
+  - **`@replyo/plugin-api`** holds the whole interface: `definePlugin`, `defineTool`, the
+    context type and `PLUGIN_API_VERSION = 1`. A plugin is a name and some tools; a tool is a
+    name, a description for the AI, a **zod** input schema, the skills that switch it on, and
+    `run(input, context)`;
+  - plugins live in **`plugins/`**, listed in `plugins/index.ts` (one import and one line per
+    plugin). The worker and the command line load that list at start; a plugin written for
+    another version, a taken or badly formed name, or an input that isn't an object **stops the
+    worker at start**, not in a customer's chat;
+  - a plugin's `run` gets a **frozen context with only** the account ID, the bot, the chat's
+    channel and language and an abort signal for the 5 s limit — no database, no effects,
+    nothing the AI chose about *who*. The **verified customer** (D-015) is added only for tools
+    that declare `needsCustomer`: a tool gets no personal data it didn't ask for;
+  - Replyo's own tools implement the same interface, plus two powers plugins don't get: the
+    database and a say in what the turn does next;
+  - the sample plugin, `plugins/delivery-pincode`, answers "do you deliver to 560001?" and
+    touches no core file.
+- **Why:** a small interface is a promise we can keep; the frozen context makes "the core
+  enforces identity for every tool" true by construction; loading at start fails fast.
+- **Trade-off:** plugins run in the worker's process: a plugin can still do anything Node can
+  (it's code the operator chose to install). Adding one means editing the list and redeploying,
+  not uploading it at runtime.
+- **Say it like this:** "Plugins get a versioned, minimal interface and a frozen context with
+  only the verified customer — the same interface our own tools use, minus the database."
+
+### D-082 · Proving who you are is code's job: fixed messages and Telegram's own button
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Implements D-036 and TRACKS contract 1.*
+
+- **Problem:** Before an order lookup, the customer must prove who they are. If the AI writes
+  that request, it may ask them to *type* their phone number — which proves nothing — or word
+  it differently every time, in a moment that matters for privacy.
+- **Options:** (a) let the AI phrase it, guided by the prompt; (b) the order tool reports
+  "identity needed", and code sends a fixed, translated message: on Telegram with the
+  "Share my phone number" button, on the web "please log in, or continue on WhatsApp".
+- **Decision:** (b):
+  - order tools match only `verifiedIdentityOf(contact)`; with nothing verified they return
+    `identity_needed` and set `effects.identityNeeded`, and the turn replaces the AI's words
+    with the fixed text (`texts.sharePhoneAsk`, `texts.loginForOrders`);
+  - on Telegram a contact card counts only when its `user_id` is the sender's own; a forwarded
+    or someone else's card gets "that isn't your own number" and the button again; a typed
+    number never counts; the phone is kept with a keyed hash and asked for again after
+    **90 days**; the button goes away with the next reply;
+  - after the tap, the AI turn runs on the card, so the person's original question ("where's my
+    order?") is answered at once: one tap, then the order.
+- **Why:** identity is a security boundary, so it belongs to code, like D-049's decisions; the
+  same words every time are also easier to trust.
+- **Trade-off:** the fixed text can't adapt to a mixed question ("hours, and my order?"); the
+  person asks the other half again.
+- **Say it like this:** "The AI never asks for proof of identity in its own words: a tool says
+  'identity needed', and code sends a fixed message with the platform's verified-phone button."
+
+### D-083 · Imported orders keep the customer only as keyed hashes
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Builds on D-013 and D-018.*
+
+- **Problem:** An order CSV holds every customer's phone number and email. Replyo needs them
+  only to answer one question: does this order belong to the person chatting?
+- **Options:** (a) store them as they are; (b) store them encrypted; (c) store only a keyed
+  hash (HMAC-SHA256 with `IDENTITY_HASH_PEPPER`), and hash the verified customer's phone the
+  same way at lookup.
+- **Decision:** (c). `imported_orders` has `phone_hash` and `email_hash`, never the values; the
+  CSV source looks orders up by hash; nothing in the tools ever shows a phone, an email or an
+  address. Orders stay in their own table and are never embedded (D-013, EC-E17).
+- **Why:** equality is all we need, and a hash answers it. A leaked dump of the table, without
+  the pepper, doesn't reveal who ordered what.
+- **Trade-off:** the pepper can't be rotated without re-importing the CSV, and the owner can't
+  read the phone numbers back from Replyo — they have their own copy.
+- **Say it like this:** "We store a keyed hash of each order's phone and email: enough to match
+  the verified customer, useless in a leaked dump."
+
+### D-084 · Products are a catalog searched by a tool, not pieces of content
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Changes ARCHITECTURE §7's plan.*
+
+- **Problem:** The plan put each product in two places: a row in `products` *and* a searchable
+  piece of content. Products belong to the account, pieces to one bot; and two copies of a price
+  can disagree after an upload.
+- **Options:** (a) rows plus a piece per product, as planned; (b) rows only, searched by the
+  `search_products` tool with keywords and near spellings (pg_trgm), prices in paise.
+- **Decision:** (b). A products CSV replaces the account's catalog in one transaction
+  (duplicate SKUs reported, "₹1,299.00" read as 129,900 paise). `search_products` is offered to
+  bots with the orders skill once a catalog exists, and the prompt says prices and stock come
+  only from it.
+- **Why:** one source of truth for prices (D-013); shared by every customer-care bot of the
+  account; nothing to re-embed when stock changes.
+- **Trade-off:** a bot without the tool (a Q&A bot) can't quote the catalog — that is content it
+  would need as a file of its own.
+- **Say it like this:** "Prices live in rows and are read by a tool, never retrieved as text, so
+  the bot can't quote yesterday's price."
+
+### D-085 · "Your own API": signed requests, nothing trusted from the answer
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 2. Implements D-048's connector.*
+
+- **Problem:** A business with its own system wants Replyo to read its orders. Replyo must call
+  a URL the business chose — an SSRF door — and trust an answer it can't check.
+- **Decision:** a small, documented protocol:
+  - two endpoints: `GET <base>/orders/<number>` (`{"order": …}` or 404) and
+    `GET <base>/orders?phone=…&email=…&customer_id=…&since=…` (`{"orders": [...]}`);
+  - every request carries `x-replyo-timestamp` and `x-replyo-signature: v1=<hex>`, an
+    HMAC-SHA256 with a per-account secret over `v1:<timestamp>:<METHOD>:<path?query>:<sha256 of
+    the body>`; the business refuses timestamps more than 5 minutes off. The secret is made by
+    Replyo, shown once, stored envelope-encrypted and bound to its row (D-044);
+  - HTTPS only, through the SSRF-safe fetcher, no redirects followed, 5 s, 256 KB, and the answer
+    checked with zod;
+  - **whatever comes back, the core checks it**: the number must be the one asked for, and the
+    order must belong to the verified customer — for every source, Shopify included (whose
+    search returns *everything* when it doesn't know a filter).
+- **Why:** signing lets the business know it's Replyo; the checks mean a bug or a lie in their
+  API can't show one customer another's order (T-38). The sample store in mock-channels is the
+  reference implementation of the receiving side.
+- **Trade-off:** businesses must implement the signature check (a dozen lines); calls are live,
+  so their API's uptime is the tool's uptime. And "belongs to the customer" means any phone or
+  email on the order — the buyer's, or the delivery address's: someone a gift is shipped to can
+  see that order's status, as a courier's tracking page would show them.
+- **Say it like this:** "We sign every call to a business's API, call it like an untrusted
+  website, and re-check every answer ourselves — the number and the customer."
+
+### D-086 · Handoff triggers are decided by code, from what happened
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 3. Builds on D-017 and D-049.*
+
+- **Problem:** A customer-care bot must hand a chat to a person at the right moments: when
+  they ask, when the AI can't help, when they're upset, when something is broken. Left to the
+  model alone, that is a judgement call made differently every time.
+- **Options:** (a) the model's `needs_human` only; (b) code-decided triggers from signals,
+  with the model's judgement as one of them.
+- **Decision:** (b), for bots with the handoff skill only (others share the owner's contact):
+  - **the person asks** — `/human`, the button, or the understand step's `wants_human`;
+  - **the AI decides** — `handoff_to_human` (its reason kept, masked) or `needs_human`;
+  - **angry** — the understand step's new `angry` flag hands over before any answer is written;
+  - **unsure twice in a row** — the reply carries `not_sure`, and the next unsure one hands over
+    (the first one offers a person, as before);
+  - **the same question three times** — compared by shared words; the third goes to a person
+    without another AI call;
+  - **a tool keeps failing** — two errors or timeouts in the chat within 30 minutes;
+  - **the budget is used up** — a person instead of an apology, with no AI call.
+
+  Every handoff is recorded (`handoffs`: reason, note, summary, claimed, alerted, ended; one
+  open per chat). The handover message knows the business hours: "connecting you" while open,
+  "a person will reply here tomorrow at 10:00" while closed. A short AI summary is written for
+  the agent within a minute (counted against the daily budget; skipped when it's used up).
+- **Why:** the triggers are cheap facts (a flag, a count, a comparison) rather than another
+  model call, so they're testable and can't be argued away by a customer.
+- **Trade-off:** word overlap misses a question rephrased three ways; the unsure rule waits for
+  a second miss. Both are tuned on real chats later.
+- **Say it like this:** "The model is one signal among several; code turns signals —
+  anger, repeats, failures, budget — into a handoff, with a message that knows business hours."
+
+### D-087 · Leads: asked once, under a consent line written by code, with details the AI never touches
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 3. Implements T-45 and SECURITY.md §7.6.*
+
+- **Problem:** A lead-capture bot collects names and phone numbers — personal data under DPDP.
+  The person must know what happens to it, agree, and not be pestered; and a model passing
+  phone numbers around can mistype or invent one.
+- **Options:** (a) the AI asks and passes the details to a tool; (b) the AI only signals
+  intent ("ask", "save", "declined"); code adds a fixed consent line and reads the details from
+  the person's own messages.
+- **Decision:** (b):
+  - `capture_lead("ask")` makes the turn append the **consent line** — fixed, translated,
+    versioned (`LEAD_CONSENT_VERSION`): the details go only to that business, to contact them
+    about this; reply "no" if you'd rather not. On Telegram the share-phone button comes with
+    it. The ask is recorded **in the same transaction as the message that carries the line**
+    (one row per chat, so a second ask is refused): a turn that ends any other way — a
+    handoff, an error — records no ask;
+  - `capture_lead("save")` works only once that message was sent, and after the person has
+    written since; a name is kept only if they wrote it themselves;
+    Replyo reads the last valid phone and email from their own messages (or the number
+    WhatsApp or Telegram verified), checks them, and saves the lead with the consent version and
+    time. Nothing personal is stored before that; a "no" is final;
+  - leads are deleted with the customer's other data (erasure), exported as a CSV that can't
+    run formulas, and the owner is emailed.
+- **Why:** consent is provable (the exact text version, the time), asking once is a database
+  fact, and the AI can't invent a number it never handles.
+- **Trade-off:** the consent line is the same for every business (adjustable per version, not
+  per bot), and a person who gives their number before the line is shown is asked to confirm.
+- **Say it like this:** "The model decides when to ask; code shows a versioned consent line,
+  takes the details from the customer's own words, and saves only after they answer."
+
+### D-088 · Owner emails go through an outbox, sent by a minute job over SMTP
+**Phase 5 · Accepted** · *24 Nov 2026, track B milestone 3. Same pattern as D-003 and §4.4.*
+
+- **Problem:** The owner must hear about a new lead and a handoff nobody answered for 15
+  minutes. Sending mail inside a chat's transaction would make the chat wait on a mail server,
+  and a crash could lose the email or send it twice.
+- **Options:** (a) send at once from the AI turn; (b) save a `notifications` row in the same
+  transaction, and let a job send it; (c) a third-party notifications service.
+- **Decision:** (b): one row per subject (a lead, a handoff), written in the transaction that
+  creates it. A `skills-housekeeping` job runs every minute in the worker: it finds work across
+  accounts through one narrow database function (`skills_work`, IDs only, like the reconciler),
+  then handles each piece inside its own account — summaries, the 15-minute check (counting
+  opening hours only), and sending. Emails are written at send time from their subject (no
+  copy of personal data in the outbox), go out over SMTP with nodemailer (Mailpit locally),
+  are retried 5 times with a growing pause, and never carry a header with a line break. A
+  sender takes a 2-minute lease on each email first, so overlapping runs never send it twice. Alerts go to a per-bot
+  `alert_email` until Phase 4 brings users.
+- **Why:** chats never wait for email; nothing is lost, and nothing is sent twice in normal
+  operation; one job, one pattern for every owner alert to come.
+- **Trade-off:** up to a minute's delay; a crash between sending and recording can send one
+  email twice (at-least-once, D-006).
+- **Say it like this:** "Owner emails use the outbox pattern — written in the same transaction
+  as the lead, sent by a minute job — so chats never wait on SMTP and nothing is lost."

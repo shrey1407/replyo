@@ -230,6 +230,25 @@ export const webChatSection = z.object({
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
 });
 
+/**
+ * Phase 5, skills. Shopify stores are reached at https://<shop>; locally and in tests they can
+ * be the fake in mock-channels instead (http://mock-channels:4010/shopify). Refused in production.
+ */
+export const skillsSection = z.object({
+  SHOPIFY_API_BASE_URL: optional(httpUrl()),
+  /**
+   * Owner emails (new leads, a handoff waiting 15 minutes): smtp://user:pass@host:587 or
+   * smtps://…:465. Locally Mailpit catches them (smtp://mailpit:1025). Unset: no emails.
+   */
+  SMTP_URL: optional(urlWith(['smtp:', 'smtps:'], 'smtp:// or smtps://')),
+  EMAIL_FROM: required().default('Replyo <alerts@replyo.local>'),
+});
+
+/** The command line imports order CSVs, keeping customers only as keyed hashes (D-083). */
+export const migrateSkillsSection = skillsSection.extend({
+  IDENTITY_HASH_PEPPER: optional(required().min(32, 'must be at least 32 characters')),
+});
+
 // ---- Rules that span variables, enforced for every process. ----
 
 type EnvRecord = Record<string, unknown>;
@@ -313,6 +332,9 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
       if (typeof value === 'string' && TURNSTILE_TEST_KEY.test(value)) {
         fail(key, "is one of Cloudflare's public test keys");
       }
+    }
+    if (env.SHOPIFY_API_BASE_URL !== undefined) {
+      fail('SHOPIFY_API_BASE_URL', 'is for development and tests only (the fake Shopify)');
     }
   });
 }

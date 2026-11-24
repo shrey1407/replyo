@@ -1,5 +1,7 @@
 import type { Logger } from '@replyo/observability';
 import express, { type Express } from 'express';
+import { SampleStore, sampleStoreRouter } from './sample-store.js';
+import { FakeShopify, shopifyFakeRouter } from './shopify-fake.js';
 import { FakeTelegram, telegramFakeRouter } from './telegram-fake.js';
 import { FakeWhatsApp, whatsAppFakeRouter } from './whatsapp-fake.js';
 
@@ -24,6 +26,9 @@ export function createMockChannelsApp(
   logger: Logger,
   fakeTelegram: FakeTelegram = new FakeTelegram(logger),
   fakeWhatsApp: FakeWhatsApp = new FakeWhatsApp(logger),
+  // Phase 5: order sources — a fake Shopify, and a sample store with its own order API.
+  fakeShopify: FakeShopify = new FakeShopify(logger),
+  sampleStore: SampleStore = new SampleStore(),
 ): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -47,6 +52,8 @@ export function createMockChannelsApp(
 
   app.use(telegramFakeRouter(fakeTelegram));
   app.use(whatsAppFakeRouter(fakeWhatsApp));
+  app.use(shopifyFakeRouter(fakeShopify));
+  app.use(sampleStoreRouter(sampleStore));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'not_found' });
@@ -56,3 +63,5 @@ export function createMockChannelsApp(
 
 export { FakeTelegram } from './telegram-fake.js';
 export { FakeWhatsApp } from './whatsapp-fake.js';
+export { FakeShopify, type FakeShopifyOrder, type ShopSetup } from './shopify-fake.js';
+export { SampleStore, type SampleOrder, type SampleStoreMode } from './sample-store.js';

@@ -2,11 +2,16 @@ import { withTenant, type Db } from '@replyo/db';
 import {
   LlmError,
   NO_USAGE,
+  type LlmMessage,
   type LlmProvider,
   type LlmUsage,
   type ReasoningEffort,
 } from '@replyo/llm';
+import type { BotSkills } from '../bots.js';
+import type { HandoffReason } from '../skills/handoff.js';
 import { searchConfidence, searchKnowledge, type SearchHit } from '../knowledge/search.js';
+import type { ToolChat, TurnEffects } from '../skills/tool.js';
+import type { Toolbox, ToolSession } from '../skills/toolbox.js';
 import * as texts from '../texts.js';
 import {
   conversationTurns,
@@ -32,7 +37,18 @@ import {
  * 4. post-process — links only to places the bot's own content mentions; a "More:" link to the
  *    page the answer came from.
  * Used by the AI turn, the `ask` command and the eval set, so all three behave the same.
+ *
+ * With tools (Phase 5, ARCHITECTURE §6 "Tools"), step 3 is a loop: the model either answers or
+ * asks for tools; Replyo runs them and hands the results back — at most 3 rounds, within 20 s.
+ * An invalid call goes back to the model once; a second one ends in the fallback.
  */
+
+/** Rounds in which the model may call tools; the next call must answer (EC-D11). */
+export const TOOL_ROUNDS = 3;
+/** The answer step's time, tool rounds included (ARCHITECTURE §6, step 7). */
+export const ANSWER_BUDGET_MS = 20_000;
+/** Calls the model may ask for at once; more get a refusal. */
+const CALLS_PER_ROUND = 4;
 
 export interface AiSettings {
   model: string;
@@ -48,6 +64,8 @@ export interface AnswerDependencies {
   llm: LlmProvider;
   ai: AiSettings;
   embedding: { model: string; dimensions: number; timeoutMs: number };
+  /** Tools (Phase 5). Without them, the AI only answers from content, as in Phase 2. */
+  tools?: Toolbox;
 }
 
 export interface AnswerInput {
@@ -60,6 +78,10 @@ export interface AnswerInput {
   latest: PromptMessage[];
   /** Whether the bot has content. Without any, there's nothing to search or understand for. */
   hasContent: boolean;
+  /** The bot's skills: which tools it gets (D-050). The profile's, when missing. */
+  skills?: BotSkills;
+  /** The chat, for tools that act for the customer. Absent in `replyo ask` and the eval. */
+  chat?: ToolChat;
 }
 
 /** One model call, for `llm_runs`. */
@@ -90,6 +112,10 @@ export interface AnswerOutcome {
   /** The pieces of content the reply used. */
   sources: AnswerSource[];
   calls: ModelCall[];
+  /** What the tools decided (a handoff, a phone to share…), when the bot has tools. */
+  effects?: TurnEffects;
+  /** Why the answer hands over, when it does (Phase 5's handoff triggers). */
+  handoffReason?: HandoffReason;
 }
 
 const UNDERSTAND_HISTORY = 6;
@@ -220,7 +246,7 @@ export function keepAllowedLinks(reply: string, allowed: Set<string>): string {
 }
 
 /** The reply as it will be sent, and the pieces it used. */
-function finish(outcome: AnswerOutcome, input: AnswerInput): void {
+function finish(outcome: AnswerOutcome, input: AnswerInput, toolResults: string[]): void {
   const decision = outcome.decision!;
   const cited = [
     ...new Set(
@@ -240,6 +266,8 @@ function finish(outcome: AnswerOutcome, input: AnswerInput): void {
     input.bot.description ?? '',
     input.bot.instructions ?? '',
     input.bot.fallbackContact ?? '',
+    // Links a tool returned (a tracking page, a product) are the business's own data.
+    ...toolResults,
   ]);
   let reply = keepAllowedLinks(decision.reply, allowed);
   // Where to read more: the web page the answer came from.
@@ -268,6 +296,13 @@ export async function composeAnswer(
     // Fast paths (§6, step 5): no search and no answer call.
     if (understanding?.wants_human) {
       outcome.decision = decided({ needs_human: true });
+      outcome.handoffReason = 'asked';
+      return outcome;
+    }
+    // An angry person gets a person, when the bot has one (a handoff trigger, D-086).
+    if (understanding?.angry && input.bot.handoff) {
+      outcome.decision = decided({ needs_human: true });
+      outcome.handoffReason = 'angry';
       return outcome;
     }
     if (understanding?.intent === 'thanks') {
@@ -297,44 +332,146 @@ export async function composeAnswer(
     }
   }
 
-  const started = Date.now();
-  try {
-    const result = await deps.llm.complete({
-      model: deps.ai.model,
-      reasoningEffort: deps.ai.reasoningEffort,
-      maxOutputTokens: deps.ai.maxOutputTokens,
-      timeoutMs: deps.ai.timeoutMs,
-      output: REPLY_OUTPUT,
-      system: systemPrompt(input.bot, input.channel, reference),
-      messages: conversationTurns(input.history, input.latest),
-    });
-    const parsed = ReplyDecision.safeParse(result.json);
-    if (!parsed.success) {
-      outcome.failure = new LlmError('invalid_output', 'the reply had the wrong shape');
-    } else if (!parsed.data.no_reply && !parsed.data.needs_human && !parsed.data.reply.trim()) {
-      outcome.failure = new LlmError('invalid_output', 'the reply was empty');
-    } else {
-      outcome.decision = parsed.data;
+  const session = deps.tools
+    ? await deps.tools.open(deps.db, {
+        tenantId: input.tenantId,
+        botId: input.botId,
+        botName: input.bot.name,
+        skills: input.skills ?? input.bot.skills ?? { handoff: input.bot.handoff },
+        ...(input.chat ? { chat: input.chat } : {}),
+      })
+    : undefined;
+  if (session) outcome.effects = session.effects;
+  const toolResults = await answerWithTools(deps, input, outcome, reference, session);
+
+  // handoff_to_human asked for a person: that decision stands, whatever the model wrote after.
+  if (session?.effects.handoff) {
+    outcome.decision = decided({ needs_human: true });
+    delete outcome.failure;
+  }
+  if (outcome.decision?.needs_human) outcome.handoffReason ??= 'ai';
+  if (outcome.decision && !outcome.decision.no_reply && !outcome.decision.needs_human) {
+    finish(outcome, input, toolResults);
+  }
+  return outcome;
+}
+
+/**
+ * The answer, with tool rounds when the bot has tools: the model answers, or asks for tools;
+ * their results go back to it, until it answers or the limits are reached. Returns what the
+ * tools said (for the link check).
+ */
+async function answerWithTools(
+  deps: AnswerDependencies,
+  input: AnswerInput,
+  outcome: AnswerOutcome,
+  reference: ReferencePiece[] | undefined,
+  session: ToolSession | undefined,
+): Promise<string[]> {
+  const definitions = session?.definitions ?? [];
+  const messages: LlmMessage[] = conversationTurns(input.history, input.latest);
+  const system = systemPrompt(
+    input.bot,
+    input.channel,
+    reference,
+    definitions.map((d) => d.name),
+  );
+  const deadline = Date.now() + ANSWER_BUDGET_MS;
+  const toolResults: string[] = [];
+  let invalidCalls = 0;
+
+  for (let round = 0; ; round += 1) {
+    const mayCall = definitions.length > 0 && round < TOOL_ROUNDS;
+    const started = Date.now();
+    const remaining = deadline - started;
+    if (remaining <= 0) {
+      outcome.failure = new LlmError('timeout', 'the answer took too long');
+      return toolResults;
     }
-    outcome.calls.push({
-      purpose: 'reply',
+    const failed = (failure: LlmError, call?: Omit<ModelCall, 'errorCode'>) => {
+      outcome.failure = failure;
+      outcome.calls.push({
+        ...(call ?? {
+          purpose: 'reply',
+          model: deps.ai.model,
+          usage: NO_USAGE,
+          latencyMs: Date.now() - started,
+        }),
+        errorCode: failure.kind,
+      });
+      return toolResults;
+    };
+
+    let result;
+    try {
+      result = await deps.llm.complete({
+        model: deps.ai.model,
+        reasoningEffort: deps.ai.reasoningEffort,
+        maxOutputTokens: deps.ai.maxOutputTokens,
+        timeoutMs: Math.min(deps.ai.timeoutMs, remaining),
+        output: REPLY_OUTPUT,
+        system,
+        // A copy per call: the next round adds to the list, and a recorded request must not change.
+        messages: [...messages],
+        ...(definitions.length > 0
+          ? { tools: definitions, toolChoice: mayCall ? ('auto' as const) : ('none' as const) }
+          : {}),
+      });
+    } catch (err) {
+      return failed(failureOf(err));
+    }
+    const call = {
+      purpose: 'reply' as const,
       model: result.model,
       usage: result.usage,
       latencyMs: result.latencyMs,
-      ...(outcome.failure ? { errorCode: outcome.failure.kind } : {}),
-    });
-  } catch (err) {
-    outcome.failure = failureOf(err);
-    outcome.calls.push({
-      purpose: 'reply',
-      model: deps.ai.model,
-      usage: NO_USAGE,
-      latencyMs: Date.now() - started,
-      errorCode: outcome.failure.kind,
-    });
+    };
+
+    if (result.toolCalls?.length) {
+      // More rounds than allowed, or tools asked of a bot without any (EC-D11).
+      if (!mayCall || !session) {
+        return failed(new LlmError('invalid_output', 'the model kept calling tools'), call);
+      }
+      outcome.calls.push(call);
+      messages.push({ role: 'assistant', content: '', toolCalls: result.toolCalls });
+      for (const [i, toolCall] of result.toolCalls.entries()) {
+        if (i >= CALLS_PER_ROUND) {
+          messages.push({
+            role: 'tool',
+            toolCallId: toolCall.id,
+            content: JSON.stringify({ error: 'too_many_calls_at_once' }),
+          });
+          continue;
+        }
+        const run = await session.run(toolCall, deadline);
+        if (run.outcome === 'invalid') invalidCalls += 1;
+        toolResults.push(run.content);
+        messages.push({ role: 'tool', toolCallId: toolCall.id, content: run.content });
+      }
+      // An invalid call goes back to the model once; the second ends in the fallback (EC-D10).
+      if (invalidCalls >= 2) {
+        outcome.failure = new LlmError('invalid_output', 'the model made invalid tool calls');
+        return toolResults;
+      }
+      continue;
+    }
+
+    const parsed = ReplyDecision.safeParse(result.json);
+    if (!parsed.success) {
+      return failed(new LlmError('invalid_output', 'the reply had the wrong shape'), call);
+    }
+    if (!parsed.data.no_reply && !parsed.data.needs_human && !parsed.data.reply.trim()) {
+      // An empty reply is fine when a tool already decided what happens next.
+      if (
+        !session?.effects.handoff &&
+        !session?.effects.identityNeeded &&
+        !session?.effects.leadConsent
+      ) {
+        return failed(new LlmError('invalid_output', 'the reply was empty'), call);
+      }
+    }
+    outcome.decision = parsed.data;
+    outcome.calls.push(call);
+    return toolResults;
   }
-  if (outcome.decision && !outcome.decision.no_reply && !outcome.decision.needs_human) {
-    finish(outcome, input);
-  }
-  return outcome;
 }

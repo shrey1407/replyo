@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { LlmError } from './errors.js';
-import type { EmbedRequest, EmbedResult, LlmProvider, LlmRequest, LlmResult } from './types.js';
+import type {
+  EmbedRequest,
+  EmbedResult,
+  LlmMessage,
+  LlmProvider,
+  LlmRequest,
+  LlmResult,
+} from './types.js';
 
 /**
  * A small client for OpenAI's Chat Completions API with structured outputs. Plain fetch, no
@@ -36,12 +43,39 @@ const ChatCompletion = z.object({
         message: z.object({
           content: z.string().nullish(),
           refusal: z.string().nullish(),
+          tool_calls: z
+            .array(
+              z.object({
+                id: z.string().min(1).max(200),
+                function: z.object({ name: z.string().max(100), arguments: z.string() }),
+              }),
+            )
+            .nullish(),
         }),
       }),
     )
     .min(1),
   usage: Usage.nullish(),
 });
+
+/** Our messages in Chat Completions' shape: tool calls and their results included. */
+function toWire(message: LlmMessage): Record<string, unknown> {
+  if (message.role === 'tool') {
+    return { role: 'tool', tool_call_id: message.toolCallId, content: message.content };
+  }
+  if ('toolCalls' in message) {
+    return {
+      role: 'assistant',
+      content: message.content || null,
+      tool_calls: message.toolCalls.map((call) => ({
+        id: call.id,
+        type: 'function',
+        function: { name: call.name, arguments: call.arguments },
+      })),
+    };
+  }
+  return { role: message.role, content: message.content };
+}
 
 const ErrorBody = z.object({
   error: z.object({ code: z.string().nullish(), type: z.string().nullish() }).nullish(),
@@ -137,15 +171,32 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
 
     async complete(request: LlmRequest): Promise<LlmResult> {
       const started = Date.now();
+      const tools = request.tools?.length ? request.tools : undefined;
       const body = {
         model: request.model,
-        messages: [{ role: 'system', content: request.system }, ...request.messages],
+        messages: [{ role: 'system', content: request.system }, ...request.messages.map(toWire)],
         response_format: {
           type: 'json_schema',
           json_schema: { name: request.output.name, strict: true, schema: request.output.schema },
         },
         max_completion_tokens: request.maxOutputTokens,
         ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
+        // Not strict: zod checks every call anyway, and an invalid one goes back to the model
+        // once (ARCHITECTURE §6, "Tools"). Strict tool schemas would also rule out optional
+        // arguments and parallel calls.
+        ...(tools
+          ? {
+              tools: tools.map((tool) => ({
+                type: 'function',
+                function: {
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.parameters,
+                },
+              })),
+              tool_choice: request.toolChoice ?? 'auto',
+            }
+          : {}),
       };
 
       const res = await post(endpoint, body, request.timeoutMs);
@@ -157,16 +208,8 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
       if (choice.finish_reason === 'length') {
         throw new LlmError('invalid_output', 'the reply was cut off (max tokens)');
       }
-      let json: unknown;
-      try {
-        json = JSON.parse(choice.message.content ?? '');
-      } catch {
-        throw new LlmError('invalid_output', 'the reply was not valid JSON');
-      }
-
       const usage = parsed.data.usage;
-      return {
-        json,
+      const result = {
         model: parsed.data.model,
         latencyMs: Date.now() - started,
         usage: {
@@ -176,6 +219,25 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
           reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
         },
       };
+      const calls = choice.message.tool_calls ?? [];
+      if (calls.length > 0) {
+        return {
+          ...result,
+          json: undefined,
+          toolCalls: calls.map((call) => ({
+            id: call.id,
+            name: call.function.name,
+            arguments: call.function.arguments,
+          })),
+        };
+      }
+      let json: unknown;
+      try {
+        json = JSON.parse(choice.message.content ?? '');
+      } catch {
+        throw new LlmError('invalid_output', 'the reply was not valid JSON');
+      }
+      return { ...result, json };
     },
   };
 }

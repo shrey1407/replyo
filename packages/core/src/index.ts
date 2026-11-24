@@ -202,7 +202,7 @@ export {
   findInvitation,
   INVITATION_LIFETIME_MS,
   listOpenInvitations,
-  normalizeEmail,
+  normalizeEmail as normalizeInvitationEmail,
   revokeInvitation,
   type FoundInvitation,
   type Invitation,
@@ -281,3 +281,159 @@ export {
   type PurgeCounts,
 } from './privacy/retention.js';
 export { exportContact, type ContactExport } from './privacy/export.js';
+
+// ---- Phase 5: skills (tools, plugins, orders, tickets, handoffs, leads) ----
+export {
+  addDays,
+  DAYS,
+  dayOf,
+  describeSpans,
+  hoursReport,
+  isTimeZone,
+  OpeningHours,
+  openMinutesSince,
+  openState,
+  parseWeeklyHours,
+  planFor,
+  wallClock,
+  type Day,
+  type OpenState,
+} from './skills/hours.js';
+export {
+  getSkillSettings,
+  setAlertEmail,
+  setOpeningHours,
+  type SkillSettings,
+} from './skills/settings.js';
+export {
+  listTickets,
+  openTicket,
+  TICKET_LIMITS,
+  ticketLabel,
+  type OpenTicketInput,
+  type OpenTicketResult,
+  type Ticket,
+} from './skills/tickets.js';
+export {
+  defineCoreTool,
+  noEffects,
+  type CoreTool,
+  type CoreToolContext,
+  type ToolChat,
+  type ToolServices,
+  type TurnEffects,
+} from './skills/tool.js';
+export {
+  createToolbox,
+  PluginError,
+  TOOL_LIMITS,
+  type Toolbox,
+  type ToolboxOptions,
+  type ToolOutcome,
+  type ToolRun,
+  type ToolSession,
+  type ToolTurn,
+} from './skills/toolbox.js';
+export { BUILT_IN_TOOLS } from './skills/tools/index.js';
+export { ANSWER_BUDGET_MS, TOOL_ROUNDS } from './ai/answer.js';
+export { DEMO_HOURS, DEMO_PRODUCTS_CSV, seedDemoSkills } from './skills/demo.js';
+export { isCallablePhone, normalizeEmail, normalizePhone } from './skills/contact-details.js';
+export {
+  CsvError,
+  decodeSpreadsheet,
+  formatRupees,
+  parsePricePaise,
+  parseSheetDate,
+  readCsvTable,
+} from './skills/csv-table.js';
+export {
+  belongsTo,
+  emailHash,
+  orderNumberKeys,
+  orderView,
+  ORDER_STATES,
+  OrderSourceAuthError,
+  phoneHash,
+  sameOrderNumber,
+  stateFromText,
+  type OrderNumber,
+  type OrderRecord,
+  type OrderSource,
+  type OrderState,
+  type PaymentState,
+} from './skills/orders/model.js';
+export {
+  connectOrderSource,
+  disconnectOrderSource,
+  openOrderSource,
+  OrderConnectError,
+  orderSecretContext,
+  orderSourceStatus,
+  type ConnectedOrderSource,
+  type ConnectOrderSourceInput,
+  type OrderConnectErrorCode,
+  type OrderSourceStatus,
+} from './skills/orders/connector.js';
+export {
+  importOrderCsv,
+  ORDER_CSV_LIMITS,
+  parseOrderCsv,
+  type OrderImportResult,
+} from './skills/orders/csv.js';
+export {
+  ownApiOrderSource,
+  OwnApiError,
+  SIGNATURE_HEADER,
+  signOrderRequest,
+  TIMESTAMP_HEADER,
+} from './skills/orders/own-api.js';
+export {
+  SHOP_DOMAIN,
+  SHOPIFY_API_VERSION,
+  SHOPIFY_QUERIES,
+  shopifyOrderSource,
+  type ShopifyCredentials,
+} from './skills/orders/shopify.js';
+export { RECENT_ORDER_DAYS, SHARED_PHONE_DAYS } from './skills/orders/tools.js';
+export {
+  importProductCsv,
+  listProducts,
+  parseProductCsv,
+  PRODUCT_CSV_LIMITS,
+  searchProducts,
+  type ProductImportResult,
+  type ProductMatch,
+} from './skills/products.js';
+export { recordSharedPhone } from './skills/share-phone.js';
+export {
+  askedThreeTimes,
+  handoffMessage,
+  listOpenHandoffs,
+  sameQuestion,
+  startHandoff,
+  toolsKeepFailing,
+  unsureLastTime,
+  type HandoffReason,
+  type StartHandoffInput,
+} from './skills/handoff.js';
+export {
+  HANDOFF_ALERT_MINUTES,
+  runSkillsHousekeeping,
+  SUMMARY_OUTPUT,
+  type HousekeepingDependencies,
+  type HousekeepingOptions,
+  type AlertMailer,
+} from './skills/housekeeping.js';
+export {
+  captureLead,
+  contactDetailsIn,
+  csvCell,
+  leadsCsv,
+  listLeads,
+  recordLeadAsk,
+  type CaptureResult,
+  type CaptureStep,
+  type Lead,
+  type LeadRow,
+} from './skills/leads.js';
+export type { PromptMessage } from './ai/prompt.js';

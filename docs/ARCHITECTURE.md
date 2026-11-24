@@ -496,6 +496,103 @@ whichever connector the business set up:
 Whatever the connector returns, the core does the identity match itself, so a bug in a
 business's API can't show one customer another customer's order.
 
+**As built in Phase 5 (track B, milestone 1): tools and plugins.**
+- *The loop* (`core/ai/answer.ts`, D-080): the answer model either fills in the reply form or
+  asks for tools. Replyo runs them and hands the results back as JSON, for at most 3 rounds; the
+  4th call must answer (`tool_choice: none`). The answer step has 20 s in all, each tool 5 s.
+  An invalid call (bad JSON, arguments zod rejects, a tool that doesn't exist) goes back to the
+  model once with the reason; a second one ends in the fallback. A tool that throws or runs out
+  of time reaches the model as `{"error":"unavailable"}`.
+- *The toolbox* (`core/skills/toolbox.ts`): built-in tools and plugins' tools, each offered only
+  to bots whose skills switch it on (D-050); `get_store_hours` to any bot with opening hours.
+  Every call is recorded in `tool_calls` (tool, outcome, time taken — never arguments or
+  results). Rate limits count from it, per customer per hour, across a group of tools.
+- *Decisions, not actions:* `handoff_to_human` sets the turn's `effects.handoff`; the turn hands
+  over under its lease, at the check before sending (D-017). Tools that must act at once are
+  idempotent (one open ticket per chat).
+- *Plugins* (D-081): `@replyo/plugin-api` is the whole interface (v1). Plugins sit in
+  `plugins/` and are listed in `plugins/index.ts`; the worker and the command line load them at
+  start and refuse a broken one. A plugin's `run` gets a frozen context: the account, the bot,
+  the chat's channel and language and an abort signal — no database; the verified customer
+  only for tools that set `needsCustomer`. Every call also stops at the answer step's deadline.
+- *Tools so far:* `handoff_to_human`, `get_store_hours` (a weekly table, holidays and special
+  days, overnight hours, the bot's or the account's time zone; computed in
+  `core/skills/hours.ts`), `create_support_ticket` (numbers per account from T-1001, one open
+  per chat and 3 a day per customer, both enforced by the database), and the sample plugin's
+  `check_delivery_pincode`.
+- *Tables:* `skill_settings` (per bot: opening hours), `tool_calls`, `support_tickets`.
+- *Without tools* — the eval set, a bot with no skills — the answer step is the Phase 2 one:
+  `composeAnswer(deps, input)` takes tools through `deps.tools`, the chat through `input.chat`.
+
+**As built in Phase 5 (track B, milestone 2): orders and products.**
+- *Who the customer is* comes only from `verifiedIdentityOf(contact)` (TRACKS contract 1). With
+  nothing verified, the order tools set `effects.identityNeeded` and the turn sends a fixed
+  message (D-082): on Telegram with a reply keyboard holding one `request_contact` button, on
+  the web "please log in, or continue on WhatsApp". A shared contact counts only when its
+  `user_id` is the sender's (EC-N24); the phone goes on the contact with a keyed hash (and comes
+  off any other Telegram contact of the account: a number has one owner at a time) and is asked
+  for again after 90 days; the next reply removes the keyboard, and the AI turn runs on the
+  card, so the original question is answered.
+- *Every source, one shape* (`core/skills/orders/`): `find(number)` and `recent(customer,
+  since)`. The core then keeps only orders whose number is the one asked for (`#1042` = `1042` =
+  `ORD-1042`, but `A-1042` ≠ `B-1042`) and that belong to the verified phone, email or user ID —
+  so a source that ignores a filter can't leak (Shopify's search returns everything when it
+  doesn't know a filter). Not found and someone else's look the same (EC-F02). The AI sees the
+  number, a status in plain words (EC-F08), payment, items, tracking and the expected date —
+  never a phone, email or address. 5 lookups per customer per hour across both tools.
+- *Order CSV:* one source per account (`order_connectors`). `orders:import` reads the usual
+  column names (Shopify's export as is: one row per item, merged), reports bad rows by number
+  and replaces `imported_orders` in one transaction; customers are kept as keyed hashes only
+  (D-083).
+- *Shopify* (checked against shopify.dev on 24 Nov 2026, API `2026-10`): GraphQL with
+  `X-Shopify-Access-Token`. A legacy custom app's token, or a Dev Dashboard app's client ID and
+  secret, traded for a 24-hour token (client-credentials grant) kept in memory and renewed a
+  minute early. Orders by `name:#1042`; recent orders through the customer (`phone:` / quoted
+  `email:`), since the orders search has no phone filter. Throttling (200 with `THROTTLED`) is
+  retried once; 401/403 mark the connector `failing`, and no call is made until the owner
+  reconnects (EC-F05). Phone and email are protected customer data the app must be granted.
+- *Your own API* (D-085): signed GETs through the SSRF-safe fetcher (which now takes headers and
+  a signal), https only, no redirects, 5 s, 256 KB, zod-checked answers. The sample store in
+  `apps/mock-channels` is the reference for the receiving side.
+- *Products* (D-084): `products:import` replaces the account's catalog (prices in paise,
+  duplicate SKUs reported); `search_products` uses the full-text index and pg_trgm's
+  `word_similarity` (near spellings), an exact SKU first, in stock first, at most 5, prices
+  formatted as ₹1,299. Offered once the account has a catalog.
+- *Secrets:* Shopify credentials and API secrets are envelope-encrypted and bound to the
+  connector's row (`order_connectors.secret:<id>`). Shopify credentials reach the command line
+  only through the environment (`scripts/connect-shopify.sh` asks for them hidden).
+- *Tables:* `order_connectors`, `imported_orders`, `products`.
+
+**As built in Phase 5 (track B, milestone 3): handoff triggers and lead capture.**
+- *Triggers* (D-086), for bots with the handoff skill, decided in the turn's final
+  transaction: the budget is used up (no AI call); the same question three times (compared by
+  shared words, no AI call); the person asks (`/human`, the button, `wants_human`); the AI
+  decides (`handoff_to_human`, `needs_human`); angry (the understand step's new `angry`, before
+  any answer); a tool failed twice in 30 minutes; unsure twice in a row (replies carry
+  `payload.not_sure`). `startHandoff` switches the chat, records it in `handoffs` (one open per
+  chat) and returns a message that knows the hours: "connecting you" while open, "a person will
+  reply here tomorrow at 10:00" while closed. Bots without handoff never hand over.
+- *The minute job* (`skills-housekeeping`, D-088): one cross-account query (`skills_work`, IDs
+  only) finds new handoffs to summarise, handoffs nobody answered, and emails to send; each is
+  then handled inside its account. Summaries come from the small model, as a `summary` cost
+  (skipped when the budget is used up). A handoff is "waiting" while the chat is in human
+  mode, unclaimed, and no agent has written; after 15 minutes of opening hours (all minutes
+  without hours) the owner is emailed once.
+- *Lead capture* (D-087): `capture_lead` with `ask`, `save` or `declined`. One `leads` row per
+  chat: `asked` (the consent line was shown, nothing personal kept), `saved` (with consent
+  version and time), `declined`. The turn appends the fixed consent line (and on Telegram the
+  share-phone button) whenever the tool asked, and records the ask with that message's ID in
+  the same transaction; `save` needs that message sent and a message from the person after
+  it, and takes the last valid phone and email from their own words in the chat (the last day),
+  or the number the channel verified; a name is kept only if they wrote it. The owner gets an email; `leads:export` writes a CSV no spreadsheet can
+  run as formulas.
+- *Owner emails* (D-088): `notifications` is the outbox (one per subject); emails are written at
+  send time, sent with nodemailer over SMTP (`SMTP_URL`; Mailpit locally), retried 5 times with
+  a growing pause; each send takes a 2-minute lease first (`locked_until`), so two runs never
+  send one email twice; headers never contain line breaks. Alerts go to the bot's `alert_email` until Phase 4's users.
+- *Tables:* `handoffs`, `leads`, `notifications`; `skill_settings.alert_email`; `llm_runs`
+  purpose `summary`.
+
 ## 7. Knowledge base and search (RAG)
 
 ```mermaid

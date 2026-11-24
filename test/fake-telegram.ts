@@ -6,8 +6,10 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   createMockChannelsApp,
+  FakeShopify,
   FakeTelegram,
   FakeWhatsApp,
+  SampleStore,
 } from '../apps/mock-channels/src/app.js';
 import { createLogger } from '../packages/observability/src/index.js';
 
@@ -18,16 +20,26 @@ export interface FakeTelegramServer {
   baseUrl: string;
   /** Use as META_GRAPH_BASE_URL. */
   graphBaseUrl: string;
+  /** Phase 5: a fake Shopify, at `${root}/shopify/<shop>`. */
+  shopify: FakeShopify;
+  /** Phase 5: a sample store with its own order API, at `${root}/sample-store/api`. */
+  sampleStore: SampleStore;
+  /** http://127.0.0.1:<port> */
+  root: string;
   close: () => Promise<void>;
 }
 
 export async function startFakeTelegram(): Promise<FakeTelegramServer> {
   const fake = new FakeTelegram();
   const whatsapp = new FakeWhatsApp();
+  const shopify = new FakeShopify();
+  const sampleStore = new SampleStore();
   const app = createMockChannelsApp(
     createLogger({ service: 'fake-telegram', level: 'silent' }),
     fake,
     whatsapp,
+    shopify,
+    sampleStore,
   );
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -38,10 +50,15 @@ export async function startFakeTelegram(): Promise<FakeTelegramServer> {
     whatsapp,
     baseUrl: `http://127.0.0.1:${port}/telegram`,
     graphBaseUrl: `http://127.0.0.1:${port}/graph`,
+    shopify,
+    sampleStore,
+    root: `http://127.0.0.1:${port}`,
     close: () =>
       new Promise<void>((resolve) => {
         fake.reset();
         whatsapp.reset();
+        shopify.reset();
+        sampleStore.reset();
         server.closeAllConnections();
         server.close(() => resolve());
       }),

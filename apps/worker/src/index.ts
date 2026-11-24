@@ -2,7 +2,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { hostname } from 'node:os';
 import { CHANNEL_TYPES } from '@replyo/channels';
 import { loadOrExit, loadWorkerConfig } from '@replyo/config';
-import { createSafeFetcher, startTelegramPolling, type TelegramPoller } from '@replyo/core';
+import {
+  createSafeFetcher,
+  createToolbox,
+  startTelegramPolling,
+  type TelegramPoller,
+} from '@replyo/core';
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
 import { createOpenAiProvider, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
 import {
@@ -17,9 +22,11 @@ import {
 } from '@replyo/db';
 import { createLivePublisher } from '@replyo/live';
 import { createLogger, flushErrorReports, initSentry, reportError } from '@replyo/observability';
+import { plugins } from '@replyo/plugins';
 import { createQueues, createWorkerConnection, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck, runReadinessChecks } from '@replyo/shared';
 import { startJobWorkers } from './jobs.js';
+import { createSmtpMailer } from './mailer.js';
 import { createRedisPacer } from './pacer.js';
 
 /**
@@ -75,9 +82,16 @@ const llm =
       )
     : new MockLlmProvider();
 
+// Owner emails (Phase 5): Mailpit locally; nothing is sent without SMTP_URL.
+const mailer = config.SMTP_URL
+  ? createSmtpMailer({ url: config.SMTP_URL, from: config.EMAIL_FROM })
+  : undefined;
+if (mailer) shutdown.register({ name: 'mailer', close: () => mailer.close() });
+
 const core = {
   db,
   keyring,
+  mailer,
   telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
   pepper: config.IDENTITY_HASH_PEPPER,
   privacyUrl: config.PRIVACY_POLICY_URL,
@@ -100,6 +114,21 @@ const core = {
   },
   // Websites are read from public addresses only, checked again on every redirect (T-07).
   fetcher: createSafeFetcher(),
+  // Tools for the AI (Phase 5): Replyo's own and the plugins' (D-048). A broken plugin stops
+  // the worker here, at start, rather than in a customer's chat.
+  tools: createToolbox({
+    plugins,
+    logger,
+    services: {
+      keyring,
+      pepper: config.IDENTITY_HASH_PEPPER,
+      // Businesses' own order APIs: public addresses only, checked like websites (T-38).
+      fetcher: createSafeFetcher(),
+      ...(config.SHOPIFY_API_BASE_URL
+        ? { shopify: { baseUrl: (shop: string) => `${config.SHOPIFY_API_BASE_URL}/${shop}` } }
+        : {}),
+    },
+  }),
   logger,
 };
 const workers = startJobWorkers({
@@ -119,6 +148,11 @@ await queues.maintenance.upsertJobScheduler(
   'telegram-webhook-check',
   { every: 15 * 60_000 },
   { name: 'telegram-webhook-check' },
+);
+await queues.maintenance.upsertJobScheduler(
+  'skills-housekeeping',
+  { every: 60_000 },
+  { name: 'skills-housekeeping' },
 );
 
 let poller: TelegramPoller | undefined;

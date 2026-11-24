@@ -29,7 +29,7 @@ export interface AiReplyJob {
 }
 
 /** Housekeeping on a schedule (ARCHITECTURE §3); the job's name says which. */
-export type MaintenanceJobName = 'reconcile' | 'telegram-webhook-check';
+export type MaintenanceJobName = 'reconcile' | 'telegram-webhook-check' | 'skills-housekeeping';
 
 export interface SendMessageJob {
   tenantId: string;

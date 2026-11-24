@@ -345,3 +345,143 @@ describe('embeddings', () => {
     expect(mockEmbedding('', 8)).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
+
+describe('tool calling (Phase 5)', () => {
+  const provider = () => createOpenAiProvider({ apiKey, baseUrl });
+  const hoursTool = {
+    name: 'get_store_hours',
+    description: 'Opening hours.',
+    parameters: { type: 'object', properties: { date: { type: 'string' } } },
+  };
+
+  it('OpenAI: offers the tools, and returns the calls the model asked for', async () => {
+    handler = (_req, _body, res) =>
+      json(res, 200, {
+        ...completion(''),
+        choices: [
+          {
+            finish_reason: 'tool_calls',
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'get_store_hours', arguments: '{"date":"2026-11-29"}' },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    const result = await provider().complete(request({ tools: [hoursTool] }));
+    expect(received[0]!.body).toMatchObject({
+      tools: [{ type: 'function', function: hoursTool }],
+      tool_choice: 'auto',
+    });
+    expect(result.json).toBeUndefined();
+    expect(result.toolCalls).toEqual([
+      { id: 'call_1', name: 'get_store_hours', arguments: '{"date":"2026-11-29"}' },
+    ]);
+    expect(result.usage.inputTokens).toBe(1200);
+  });
+
+  it('OpenAI: sends earlier calls and their results back in its own format', async () => {
+    await provider().complete(
+      request({
+        tools: [hoursTool],
+        toolChoice: 'none',
+        messages: [
+          { role: 'user', content: 'open on Sunday?' },
+          {
+            role: 'assistant',
+            content: '',
+            toolCalls: [{ id: 'call_1', name: 'get_store_hours', arguments: '{}' }],
+          },
+          { role: 'tool', toolCallId: 'call_1', content: '{"open_now":false}' },
+        ],
+      }),
+    );
+    expect(received[0]!.body).toMatchObject({
+      tool_choice: 'none',
+      messages: [
+        { role: 'system' },
+        { role: 'user', content: 'open on Sunday?' },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'get_store_hours', arguments: '{}' },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: '{"open_now":false}' },
+      ],
+    });
+  });
+
+  it('OpenAI: sends no tools when there are none', async () => {
+    await provider().complete(request({ tools: [] }));
+    expect(received[0]!.body).not.toHaveProperty('tools');
+    expect(received[0]!.body).not.toHaveProperty('tool_choice');
+  });
+
+  it('mock: calls a tool that helps, then reports what it returned', async () => {
+    const mock = new MockLlmProvider();
+    const asked = await mock.complete(
+      request({
+        tools: [hoursTool],
+        messages: [{ role: 'user', content: 'are you open on sunday?' }],
+      }),
+    );
+    expect(asked.toolCalls).toEqual([
+      { id: expect.stringMatching(/^call_/) as unknown, name: 'get_store_hours', arguments: '{}' },
+    ]);
+    const answered = await mock.complete(
+      request({
+        tools: [hoursTool],
+        messages: [
+          { role: 'user', content: 'are you open on sunday?' },
+          { role: 'assistant', content: '', toolCalls: asked.toolCalls! },
+          { role: 'tool', toolCallId: asked.toolCalls![0]!.id, content: '{"Sunday":"closed"}' },
+        ],
+      }),
+    );
+    expect(answered.json).toMatchObject({ reply: '(mock AI) Sunday: closed', needs_human: false });
+  });
+
+  it('mock: only ever calls tools it was offered, and none when told not to', () => {
+    const ask = (text: string, overrides: Partial<LlmRequest> = {}) =>
+      defaultMockReply(request({ messages: [{ role: 'user', content: text }], ...overrides }));
+    expect(ask('are you open today?')).not.toHaveProperty('toolCalls');
+    expect(
+      ask('are you open today?', { tools: [hoursTool], toolChoice: 'none' }),
+    ).not.toHaveProperty('toolCalls');
+    const orderTools = ['get_order_status', 'list_my_recent_orders'].map((name) => ({
+      ...hoursTool,
+      name,
+    }));
+    expect(ask('where is my order #1042?', { tools: orderTools })).toEqual({
+      toolCalls: [{ name: 'get_order_status', arguments: { order_number: '1042' } }],
+    });
+    expect(ask('mera order kab aayega?', { tools: orderTools })).toEqual({
+      toolCalls: [{ name: 'list_my_recent_orders', arguments: {} }],
+    });
+  });
+
+  it('mock: a responder can script calls, raw arguments included', async () => {
+    const mock = new MockLlmProvider({
+      respond: () => ({ toolCalls: [{ name: 'get_store_hours', arguments: '{not json' }] }),
+    });
+    const result = await mock.complete(request({ tools: [hoursTool] }));
+    expect(result.toolCalls?.[0]).toMatchObject({
+      name: 'get_store_hours',
+      arguments: '{not json',
+    });
+    // Without tools on offer, a scripted call is just an odd answer.
+    expect((await mock.complete(request())).toolCalls).toBeUndefined();
+  });
+});

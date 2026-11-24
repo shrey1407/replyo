@@ -3,10 +3,12 @@ import type pg from 'pg';
 import { loadMigrateConfig, loadOrExit, TELEGRAM_TOKEN_PATTERN } from '@replyo/config';
 import {
   BotError,
+  createToolbox,
   connectTelegramBot,
   connectWhatsAppNumber,
   resolveBotHandle,
   seedDemoContent,
+  seedDemoSkills,
   SourceError,
   TelegramConnectError,
   WhatsAppConnectError,
@@ -31,6 +33,7 @@ import {
 } from '@replyo/db';
 import { createOpenAiProvider, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
 import { createLogger } from '@replyo/observability';
+import { plugins } from '@replyo/plugins';
 import {
   isManageCommand,
   MANAGE_COMMANDS,
@@ -162,6 +165,9 @@ async function runSeed(): Promise<void> {
       logger.info({ sources: content.length, queued }, 'demo content added');
     }
     await seedFakeWhatsApp(db);
+    // What the demo bots' skills need: opening hours (Phase 5).
+    const skills = await seedDemoSkills(db);
+    if (skills.length > 0) logger.info({ bots: skills }, 'demo skills set up');
 
     const real = config.DEV_TELEGRAM_BOT_TOKENS;
     if (real.length > 0 && !isRealTelegram(config.TELEGRAM_API_BASE_URL)) {
@@ -395,6 +401,17 @@ try {
               dimensions: schema.EMBEDDING_DIMENSIONS,
               timeoutMs: config.LLM_TIMEOUT_MS,
             },
+            // The same tools as a chat; tools that act for a customer say there's none here.
+            tools: createToolbox({ plugins }),
+          }),
+          skillServices: () => ({
+            ...(config.ENCRYPTION_KEYS
+              ? { keyring: createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS)) }
+              : {}),
+            ...(config.IDENTITY_HASH_PEPPER ? { pepper: config.IDENTITY_HASH_PEPPER } : {}),
+            ...(config.SHOPIFY_API_BASE_URL
+              ? { shopify: { baseUrl: (shop: string) => `${config.SHOPIFY_API_BASE_URL}/${shop}` } }
+              : {}),
           }),
         });
       }

@@ -1,0 +1,7 @@
+Name,SKU,Price,Stock,URL,Description
+Blue cotton kurta,K-101,"₹1,299.00",12,https://demostore.example/k-101,Hand-block printed cotton; sizes S to XXL
+Silk kurta,K-201,"₹2,499",3,https://demostore.example/k-201,Festive silk kurta with a mandarin collar
+Linen kurta,K-301,"₹1,599",0,https://demostore.example/k-301,Breathable linen for summer
+Cotton t-shirt,T-101,₹499,40,https://demostore.example/t-101,Plain crew-neck t-shirt in 6 colours
+Printed dupatta,D-101,₹699,15,https://demostore.example/d-101,Mulmul cotton dupatta
+Leather wallet,A-101,₹899,8,https://demostore.example/a-101,Slim bifold wallet

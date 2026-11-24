@@ -33,6 +33,20 @@ const here = process.env.INIT_CWD ?? process.cwd();
 let stdin = process.stdin.isTTY ? 'ignore' : 'inherit';
 let forwarded = args;
 
+// Phase 5: CSVs of orders and products go in on stdin the same way (no file name needed).
+if (command === 'orders:import' || command === 'products:import') {
+  const [handle, file, ...options] = args;
+  if (file && !file.startsWith('--')) {
+    const full = path.resolve(here, file);
+    if (!existsSync(full) || !statSync(full).isFile()) {
+      process.stderr.write(`No such file: ${file}\n`);
+      process.exit(2);
+    }
+    stdin = openSync(full, 'r');
+    forwarded = [handle, ...options];
+  }
+}
+
 if (command === 'content:file' || command === 'content:text') {
   // <handle> <path> [options]: the file goes in on stdin, named after itself.
   const [handle, file, ...options] = args;
@@ -64,6 +78,13 @@ const child = spawn(
     '-T',
     '-e',
     'LOG_LEVEL=warn',
+    // Shopify credentials, by name only: docker takes the values from this environment
+    // (scripts/connect-shopify.sh sets them), so they never appear in a command line.
+    ...(command === 'orders:connect'
+      ? ['SHOPIFY_ACCESS_TOKEN', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET'].flatMap((name) =>
+          process.env[name] ? ['-e', name] : [],
+        )
+      : []),
     'migrate',
     '--enable-source-maps',
     'dist/index.js',

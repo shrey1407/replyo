@@ -340,6 +340,130 @@ http://localhost:3000/c/demo-store (a QR code beside it on a computer, full scre
 every page, an inline panel on /help, and a pretend login whose server signs the customer, so
 their chat follows them to any device.
 
+## Skills: tools, orders and leads
+
+Customer-care and lead-capture bots get **tools** (Phase 5): instead of only writing a reply,
+the AI can ask Replyo to look something up or act — the opening hours, a support ticket, a
+person to take over. Replyo checks every request, runs it with the customer's verified identity
+(never one the AI picked), and gives the result back. A bot only gets the tools its skills
+switch on ([D-050](docs/DECISIONS.md), [D-080](docs/DECISIONS.md)).
+
+Opening hours (the demo bots come with some), in the bot's time zone, with holidays and
+special days:
+
+```bash
+pnpm replyo hours:set demo-store --week "mon-fri 10:00-19:00; sat 10:00-14:00; sun closed" --holiday 2026-11-08=Diwali
+```
+
+```bash
+pnpm replyo hours demo-store
+```
+
+Tickets the AI raised for customers (until the team inbox, after Phase 4):
+
+```bash
+pnpm replyo tickets demo-store
+```
+
+`pnpm replyo ask demo-store "are you open on sunday?"` shows which tools an answer used.
+
+### Orders: "where's my order?"
+
+Order tools only ever show the person chatting their own orders: the WhatsApp sender's number,
+the phone a Telegram customer shares with **one tap** on "Share my phone number", or the user
+the owner's site vouches for on the web. Never a number someone types
+([D-015](docs/DECISIONS.md), [D-082](docs/DECISIONS.md)). An account reads its orders from one
+of three places:
+
+- **An order CSV.** Try it on Telegram: copy
+  [test/fixtures/skills/orders.csv](test/fixtures/skills/orders.csv), put your own Telegram
+  phone number on an order, then:
+
+  ```bash
+  pnpm replyo orders:import demo-store ./orders.csv
+  ```
+
+  Ask the bot "where is my order?", tap **Share my phone number**, and it answers with your
+  order. Customers are kept only as keyed hashes of their phone and email
+  ([D-083](docs/DECISIONS.md)); orders never go into the search index.
+
+- **Shopify.** Create an app for your store in Shopify's Dev Dashboard with `read_orders`,
+  `read_customers` and access to customers' phone and email (an older custom app's
+  `shpat_…` token works too), install it, then:
+
+  ```bash
+  bash scripts/connect-shopify.sh demo-store your-store.myshopify.com
+  ```
+
+  It asks for the credentials hidden, checks them with Shopify and stores them encrypted.
+  Shopify lets apps read the last 60 days of orders.
+
+- **Your own API.** Expose `GET <base>/orders/<number>` → `{"order": {...}}` (or 404) and
+  `GET <base>/orders?phone=&email=&customer_id=&since=` → `{"orders": [...]}`, then:
+
+  ```bash
+  pnpm replyo orders:connect demo-store --api https://your-shop.example/replyo
+  ```
+
+  Replyo prints a signing secret once. Check it on every request (Node shown; any language
+  works):
+
+  ```js
+  const body = createHash('sha256').update(rawBody ?? '').digest('hex');
+  const signed = `v1:${req.headers['x-replyo-timestamp']}:${req.method}:${req.originalUrl}:${body}`;
+  const expected = 'v1=' + createHmac('sha256', SECRET).update(signed).digest('hex');
+  // Refuse if the signature differs (timingSafeEqual) or the timestamp is 5+ minutes off.
+  ```
+
+  An order has `number`, `status`, `phone`/`email`/`customer_id` (to match the customer), and
+  optionally `tracking_url`, `carrier`, `eta`, `items` and `placed_at`. Replyo re-checks every
+  answer: the number asked for, and the customer ([D-085](docs/DECISIONS.md)). The sample
+  store in [apps/mock-channels](apps/mock-channels/src/sample-store.ts) is a complete example.
+
+`pnpm replyo orders demo-store` shows where an account's orders come from, and whether it works.
+
+### Handoffs and leads
+
+A customer-care bot hands a chat to a person when they ask, when they're upset, when the AI is
+unsure twice or hears the same question three times, when a lookup keeps failing, or when the
+day's AI budget is used up ([D-086](docs/DECISIONS.md)). The message knows your hours ("a person
+will reply here tomorrow at 10:00"), and the agent gets a short AI summary. A lead-capture bot
+asks interested people for their name and number — once, under a fixed consent line — and saves
+them only when they answer ([D-087](docs/DECISIONS.md)).
+
+Get an email for every new lead, and for any chat that waits 15 minutes (of opening hours) for a
+person. Locally the emails land in Mailpit at http://localhost:8025:
+
+```bash
+pnpm replyo alerts demo-store --email you@example.com
+```
+
+```bash
+pnpm replyo handoffs demo-store
+```
+
+```bash
+pnpm replyo leads:export my-lead-bot > leads.csv
+```
+
+The team inbox and the leads list on screen come with the dashboard, after Phase 4.
+
+### Products
+
+```bash
+pnpm replyo products:import demo-store ./products.csv
+```
+
+Columns are found by their usual names (Name, SKU, Price, Stock, URL, Description; a Shopify
+product export works as is); prices like "₹1,299.00" are kept in paise, and bad rows are reported
+by row number. The bot's `search_products` tool then answers "any kurtas under ₹1,500?" with
+prices from these rows, never from text ([D-084](docs/DECISIONS.md)). The demo store comes with
+a small catalog; see `pnpm replyo products demo-store`.
+
+**Plugins** add tools without editing the core ([D-081](docs/DECISIONS.md)): see
+[plugins/README.md](plugins/README.md) and the sample, `plugins/delivery-pincode`, which
+answers "do you deliver to 560001?".
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).

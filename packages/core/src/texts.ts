@@ -239,3 +239,68 @@ export const eraseScheduled = (lang: Lang, business: string, alsoOtherChats: boo
 
 export const eraseCancelled = (lang: Lang) =>
   lang === 'hi' ? 'ठीक है, कुछ भी नहीं हटाया गया।' : 'Okay, nothing was deleted.';
+
+// ---- Phase 5: skills ----
+
+/** Telegram's "Share my phone number" button (plain text, not HTML). */
+export const sharePhoneButton = (lang: Lang) =>
+  lang === 'hi' ? 'मेरा फ़ोन नंबर शेयर करें' : 'Share my phone number';
+
+/** Before an order lookup on Telegram (D-036): one tap on Telegram's own button. */
+export const sharePhoneAsk = (lang: Lang, business: string) =>
+  lang === 'hi'
+    ? html`आपके ऑर्डर ढूँढने के लिए मुझे आपका फ़ोन नंबर पक्का करना होगा। नीचे “मेरा फ़ोन नंबर शेयर करें” दबाएँ: Telegram आपके अकाउंट से जुड़ा नंबर भेजता है। ${business} इसे सिर्फ़ आपके ऑर्डर ढूँढने के लिए इस्तेमाल करेगा।`
+    : html`To find your orders, I need to confirm your phone number. Tap “Share my phone number” below: Telegram sends the number linked to your account. ${business} uses it only to find your orders.`;
+
+/** A contact card that isn't the sender's own never counts (EC-N24). */
+export const sharePhoneNotOwn = (lang: Lang) =>
+  lang === 'hi'
+    ? 'यह आपका अपना नंबर नहीं है। अपना नंबर शेयर करने के लिए नीचे दिया बटन दबाएँ।'
+    : "That isn't your own number. To share yours, tap the button below.";
+
+/** On the web without a login, orders need the owner's site to vouch for the customer (D-052). */
+export const loginForOrders = (lang: Lang, business: string) =>
+  lang === 'hi'
+    ? html`अपने ऑर्डर देखने के लिए कृपया ${business} की वेबसाइट पर लॉग इन करें, या WhatsApp पर बात जारी रखें।`
+    : html`To see your orders, please log in on ${business}'s website, or continue on WhatsApp.`;
+
+/** Handing over while the team is in (opening hours set and open now). */
+export const handoffOpen: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`आपको ${business} की टीम के किसी व्यक्ति से जोड़ रहा हूँ। वे जल्द ही यहीं जवाब देंगे।`
+    : html`Connecting you to a person from ${business}. They'll reply here soon.`;
+
+/** Handing over while the team is out: when they're back, e.g. "tomorrow at 10:00". */
+export const handoffClosed = (lang: Lang, business: string, when: string) =>
+  lang === 'hi'
+    ? html`${business} की टीम अभी उपलब्ध नहीं है। टीम का कोई व्यक्ति ${when} यहीं जवाब देगा।`
+    : html`The ${business} team is away right now. A person will reply here ${when}.`;
+
+const HINDI_DAYS = ['सोमवार', 'मंगलवार', 'बुधवार', 'गुरुवार', 'शुक्रवार', 'शनिवार', 'रविवार'];
+const ENGLISH_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/** "today at 10:00", "tomorrow at 10:00", "on Monday at 10:00" (and in Hindi). */
+export function whenBack(lang: Lang, dayOffset: number, weekday: number, time: string): string {
+  if (lang === 'hi') {
+    const day = dayOffset === 0 ? 'आज' : dayOffset === 1 ? 'कल' : HINDI_DAYS[weekday];
+    return `${day} ${time} बजे`;
+  }
+  const day =
+    dayOffset === 0 ? 'today' : dayOffset === 1 ? 'tomorrow' : `on ${ENGLISH_DAYS[weekday]}`;
+  return `${day} at ${time}`;
+}
+
+/** Bump when the lead consent line's meaning changes: leads record the version they saw. */
+export const LEAD_CONSENT_VERSION = 1;
+
+/** Added by code under every request for a lead's details, never written by the AI (D-087). */
+export const leadConsentLine = (lang: Lang, business: string) =>
+  lang === 'hi'
+    ? html`आपका नाम और नंबर सिर्फ़ ${business} के साथ साझा होगा, ताकि वे इस बारे में आपसे संपर्क कर सकें। न चाहें तो “नहीं” लिखें।`
+    : html`Your name and number will be shared only with ${business}, so they can contact you about this. Reply “no” if you'd rather not.`;
+
+/** When the AI asked for a lead's details without words of its own. */
+export const leadAsk: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`क्या मैं आपका नाम और फ़ोन नंबर ले सकता हूँ, ताकि ${business} आपसे संपर्क कर सके?`
+    : html`Could I take your name and phone number, so ${business} can get back to you?`;

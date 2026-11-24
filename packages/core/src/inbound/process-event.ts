@@ -14,6 +14,8 @@ import {
   type ChatErasureContext,
 } from '../privacy/chat.js';
 import { botPrivacyUrl } from '../privacy/page.js';
+import { startHandoff } from '../skills/handoff.js';
+import { recordSharedPhone } from '../skills/share-phone.js';
 import { telegramTokenContext } from '../telegram/connect.js';
 import * as texts from '../texts.js';
 
@@ -85,6 +87,8 @@ interface Context {
   business: string;
   botId: string;
   handoff: boolean;
+  /** The bot looks up orders (Phase 5): a contact card is about proving who you are. */
+  orders: boolean;
   fallbackContact: string | null;
   retentionMonths: number;
   privacyUrl: string;
@@ -164,6 +168,7 @@ export async function processEvent(
       business: channel.bot.name,
       botId: channel.bot.id,
       handoff: channel.bot.skills.handoff === true,
+      orders: channel.bot.skills.orders === true,
       fallbackContact: channel.bot.fallbackContact,
       retentionMonths: Number.isInteger(retention) && retention > 0 ? retention : 12,
       // Each bot's own privacy page (EC-J14).
@@ -413,11 +418,18 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
         await reply(texts.noHandoffText(lang, ctx.business, ctx.fallbackContact), 'command');
         return true;
       }
-      await ctx.tx
-        .update(conversations)
-        .set({ mode: 'human' })
-        .where(eq(conversations.id, conversation.id));
-      await reply(texts.handoffText(lang, ctx.business), 'command');
+      // A person, with a message that knows the business hours (Phase 5, D-086).
+      await reply(
+        await startHandoff(ctx.tx, {
+          tenantId: ctx.tenantId,
+          botId: ctx.botId,
+          conversationId: conversation.id,
+          reason: 'asked',
+          lang,
+          business: ctx.business,
+        }),
+        'command',
+      );
       return true;
     case 'privacy':
       await reply(texts.privacyText(lang, ctx.business, ctx.privacyUrl), 'command');
@@ -443,6 +455,13 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
         return true;
       }
   }
+
+  // "Share my phone number" (D-036): only the sender's own contact card counts, and the phone
+  // is kept even when a person is handling the chat.
+  const sharedPhone =
+    ctx.channelType === 'telegram' && event.contact
+      ? await recordSharedPhone(ctx.tx, contact.id, event.contact, deps.pepper)
+      : undefined;
 
   // An ordinary message. Opted out or with a person: saved for the team, no automated reply.
   if (contact.optedOutAt || conversation.mode === 'human') return true;
@@ -471,8 +490,24 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       await sendNotice(ctx, contact, lang, reply);
     return true;
   }
-  // Voice notes, photos and files without text: the AI can't read them yet (D-028).
-  if (event.kind !== 'text' && !event.text?.trim()) {
+  if (sharedPhone === 'not_own' && ctx.orders) {
+    // A forwarded or someone else's card never unlocks orders (EC-N24): ask again, with the button.
+    const id = await queueReply(ctx.tx, {
+      tenantId: ctx.tenantId,
+      conversationId: conversation.id,
+      channelId: ctx.channelId,
+      text: texts.sharePhoneNotOwn(lang),
+      purpose: 'conversation',
+      replyKeyboard: { requestPhone: texts.sharePhoneButton(lang) },
+      threadId: event.threadId,
+      sourceEventId: ctx.eventId,
+    });
+    ctx.sends.push(id);
+    return true;
+  }
+  // Voice notes, photos and files without text: the AI can't read them yet (D-028). A phone the
+  // customer just shared goes to the AI, which carries on with what they had asked.
+  if (event.kind !== 'text' && !event.text?.trim() && sharedPhone !== 'verified') {
     await reply(texts.mediaFallback(lang, ctx.business), 'conversation');
     return true;
   }
@@ -637,11 +672,16 @@ async function handleButton(
     // A button from before the bot lost its handoff skill.
     await reply(texts.noHandoffText(lang, ctx.business, ctx.fallbackContact));
   } else {
-    await ctx.tx
-      .update(conversations)
-      .set({ mode: 'human' })
-      .where(eq(conversations.id, conversation.id));
-    await reply(texts.handoffText(lang, ctx.business));
+    await reply(
+      await startHandoff(ctx.tx, {
+        tenantId: ctx.tenantId,
+        botId: ctx.botId,
+        conversationId: conversation.id,
+        reason: 'asked',
+        lang,
+        business: ctx.business,
+      }),
+    );
   }
   answer();
   return true;

@@ -24,10 +24,12 @@ import {
   type AnswerDependencies,
   type BotTemplate,
   type Source,
+  type ToolServices,
 } from '@replyo/core';
 import { DEMO_TENANTS, withTenant, type Db } from '@replyo/db';
 import { createProducerConnection, createQueues, enqueueIngest } from '@replyo/queue';
 import { ACCOUNT_COMMANDS, AccountUsageError, runAccountCommand } from './accounts.js';
+import { isSkillCommand, runSkillCommand, SKILL_COMMANDS } from './skills.js';
 import { isWebCommand, runWebCommand, WEB_COMMANDS } from './web.js';
 
 /**
@@ -75,6 +77,8 @@ export const MANAGE_COMMANDS = [
   ...WEB_COMMANDS,
   // Accounts and invitations (Phase 4): accounts.ts.
   ...ACCOUNT_COMMANDS,
+  // Skills (Phase 5): hours, tickets, orders, products, leads — in skills.ts.
+  ...SKILL_COMMANDS,
 ] as const;
 export type ManageCommand = (typeof MANAGE_COMMANDS)[number];
 
@@ -97,6 +101,8 @@ export interface ManageContext {
   stdin?: () => Promise<Buffer>;
   /** The AI, for `ask`; made only when needed. */
   answerDependencies?: (db: Db) => AnswerDependencies;
+  /** Keys, pepper and Shopify's address, for the skills' commands (skills.ts). */
+  skillServices?: () => ToolServices;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -216,6 +222,7 @@ export async function runManageCommand(
 ): Promise<void> {
   if (isWebCommand(command)) return runWebCommand(command, argv, ctx, UsageError);
   const stdin = ctx.stdin ?? (() => readStdin(FILE_LIMITS.maxBytes));
+  if (isSkillCommand(command)) return runSkillCommand(command, argv, { ...ctx, stdin });
   const wait = { type: 'boolean', default: true } as const;
   switch (command) {
     case 'bots': {
@@ -482,6 +489,7 @@ export async function runManageCommand(
         if (outcome.sources.length > 0) {
           ctx.out(`Sources: ${outcome.sources.map((s) => s.title).join(', ')}`);
         }
+        if (outcome.effects?.used.length) ctx.out(`Tools: ${outcome.effects.used.join(', ')}`);
         if (d.not_sure) ctx.out('Not sure: in a chat, this question goes on the gap list.');
       });
       return;

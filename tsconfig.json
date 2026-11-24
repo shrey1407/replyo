@@ -8,6 +8,7 @@
     "test/**/*.ts",
     "eval/**/*.ts",
     "playwright.config.ts",
+    "plugins/**/*.ts",
     "vitest.config.ts"
   ],
   "exclude": ["apps/dashboard", "apps/web-chat", "**/dist", "packages/client", "packages/react"]

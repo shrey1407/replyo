@@ -95,7 +95,7 @@ afterAll(async () => {
 describe('the Phase 1 pipeline, through real queues', () => {
   it('round trip: /start → notice, Agree → thanks, a question → an AI reply', async () => {
     const person = await consentedPerson();
-    await deliver(textUpdate('mera order kab aayega?', person));
+    await deliver(textUpdate('delivery kitne din mein hoti hai?', person));
     await waitFor(() => sentTo(person).some((s) => s.text.includes('(mock AI)')) || undefined, {
       what: 'the AI reply',
     });

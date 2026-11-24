@@ -10,11 +10,13 @@ import {
   metaSection,
   migrateLlmSection,
   migrateExtrasSection,
+  migrateSkillsSection,
   migrateRoleUrlsSection,
   migratorSection,
   mockChannelsSection,
   privacySection,
   redisSection,
+  skillsSection,
   telegramSection,
   webChatSection,
   withEnvironmentRules,
@@ -74,7 +76,8 @@ const workerSchema = withEnvironmentRules(
     .extend(identitySection.shape)
     .extend(privacySection.shape)
     .extend(llmSection.shape)
-    .extend(workerSection.shape),
+    .extend(workerSection.shape)
+    .extend(skillsSection.shape),
 );
 
 const migrateSchema = withEnvironmentRules(
@@ -85,7 +88,8 @@ const migrateSchema = withEnvironmentRules(
     .extend(metaSection.shape)
     .extend(devBotsSection.shape)
     .extend(migrateExtrasSection.shape)
-    .extend(migrateLlmSection.shape),
+    .extend(migrateLlmSection.shape)
+    .extend(migrateSkillsSection.shape),
 );
 
 const mockChannelsSchema = withEnvironmentRules(baseSection.extend(mockChannelsSection.shape));
