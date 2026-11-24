@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { BotError, getBot, type Bot } from '../bots.js';
 import { disconnectChannelsIn, finishCleanup, type CleanupDependencies } from './channels.js';
 
-const { blobs, bots, channels, kbSources, knowledgeGaps } = schema;
+const { apiKeys, blobs, bots, channels, identitySecrets, kbSources, knowledgeGaps, webSessions } =
+  schema;
 
 /**
  * The builder's view of bots (Phase 4), on top of the bot functions the command line uses
@@ -123,7 +124,8 @@ export async function handleIsLocked(db: Db, tenantId: string, botId: string): P
 
 /**
  * Deletes a bot while people may be chatting with it (EC-Q06): its channels are disconnected,
- * its content and gap list removed, and it is paused so nothing more is answered. Its
+ * its API keys revoked and its web chats closed, its content and gap list removed, and it is
+ * paused so nothing more is answered. Its
  * conversations stay until retention ends; the row stays for good, hidden, keeping its handle.
  */
 export async function deleteBot(
@@ -160,6 +162,19 @@ export async function deleteBot(
       tx,
       live.map((c) => c.id),
     );
+    // The web (Phase 3): its keys stop working at once, every web chat open with it ends (a
+    // link page's sessions have no key), and its identity secrets go, since nothing may sign
+    // for a deleted bot.
+    const now = new Date();
+    await tx
+      .update(apiKeys)
+      .set({ revokedAt: now })
+      .where(and(eq(apiKeys.botId, botId), isNull(apiKeys.revokedAt)));
+    await tx
+      .update(webSessions)
+      .set({ revokedAt: now })
+      .where(and(eq(webSessions.botId, botId), isNull(webSessions.revokedAt)));
+    await tx.delete(identitySecrets).where(eq(identitySecrets.botId, botId));
     // The owner's content goes now; pieces and Q&A pairs go with their sources.
     const removed = await tx
       .delete(kbSources)

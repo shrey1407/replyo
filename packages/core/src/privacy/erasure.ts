@@ -3,8 +3,18 @@ import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, eq, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { auditIn } from '../accounts/audit.js';
+import { verifiedIdentityOf } from '../identity.js';
+import { emailHash, phoneHash } from '../skills/orders/model.js';
 
-const { channels, contacts, conversations, erasureRequests, messages, webhookEvents } = schema;
+const {
+  channels,
+  contacts,
+  conversations,
+  erasureRequests,
+  importedOrders,
+  messages,
+  webhookEvents,
+} = schema;
 
 /**
  * Deleting a person's data (D-018, D-075, SECURITY.md §7.3). However the person asks — the
@@ -14,7 +24,8 @@ const { channels, contacts, conversations, erasureRequests, messages, webhookEve
  * - the contact goes, and with it, by `ON DELETE CASCADE`, their conversations, messages and
  *   pending buttons — and every other track's table that hangs off a contact or conversation
  *   (contract 5 in docs/TRACKS.md: leads, tickets and the like);
- * - their raw webhook events go too, found by their ID anywhere in the payload;
+ * - their raw webhook events go too: the ones where they are the sender or the chat, on
+ *   Telegram, WhatsApp and the web chat;
  * - another contact of the same account with the same *verified* phone number or email is the
  *   same person, and goes too (EC-O03);
  * - what stays: the request itself, with keyed hashes and counts, the opt-out list (so a STOP
@@ -22,8 +33,10 @@ const { channels, contacts, conversations, erasureRequests, messages, webhookEve
  *
  * A table that holds a person's data but does NOT hang off a contact or conversation needs
  * its own delete step below, with a comment (a test fails if a foreign key to contacts or
- * conversations neither cascades nor clears). Today there is none: knowledge gaps hold
- * questions with phone numbers, emails and card numbers already masked, and no link to anyone.
+ * conversations neither cascades nor clears). Today there is one: orders a business imported
+ * (Phase 5) keep only keyed hashes of the customer's phone and email, so the rows matching the
+ * person's verified phone or email go. Knowledge gaps need none: they hold questions with phone
+ * numbers, emails and card numbers already masked, and no link to anyone.
  */
 
 /** Unsent messages to a person are given this long to go out before their data is deleted. */
@@ -148,6 +161,8 @@ export interface ErasureCounts {
   conversations: number;
   messages: number;
   events: number;
+  /** Imported orders (Phase 5), matched by the person's verified phone or email. */
+  orders: number;
 }
 
 /**
@@ -157,6 +172,8 @@ export interface ErasureCounts {
 export async function processErasure(
   db: Db,
   job: { tenantId: string; requestId: string },
+  /** The keyed-hash pepper (IDENTITY_HASH_PEPPER): without it, imported orders can't be matched. */
+  options: { pepper?: string } = {},
 ): Promise<{ status: 'done' | 'not_yet' | 'gone'; counts?: ErasureCounts }> {
   return withTenant(db, job.tenantId, async (tx) => {
     const [request] = await tx
@@ -172,7 +189,13 @@ export async function processErasure(
       : [];
     const people = contact ? [contact, ...(await sameVerifiedPerson(tx, contact))] : [];
     const ids = people.map((p) => p.id);
-    const counts: ErasureCounts = { contacts: 0, conversations: 0, messages: 0, events: 0 };
+    const counts: ErasureCounts = {
+      contacts: 0,
+      conversations: 0,
+      messages: 0,
+      events: 0,
+      orders: 0,
+    };
 
     if (ids.length > 0) {
       const chats = await tx
@@ -219,11 +242,44 @@ export async function processErasure(
                   OR jsonb_path_exists(${webhookEvents.payload}, '$.*.chat.id ? (@ == $n)', jsonb_build_object('n', ${asNumber}::numeric))))
                 OR jsonb_path_exists(${webhookEvents.payload}, '$.entry[*].changes[*].value.contacts[*].wa_id ? (@ == $s)', ${sender})
                 OR jsonb_path_exists(${webhookEvents.payload}, '$.entry[*].changes[*].value.messages[*].from ? (@ == $s)', ${sender})
-                OR jsonb_path_exists(${webhookEvents.payload}, '$.entry[*].changes[*].value.statuses[*].recipient_id ? (@ == $s)', ${sender}))`,
+                OR jsonb_path_exists(${webhookEvents.payload}, '$.entry[*].changes[*].value.statuses[*].recipient_id ? (@ == $s)', ${sender})
+                OR jsonb_path_exists(${webhookEvents.payload}, '$.sender.externalId ? (@ == $s)', ${sender}))`,
             ),
           )
           .returning({ id: webhookEvents.id });
         counts.events += removed.length;
+      }
+
+      // Orders the business imported (Phase 5) hold no link to a contact, only keyed hashes of
+      // the customer's phone and email (D-083): the ones matching a phone or email a channel
+      // vouched for go. Unverified details never match, as with the order tools themselves.
+      if (options.pepper) {
+        const pepper = options.pepper;
+        const verified = people.map((p) => verifiedIdentityOf(p));
+        const phones = [...new Set(verified.flatMap((v) => (v.phoneE164 ? [v.phoneE164] : [])))];
+        const emails = [...new Set(verified.flatMap((v) => (v.email ? [v.email] : [])))];
+        if (phones.length > 0 || emails.length > 0) {
+          const removed = await tx
+            .delete(importedOrders)
+            .where(
+              or(
+                phones.length > 0
+                  ? inArray(
+                      importedOrders.phoneHash,
+                      phones.map((phone) => phoneHash(pepper, phone)),
+                    )
+                  : undefined,
+                emails.length > 0
+                  ? inArray(
+                      importedOrders.emailHash,
+                      emails.map((email) => emailHash(pepper, email)),
+                    )
+                  : undefined,
+              ),
+            )
+            .returning({ id: importedOrders.id });
+          counts.orders = removed.length;
+        }
       }
 
       // The contact, and by cascade everything that hangs off it (see the comment above).

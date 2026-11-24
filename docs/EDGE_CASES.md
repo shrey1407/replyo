@@ -24,7 +24,7 @@
 | F. Tools (orders, hours, products, tickets) | 19 |
 | G. Handoff and inbox | 20 |
 | H. Sending and WhatsApp rules | 11 |
-| I. Multi-tenancy and accounts | 25 |
+| I. Multi-tenancy and accounts | 27 |
 | J. Privacy (DPDP) | 21 |
 | K. Analytics and cost | 11 |
 | L. Infrastructure failures | 15 |
@@ -32,9 +32,9 @@
 | N. Telegram | 42 |
 | O. Both apps (multi-channel) | 10 |
 | P. Web chat: the bubble and link pages | 17 |
-| Q. Bots and bot types | 19 |
+| Q. Bots and bot types | 20 |
 | R. Chat API and developer kit | 24 |
-| **Total** | **343** |
+| **Total** | **346** |
 
 ## A. Webhooks and delivery from Meta
 

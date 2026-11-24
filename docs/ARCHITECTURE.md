@@ -543,7 +543,8 @@ business's API can't show one customer another customer's order.
 - *Order CSV:* one source per account (`order_connectors`). `orders:import` reads the usual
   column names (Shopify's export as is: one row per item, merged), reports bad rows by number
   and replaces `imported_orders` in one transaction; customers are kept as keyed hashes only
-  (D-083).
+  (D-083). "Delete my data" (Phase 4's erasure job) also deletes the rows whose hashes match the
+  person's verified phone or email, since nothing links them to a contact (added at the merge).
 - *Shopify* (checked against shopify.dev on 24 Nov 2026, API `2026-10`): GraphQL with
   `X-Shopify-Access-Token`. A legacy custom app's token, or a Dev Dashboard app's client ID and
   secret, traded for a 24-hour token (client-credentials grant) kept in memory and renewed a
@@ -1519,8 +1520,8 @@ on shutdown. The visitor's IP for the limits is read in the chat code (`clientIp
 messages and `web_sessions`. One place has no link to the contact: the raw inbox. A web
 message's `webhook_events.payload` holds their text, `sender.externalId` (the contact's external
 ID), display name and language, like Telegram's and WhatsApp's payloads do; erasure deletes
-those rows by channel and `payload->'sender'->>'externalId'`, and the 14-day retention purges
-them anyway. Redis holds only message and contact IDs and keyed IP hashes, which expire within a
+those rows by channel and `payload->'sender'->>'externalId'` (once processed; added to the
+erasure job at the merge), and the 14-day retention purges them anyway. Redis holds only message and contact IDs and keyed IP hashes, which expire within a
 day; the opt-out list keeps a keyed hash by design (D-018). In the visitor's own browser, the kit
 keeps a visitor ID and a session token.
 

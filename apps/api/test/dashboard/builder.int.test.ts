@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { schema, withTenant } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeBotToken, newBotId, newPhoneNumberId } from '../../../../test/fake-telegram.js';
 import { startDashboard, type DashboardHarness, type TestMember } from './harness.js';
@@ -127,6 +127,15 @@ describe('bots', () => {
     expect(
       (await owner.client.post(`/api/bots/${bot.id}/channels/telegram`, { token })).status,
     ).toBe(201);
+    // The bot is on the web too (Phase 3): a key, and an identity secret for logged-in users.
+    const { webChat } = await import('@replyo/core');
+    await webChat.createApiKey(h.db, tenantId, bot.id, { kind: 'publishable' });
+    await webChat.rotateIdentitySecret(
+      h.db,
+      (await import('@replyo/crypto')).createLocalKeyring(new Map([[1, randomBytes(32)]])),
+      tenantId,
+      bot.id,
+    );
     // Admins can't: deleting cuts off live chats (owners only).
     expect((await admin.client.delete(`/api/bots/${bot.id}`)).status).toBe(403);
     expect((await owner.client.delete(`/api/bots/${bot.id}`)).status).toBe(200);
@@ -140,6 +149,18 @@ describe('bots', () => {
     // The handle stays with the deleted bot: links already sent never lead to someone else.
     expect(row!.handle).toBe(bot.handle);
     expect(row!.fallbackContact).toBeNull();
+    // Its keys stop working and nothing may sign for it any more (EC-Q06).
+    const web = await withTenant(h.db, tenantId, async (tx) => ({
+      liveKeys: await tx
+        .select()
+        .from(schema.apiKeys)
+        .where(and(eq(schema.apiKeys.botId, bot.id), isNull(schema.apiKeys.revokedAt))),
+      secrets: await tx
+        .select()
+        .from(schema.identitySecrets)
+        .where(eq(schema.identitySecrets.botId, bot.id)),
+    }));
+    expect(web).toEqual({ liveKeys: [], secrets: [] });
     expect((await h.client().get(`/api/public/bots/${bot.handle}/privacy`)).status).toBe(404);
     const squatter = await owner.client.post('/api/bots', {
       name: 'Squatter',

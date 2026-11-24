@@ -246,6 +246,9 @@ export function startJobWorkers(options: {
     prefix,
     db: core.db,
     pool: options.maintenance?.pool,
+    // Imported orders keep keyed hashes of customers' phones and emails (Phase 5): erasure
+    // matches them with the same pepper.
+    pepper: core.pepper,
     logger,
   });
 

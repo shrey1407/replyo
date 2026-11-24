@@ -26,6 +26,8 @@ export function startPrivacyJobs(options: {
   db: Db;
   /** For the sweep and the purge, which look across accounts; off in tests that don't need it. */
   pool?: pg.Pool;
+  /** IDENTITY_HASH_PEPPER, to find imported orders by keyed hashes (processErasure). */
+  pepper?: string;
   logger: Logger;
 }): { close(): Promise<void> } {
   const { db, pool, logger } = options;
@@ -36,7 +38,7 @@ export function startPrivacyJobs(options: {
     async (job, token) => {
       if (job.name === 'erase') {
         const data = job.data as EraseJob;
-        const result = await processErasure(db, data);
+        const result = await processErasure(db, data, { pepper: options.pepper });
         if (result.status === 'not_yet') {
           // The person's last message is still on its way, or it isn't time yet.
           await job.moveToDelayed(Date.now() + 15_000, token);
