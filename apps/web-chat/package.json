@@ -1,0 +1,20 @@
+{
+  "name": "@replyo/web-chat",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The script-tag bubble (a small loader plus an iframe page) and the shareable link pages, built from the React kit with Preact",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@replyo/client": "workspace:*",
+    "@replyo/react": "workspace:*",
+    "preact": "11.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}

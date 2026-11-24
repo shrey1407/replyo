@@ -8,12 +8,20 @@ export interface ChatPanelProps {
   showHeader?: boolean;
   /** Put the cursor in the message field when it appears. */
   autoFocus?: boolean;
+  /** Shows a close button in the header, which calls this. */
+  onClose?: () => void;
   className?: string;
   style?: CSSProperties;
 }
 
 /** The whole chat, inline: it fills its container (give the container a height). */
-export function ChatPanel({ showHeader = true, autoFocus, className, style }: ChatPanelProps) {
+export function ChatPanel({
+  showHeader = true,
+  autoFocus,
+  onClose,
+  className,
+  style,
+}: ChatPanelProps) {
   const root = useThemeRoot();
   return (
     <div
@@ -21,7 +29,7 @@ export function ChatPanel({ showHeader = true, autoFocus, className, style }: Ch
       style={{ ...root.style, ...style }}
     >
       {root.styles}
-      <PanelBody showHeader={showHeader} autoFocus={autoFocus} />
+      <PanelBody showHeader={showHeader} autoFocus={autoFocus} onClose={onClose} />
     </div>
   );
 }

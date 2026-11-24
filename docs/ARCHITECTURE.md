@@ -1379,3 +1379,35 @@ scoped stylesheet in a hoisted `<style>`; themes are `--replyo-*` variables.
 **Builds:** `pnpm build:kit` bundles each package's ESM with esbuild (React and the client stay
 imports; `@replyo/react` starts with `"use client"`) and writes type declarations with tsc. In the
 workspace, tests and type checks read the kit's source directly.
+
+#### As built: the bubble, the link page and the example shop (Phase 3, milestone 3)
+
+**`apps/web-chat`** (D-068) builds three files with esbuild: `bubble.js` (the loader, 3.7 KB),
+and `frame.js` and `link.js` — written as React, compiled with Preact (about 18 KB gzipped each,
+the kit included). The api serves them (`apps/api/src/chat/pages.ts`; `pnpm --filter @replyo/api
+build` copies them into its `dist/`):
+
+| Path | What | Security headers |
+|---|---|---|
+| `/v1/bubble.js` | The loader | `Cross-Origin-Resource-Policy: cross-origin` (other sites load it) |
+| `/v1/bubble/config?key=` | `{ name, accentColor }` if the request's Origin is allowed for the key, else `403` | — |
+| `/v1/frame?key=&parent=` | The bubble's chat (`<ChatPanel />`); `parent` must be an allowed origin | `frame-ancestors <allowed origins>` (or `'none'`), strict CSP with a nonce |
+| `/c/<handle>` | The shareable link page, live bots only | `frame-ancestors 'none'`, strict CSP with a nonce |
+| `/c/<handle>/qr.svg` | A QR code of the link | `default-src 'none'` |
+
+The loader draws its launcher in a shadow root; the page and the iframe exchange four
+`postMessage` shapes, each side checking the other's origin: `replyo:identify` (a token from
+`window.Replyo.identify()`), `replyo:visible`, `replyo:close` and `replyo:reply` (for the
+launcher's unread count).
+
+**The example shop** (`examples/shop`, Next.js 16): `<ChatBubble />` on every page, `<ChatPanel />`
+on `/help`, a pretend login, and `/api/replyo-token`, where the shop's server signs its customer
+with `signIdentityToken()` from `@replyo/client/server`. Its global CSS is an aggressive reset,
+which the kit's styles survive.
+
+**Checks** (D-069): `pnpm test:e2e` runs Playwright against `test/e2e-stack.ts` (a fresh
+database, the api, the worker with the mock AI, two plain pages and the shop, in one process):
+the shop (anonymous, a logged-in customer on two devices, the CSS reset, the inline panel), the
+bubble on an allowed and a copycat page, and the link page on a computer and a phone. `pnpm size`
+enforces the bundle budgets; `pnpm run publish:kit --dry-run` packs and dry-runs the npm publish;
+`.github/workflows/release.yml` publishes on a `kit-v*` tag with trusted publishing.

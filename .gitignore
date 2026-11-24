@@ -12,3 +12,10 @@ coverage/
 .env
 .env.*
 !.env.example
+
+# Next.js builds, and Playwright's reports (Phase 3)
+.next/
+next-env.d.ts
+playwright-report/
+test-results/
+e2e/.stack.json

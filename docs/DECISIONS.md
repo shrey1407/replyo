@@ -75,6 +75,8 @@
 | [D-065](#d-065--abuse-limits-in-redis-and-a-bot-check-that-switches-on-by-itself) | Abuse limits, and a bot check that switches on by itself | 3 |
 | [D-066](#d-066--the-client-is-a-small-store-the-react-kit-renders-it) | The client is a small store; the React kit renders it | 3 |
 | [D-067](#d-067--the-kits-styles-scoped-classes-css-variables-and-a-style-element) | The kit's styles: scoped classes, CSS variables, a style element | 3 |
+| [D-068](#d-068--the-bubble-and-the-link-pages-the-kit-in-preact-served-with-a-policy-per-bot) | The bubble and link pages: the kit in Preact, a policy per bot | 3 |
+| [D-069](#d-069--shipping-the-kit-semver-trusted-publishing-and-a-size-budget) | Shipping the kit: semver, trusted publishing, a size budget | 3 |
 
 ---
 
@@ -1444,4 +1446,64 @@ D-030.*
   an iframe, where nothing leaks either way (D-047).
 - **Say it like this:** "Scoped classes plus CSS variables in a hoisted style tag: no CSS
   import, no runtime, safe under the host's resets, and themeable from outside."
+
+### D-068 · The bubble and the link pages: the kit in Preact, served with a policy per bot
+**Phase 3 · Accepted** · *24 Nov 2026, Phase 3 milestone 3. Builds on D-047.*
+
+- **Problem:** The script-tag bubble must load fast on anyone's website, show only on the bot's
+  own sites, and never mix with the host page. The link page must work on a phone with no
+  website at all. Both should be the same chat as the React kit, not a third copy.
+- **Options:** (a) a separate small chat written for the bubble; (b) the React kit with React,
+  inside an iframe; (c) the React kit compiled with Preact (about a tenth of React's size),
+  served by the api with a security policy per bot.
+- **Decision:** (c), in `apps/web-chat`:
+  - `bubble.js`, the loader (3.7 KB), first asks `GET /v1/bubble/config` whether this site's
+    Origin is on the key's list; if not, it draws nothing. Otherwise it draws a launcher in a
+    shadow root (the page's CSS can't reach it) and opens `GET /v1/frame` in an iframe on the
+    first click. The page and the iframe talk with `postMessage`, each checking the other's
+    origin, in four message shapes (identify, visible, close, reply).
+  - The api serves the iframe page with `Content-Security-Policy: frame-ancestors <the bot's
+    allowed origins>`, so browsers refuse to show it anywhere else — even when someone puts the
+    iframe in by hand. The link page (`/c/<handle>`) gets `frame-ancestors 'none'` and a QR code
+    (`/c/<handle>/qr.svg`).
+  - Every page has a strict policy: scripts only from Replyo (and Cloudflare Turnstile), styles
+    only from Replyo or with that response's nonce, which the kit puts on its `<style>`.
+  - The pages are written as plain React and compiled with Preact through aliases, so the same
+    components, tests and fixes serve the kit, the bubble and the link page.
+  - The api serves these files itself for now (one origin, no CORS for the pages); in Phase 7
+    the static files move to a CDN and the api keeps the per-bot pages.
+- **Why:** the iframe keeps the host page and the chat apart (T-37), the per-bot header is
+  enforced by every browser, and one UI is built and tested once.
+- **Trade-off:** an iframe's storage is partitioned per site, so an anonymous visitor's chat
+  lives in one browser on one site (D-047). Preact's compatibility layer is one more thing that
+  could differ from React; the end-to-end tests run the compiled pages.
+- **Say it like this:** "The bubble is a 4 KB loader plus an iframe whose frame-ancestors header
+  lists the bot's sites, and the chat inside is our React kit compiled with Preact."
+
+### D-069 · Shipping the kit: semver, trusted publishing and a size budget
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 3.*
+
+- **Problem:** A public SDK is a promise (D-052): it must be versioned, built from known code,
+  impossible to publish from a stolen laptop token, and small.
+- **Options:** (a) publish by hand with an npm token; (b) publish from CI with a stored token;
+  (c) publish from CI with npm trusted publishing (OIDC) and provenance.
+- **Decision:** (c).
+  - Both packages share one version (semver, `CHANGELOG.md` each); a `kit-v<version>` tag runs
+    `.github/workflows/release.yml`, which tests the kit, builds it, checks its size and runs
+    `scripts/publish-kit.mjs`: pnpm packs each package (turning `workspace:^` into the real
+    version), npm publishes the tarball. GitHub proves who is publishing with a short-lived
+    token, so no npm token is stored anywhere, and npm adds provenance.
+  - CI checks on every pull request that both packages build and pack (`npm publish
+    --dry-run`), and that they stay within budget: the loader under 10 KB (4 KB gzipped), the
+    bubble's chat and the link page under 25 KB gzipped, `@replyo/client` under 8 KB and
+    `@replyo/react` under 12 KB, minified and gzipped.
+  - Playwright runs the real thing on every pull request: one process (`test/e2e-stack.ts`)
+    starts a fresh database, the api, the worker with the mock AI, two plain pages that embed
+    the bubble (one allowed, one not) and the Next.js example shop.
+- **Why:** a release can only come from a reviewed, tagged commit that passed its tests, and
+  anyone can check where a version came from.
+- **Trade-off:** npm only lets a package that exists configure trusted publishing, so the very
+  first version is published once by hand (with 2FA); every later one comes from CI.
+- **Say it like this:** "The SDK ships from CI with npm trusted publishing and provenance —
+  no stored tokens — and CI enforces a bundle-size budget and runs Playwright on every PR."
 

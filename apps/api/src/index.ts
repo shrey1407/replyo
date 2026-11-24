@@ -22,6 +22,7 @@ import { createShutdown, redisReadinessCheck } from '@replyo/shared';
 import { createApp } from './app.js';
 import { createLiveStreams } from './chat/events.js';
 import { createRateLimiter } from './chat/limits.js';
+import { webPagesRouter } from './chat/pages.js';
 import { chatRouter } from './chat/router.js';
 import { createTurnstileVerifier } from './chat/turnstile.js';
 import { telegramWebhookRouter } from './telegram-webhook.js';
@@ -113,6 +114,13 @@ const app = createApp({
         turnstileSiteKey: config.TURNSTILE_SITE_KEY,
         pepper: config.IDENTITY_HASH_PEPPER,
       },
+    }),
+    // The script-tag bubble's loader and iframe page, and the shareable link pages (D-068).
+    webPagesRouter({
+      pool,
+      db: createDb(pool),
+      logger,
+      publicOrigin: new URL(config.APP_BASE_URL).origin,
     }),
   ],
   isShuttingDown: () => shuttingDown,

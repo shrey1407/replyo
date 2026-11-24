@@ -1,0 +1,25 @@
+{
+  "name": "@replyo/example-shop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A small Next.js shop using @replyo/react, with a logged-in user",
+  "scripts": {
+    "dev": "next dev --port 3100",
+    "build": "next build",
+    "start": "next start --port 3100",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@replyo/client": "workspace:*",
+    "@replyo/react": "workspace:*",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}

@@ -1,0 +1,97 @@
+/*
+ * An aggressive reset, like many apps have (and like Tailwind's preflight): the kit's scoped
+ * styles must survive it (EC-R08).
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+button {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+ul,
+ol {
+  list-style: none;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  outline: none;
+}
+
+body {
+  font-family: Georgia, 'Times New Roman', serif;
+  color: #2b2118;
+  background: #fbf7f1;
+  line-height: 1.5;
+}
+.shop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 32px;
+  border-bottom: 1px solid #eadfce;
+}
+.shop-header nav {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+.shop-logo {
+  font-size: 22px;
+  font-weight: 700;
+}
+.shop-main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 32px;
+}
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 20px;
+  margin-top: 24px;
+}
+.shop-card {
+  background: #fff;
+  border: 1px solid #eadfce;
+  border-radius: 14px;
+  padding: 20px;
+}
+.shop-card h3 {
+  font-size: 18px;
+}
+.shop-price {
+  margin-top: 6px;
+  color: #8a5a2b;
+}
+.shop-button {
+  border: 1px solid #2b2118;
+  border-radius: 999px;
+  padding: 8px 16px;
+}
+.shop-users {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+.shop-help {
+  height: 600px;
+  margin-top: 24px;
+  border: 1px solid #eadfce;
+  border-radius: 14px;
+  overflow: hidden;
+}

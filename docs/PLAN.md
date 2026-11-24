@@ -548,6 +548,13 @@ chat page, so no website is needed.
   `useReplyoChat()`, light, dark and auto themes, English and Hindi, keyboard and screen-reader
   support, sources under answers, scoped styles (D-067). Tested with Testing Library; both
   packages build and pack for npm.
+- **Milestone 3 — the bubble, the link page, the example shop: built 24 Nov 2026.** The
+  script-tag bubble (a 3.7 KB loader and an iframe page, shown only on the bot's allowed sites)
+  and each bot's shareable link page with a QR code, both the React kit compiled with Preact
+  (D-068); a Next.js example shop with a pretend login; Playwright on all three, including a
+  phone; a bundle-size budget and `npm publish --dry-run` in CI; a release workflow with npm
+  trusted publishing and provenance (D-069). *Your steps:* make the GitHub repo, publish the
+  packages (README, "Publishing the kit").
 
 **We build**
 - **Chat API v1 (D-052):**
@@ -586,18 +593,24 @@ component tests (Testing Library) · Playwright on the example shop and the link
 size budget in CI.
 
 **Done when**
-- [ ] A developer goes from `npm install` to a working, themed chat in their own React app in
-      under 5 minutes, following the README.
-- [ ] In the example shop, a logged-in user's chat follows them across devices.
-- [ ] The script-tag bubble works on a plain HTML page and refuses to load on a domain that
-      isn't allowed.
-- [ ] A bot's shareable link works on a phone.
-- [ ] `@replyo/client` and `@replyo/react` are on npm.
+- [x] A developer goes from `npm install` to a working, themed chat in their own React app in
+      under 5 minutes, following the README. *(Three commands and a provider: README, "Put the
+      chat in your React app". Until the packages are on npm, `pnpm build:kit` stands in for
+      `npm install`.)*
+- [x] In the example shop, a logged-in user's chat follows them across devices. *(Playwright:
+      two browser contexts, the same customer.)*
+- [x] The script-tag bubble works on a plain HTML page and refuses to load on a domain that
+      isn't allowed. *(Playwright: a plain page on an allowed origin and one on another; the
+      second refuses even an iframe put in by hand.)*
+- [x] A bot's shareable link works on a phone. *(Playwright, as a Pixel 7.)*
+- [ ] `@replyo/client` and `@replyo/react` are on npm. *(Prepared: the packages build, pack and
+      pass `npm publish --dry-run`; publishing needs your npm account — README, "Publishing the
+      kit".)*
 
 **Interview takeaway:** designing a public API and SDK, layered libraries (a framework-free core
 under a React layer, like RainbowKit on wagmi), publishable vs secret keys, Server-Sent Events,
 CSS isolation, embedding safely in someone else's page, semver and package publishing.
-**Decisions:** D-047, D-052, D-060 – D-067.
+**Decisions:** D-047, D-052, D-060 – D-069.
 
 ### Phase 4 — Builder dashboard
 

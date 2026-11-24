@@ -97,6 +97,7 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-64 | Visitors' IP addresses or message text kept in Redis | Rate-limit keys hold keyed hashes of IPs (`IDENTITY_HASH_PEPPER`) and expire with their window; live events hold message IDs only, and the text is read from PostgreSQL through RLS (D-064, D-065) | 3 | Auto |
 | T-65 | The chat API used by a page on any site (CORS) to act with someone else's session | No cookies anywhere: keys and sessions travel in the `Authorization` header, so a page can only use tokens it already holds; credentials are never allowed in CORS; sessions are bound to their origin (T-61) | 3 | Auto |
 | T-66 | Links or styles in the kit used as a way in: a `javascript:` link in a message or a source, or CSS injected through a theme | Only `http(s)` addresses become links, opened with `rel="noopener noreferrer nofollow"`; message text is rendered by React as text; theme values lose `;`, braces and angle brackets (D-067) | 3 | Auto |
+| T-67 | Replyo's own web pages used against visitors: the bubble's iframe framed by a copycat site, scripts or styles injected into the link page, a script hidden in the QR code's SVG | Per-bot `frame-ancestors` on the iframe page (its `parent` must be an allowed origin too) and `'none'` on the link page; every page: scripts only from Replyo and Turnstile, styles only from Replyo or with the response's nonce, no inline handlers; the QR code is served with `default-src 'none'` (D-068) | 3 | Auto |
 
 ## 5. Controls by layer (checklist)
 

@@ -1,0 +1,38 @@
+name: Release the developer kit
+
+# Publishes @replyo/client and @replyo/react to npm when a kit-v<version> tag is pushed (for
+# example kit-v0.1.0, matching both packages' version). npm trusted publishing: GitHub proves
+# who is publishing with a short-lived OIDC token, so no npm token is stored anywhere, and npm
+# adds provenance — a public record of which commit and workflow built the release (T-43).
+on:
+  push:
+    tags: ['kit-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Add protection rules to this environment (Settings → Environments) to require an approval.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      # Nothing is published unless the kit's own tests pass on this exact commit.
+      - run: pnpm vitest run --project kit
+      - run: pnpm build:kit
+      - run: pnpm size
+      - run: pnpm run publish:kit
