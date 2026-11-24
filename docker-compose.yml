@@ -1,0 +1,179 @@
+# Replyo local environment: `docker compose up` starts everything, with zero keys.
+#
+# - Every port is bound to 127.0.0.1, so nothing (databases with dev passwords included)
+#   is reachable from the rest of your network.
+# - Passwords below are dev-only defaults; override them in .env (see .env.example).
+# - For hot reload, run only the infrastructure here (`docker compose up -d postgres redis
+#   mailpit mock-channels`) and the apps on your machine with `pnpm dev`.
+
+name: replyo
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-postgres_dev_only}
+    ports:
+      - 127.0.0.1:${POSTGRES_PORT:-55432}:5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres -d postgres]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    # BullMQ needs noeviction: an evicted key is a lost job.
+    command: [redis-server, --maxmemory-policy, noeviction, --appendonly, 'yes']
+    ports:
+      - 127.0.0.1:${REDIS_PORT:-56379}:6379
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - 127.0.0.1:8025:8025 # web UI: every email the app sends lands here
+      - 127.0.0.1:1025:1025 # SMTP
+    healthcheck:
+      test: [CMD, /mailpit, readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mock-channels:
+    build:
+      context: .
+      target: service
+      args:
+        APP: mock-channels
+    environment:
+      NODE_ENV: development
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MOCK_CHANNELS_PORT: '4010'
+    ports:
+      - 127.0.0.1:4010:4010
+    healthcheck:
+      test:
+        - CMD
+        - /nodejs/bin/node
+        - -e
+        - fetch('http://127.0.0.1:4010/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Creates roles, database and extensions, applies migrations, then seeds demo data; exits.
+  migrate:
+    build:
+      context: .
+      target: service
+      args:
+        APP: migrate
+    command: [--enable-source-maps, dist/index.js, all]
+    environment:
+      NODE_ENV: development
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_ADMIN_URL: postgres://postgres:${POSTGRES_ADMIN_PASSWORD:-postgres_dev_only}@postgres:5432/postgres
+      DATABASE_MIGRATOR_URL: postgres://replyo_migrator:${REPLYO_MIGRATOR_DB_PASSWORD:-migrator_dev_only}@postgres:5432/replyo
+      DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
+      DATABASE_OPS_URL: postgres://replyo_ops:${REPLYO_OPS_DB_PASSWORD:-ops_role_dev_only}@postgres:5432/replyo
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    build:
+      context: .
+      target: service
+      args:
+        APP: api
+    environment:
+      NODE_ENV: development
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: '3000'
+      APP_BASE_URL: http://localhost:3000
+      DASHBOARD_ORIGINS: http://localhost:5173
+      DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
+      REDIS_URL: redis://redis:6379
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    ports:
+      - 127.0.0.1:3000:3000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /nodejs/bin/node
+        - -e
+        - fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build:
+      context: .
+      target: service
+      args:
+        APP: worker
+    environment:
+      NODE_ENV: development
+      APP_ENV: local
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
+      REDIS_URL: redis://redis:6379
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      WORKER_HEALTH_PORT: '3001'
+      # Fake Telegram by default; Phase 1 explains how to talk to real Telegram.
+      TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-http://mock-channels:4010/telegram}
+      TELEGRAM_TRANSPORT: polling
+      DEV_TELEGRAM_BOT_TOKENS: ${DEV_TELEGRAM_BOT_TOKENS:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mock-channels:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /nodejs/bin/node
+        - -e
+        - fetch('http://127.0.0.1:3001/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  dashboard:
+    build:
+      context: .
+      target: dashboard
+      args:
+        APP: dashboard
+    ports:
+      - 127.0.0.1:5173:8080
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  redisdata:

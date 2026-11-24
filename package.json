@@ -1,0 +1,35 @@
+{
+  "name": "replyo",
+  "private": true,
+  "type": "module",
+  "description": "AI customer support on WhatsApp and Telegram for Indian businesses",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" --filter \"!@replyo/migrate\" dev",
+    "build": "pnpm --recursive --filter \"./apps/*\" build",
+    "typecheck": "tsc -p tsconfig.json && pnpm --filter @replyo/dashboard typecheck",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:int": "vitest run --project integration",
+    "db:setup": "pnpm --filter @replyo/migrate run cli all",
+    "secrets:scan": "gitleaks dir . --redact --no-banner"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.2",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1"
+  }
+}

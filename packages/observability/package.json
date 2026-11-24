@@ -1,0 +1,14 @@
+{
+  "name": "@replyo/observability",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@replyo/shared": "workspace:*",
+    "@sentry/node": "^11.16.0",
+    "pino": "^10.4.0"
+  }
+}

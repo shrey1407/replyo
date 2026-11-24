@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Local configuration and secrets never go into git (D-024)
+.env
+.env.*
+!.env.example

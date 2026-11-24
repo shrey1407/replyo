@@ -1,0 +1,774 @@
+# Replyo — Design Decisions
+
+> Every important design choice: the problem, the options, what we picked, why, and what it
+> costs us. These are short ADRs (Architecture Decision Records). Entries are never deleted: if
+> we change our mind, the old entry is marked **Superseded by D-0xx** and a new one explains why.
+>
+> **Status:** **Accepted** on 24 Nov 2026, when you approved the plan and Phase 0 started.
+> Entries are updated with what we learn while building. D-039 onwards were made while
+> building Phase 0.
+>
+> **For interviews:** each entry ends with a one-line *"Say it like this"*.
+
+| ID | Decision | Phase |
+|---|---|---|
+| [D-001](#d-001--add-a-phase-0-and-run-tests--ci-from-day-one) | Phase 0, and tests + CI from day one | 0 |
+| [D-002](#d-002--one-repo-two-processes-api-and-worker) | One repo, two processes (api, worker) | 0 |
+| [D-003](#d-003--webhook-verify--save--queue--200-the-inbox-pattern) | Webhook: verify → save → queue → 200 | 1 |
+| [D-004](#d-004--postgresql-is-the-source-of-truth-redis-is-disposable) | Postgres is the truth; Redis is disposable | 1 |
+| [D-005](#d-005--idempotency-everywhere) | Idempotency everywhere | 1 |
+| [D-006](#d-006--sends-are-at-least-once-a-rare-duplicate-beats-silence) | Sends are at-least-once | 1 |
+| [D-007](#d-007--one-ai-turn-per-conversation-trailing-debounce--database-lease) | Debounce + lease per conversation | 1 |
+| [D-008](#d-008--separate-queues-for-different-kinds-of-work) | Separate queues per kind of work | 1 |
+| [D-009](#d-009--tenant-isolation-shared-tables--tenant_id--row-level-security) | Tenant isolation with RLS | 0 |
+| [D-010](#d-010--drizzle-orm-with-plain-sql-migrations) | Drizzle ORM + SQL migrations | 0 |
+| [D-011](#d-011--llm-behind-an-interface-openai-by-default) | LLM behind an interface; OpenAI default | 1 |
+| [D-012](#d-012--two-step-ai-turn-understand-then-answer) | Two-step AI turn | 2 |
+| [D-013](#d-013--hybrid-search-in-postgres--a-structured-catalog-private-data-never-embedded) | Hybrid search; private data never embedded | 2 |
+| [D-014](#d-014--embeddings-text-embedding-3-small-with-an-hnsw-index) | Embedding model + HNSW | 2 |
+| [D-015](#d-015--tools-act-with-server-side-identity-orders-require-a-phone-match) | Tools with server-side identity | 2 |
+| [D-016](#d-016--compliance-keywords-are-handled-by-code-not-by-the-ai) | Compliance keywords in code | 1 |
+| [D-017](#d-017--handoff--a-per-conversation-ai-pause-checked-right-before-sending) | Handoff pause, checked before send | 2/3 |
+| [D-018](#d-018--erasure-hard-delete--keyed-hash-suppression-and-erasure-log) | Erasure: hard delete + keyed hash | 3 |
+| [D-019](#d-019--auth-the-better-auth-library) | Auth library | 3 |
+| [D-020](#d-020--real-time-socketio-with-redis-events-are-hints-rest-is-the-truth) | Real-time with Socket.IO | 3 |
+| [D-021](#d-021--cost-tracking-from-metas-own-billing-data-money-as-integers) | Cost tracking from Meta's data | 4 |
+| [D-022](#d-022--analytics-with-precise-written-definitions) | Precise analytics definitions | 4 |
+| [D-023](#d-023--logs-structured-masked-and-free-of-message-content) | Masked, content-free logs | 0 |
+| [D-024](#d-024--configuration-and-secrets) | Configuration and secrets | 0 |
+| [D-025](#d-025--aws-ecs-fargate--rds--elasticache--s3-in-mumbai-with-terraform) | AWS stack + Terraform | 6 |
+| [D-026](#d-026--testing-strategy-real-databases-fake-vendors) | Testing strategy | 0 |
+| [D-027](#d-027--ids-uuidv7) | UUIDv7 IDs | 0 |
+| [D-028](#d-028--voice-notes-and-media-in-the-mvp) | Voice notes and media | 1/2 |
+| [D-029](#d-029--connecting-whatsapp-bring-your-own-first-embedded-signup-later) | WhatsApp onboarding: bring-your-own first | 5 |
+| [D-030](#d-030--keep-every-bot-strictly-business-scoped) | Business-scoped bot | 1 |
+| [D-031](#d-031--one-core-many-channels-adapters-for-whatsapp-and-telegram) | One core, channel adapters | 1 |
+| [D-032](#d-032--telegram-one-bot-per-business-connected-with-its-botfather-token) | Telegram: one bot per business | 1/5 |
+| [D-033](#d-033--telegram-webhooks-secret-header--random-url-key-the-token-never-in-a-url) | Telegram webhook security | 1 |
+| [D-034](#d-034--live-testing-on-telegram-whatsapp-proven-with-fakes-and-recorded-payloads) | Live testing on Telegram only | 0 |
+| [D-035](#d-035--telegram-client-our-own-small-typed-client) | Our own small Telegram client | 1 |
+| [D-036](#d-036--identity-on-telegram-user-id-for-the-chat-verified-phone-only-via-share-my-phone-number) | Telegram identity and verified phone | 2 |
+| [D-037](#d-037--explicit-ai-consent-on-telegram-humans-can-help-without-it) | Explicit AI consent on Telegram | 1 |
+| [D-038](#d-038--no-streaming-of-ai-replies-even-where-telegram-supports-it) | No streaming of AI replies | 1 |
+| [D-039](#d-039--maintenance-access-through-explicit-policies-not-bypassrls) | Maintenance via explicit policies; role check at startup | 0 |
+| [D-040](#d-040--each-service-ships-as-one-bundled-file-on-a-distroless-image) | One bundled file per service, distroless images | 0 |
+| [D-041](#d-041--database-setup-in-three-steps-bootstrap-migrate-seed) | Bootstrap / migrate / seed, least privilege each | 0 |
+| [D-042](#d-042--supply-chain-guards-from-day-one) | Supply-chain guards | 0 |
+
+---
+
+### D-001 · Add a Phase 0 and run tests + CI from day one
+**Phase 0 · Accepted**
+
+- **Problem:** The brief puts CI and tests in Phase 6. Bugs found late are expensive, and
+  tenant-isolation bugs are dangerous.
+- **Options:** (a) tests at the end; (b) tests written with each phase and CI from the first commit.
+- **Decision:** (b), plus a short Phase 0 for foundations (repo, Docker, config, logging,
+  database safety, CI).
+- **Why:** Webhook, queue and isolation behaviour is subtle; tests written alongside the code
+  catch mistakes when they're cheapest, and CI keeps every later change honest.
+- **Trade-off:** Phase 1 starts about 3 days later.
+- **Say it like this:** "Tests and CI were part of the foundation, not a final phase — the
+  isolation tests ran on every commit."
+
+### D-002 · One repo, two processes: `api` and `worker`
+**Phase 0 · Accepted**
+
+- **Problem:** Webhooks must answer in milliseconds; AI replies take seconds; website crawls take minutes.
+- **Options:** (a) one server doing everything; (b) microservices per feature; (c) one monorepo
+  with separate `api` and `worker` processes sharing packages.
+- **Decision:** (c), using pnpm workspaces.
+- **Why:** Slow work can never block webhooks; each process scales on its own signal (requests
+  vs queue depth); shared code (database, schemas) lives in one place; far less overhead than
+  microservices for a small team.
+- **Trade-off:** Two deployables; shared packages need discipline (business logic in
+  `packages/core` imports neither Express nor BullMQ).
+- **Say it like this:** "We split by latency profile, not by feature: a fast API and background
+  workers from one codebase."
+
+### D-003 · Webhook: verify → save → queue → 200 (the inbox pattern)
+**Phase 1 · Accepted**
+
+- **Problem:** Meta and Telegram both want a fast `200`. Slow work inside the request causes
+  timeouts and retries; answering `200` and then crashing loses the message.
+- **Options:** (a) do everything inside the request; (b) queue only, then `200` — fast, but if
+  Redis is down or loses data the message is gone; (c) save the raw event in Postgres, queue a
+  job, return `200`, and run a reconciler that re-queues anything stuck.
+- **Decision:** (c), for both channels. In local development, Telegram long polling writes into
+  the same table through the same code, so there is only one path to test (D-034).
+- **Why:** We only say "received" once the event is durable. Redis becomes a speed-up, not a
+  single point of failure.
+- **Trade-off:** One extra table and a sweeper job. Raw events contain personal data, so they're
+  kept only 14 days and included in erasure.
+- **Say it like this:** "We acknowledge only after the event is durable, and treat the queue as
+  an accelerator, not the source of truth."
+
+### D-004 · PostgreSQL is the source of truth; Redis is disposable
+**Phase 1 · Accepted**
+
+- **Problem:** Redis can lose its most recent writes on a failover, and queues can be flushed by mistake.
+- **Options:** (a) treat Redis as the record of pending work; (b) record all state in Postgres
+  and use Redis only for "do this now" signals.
+- **Decision:** (b). Every job can be rebuilt from Postgres: unprocessed events, queued
+  messages, unanswered inbound messages.
+- **Why:** Losing Redis costs minutes of delay, never customer messages.
+- **Trade-off:** State columns on rows, and a reconciler to maintain.
+- **Say it like this:** "If Redis vanished, we'd lose speed, not data."
+
+### D-005 · Idempotency everywhere
+**Phase 1 · Accepted**
+
+- **Problem:** Meta and Telegram retry webhooks, BullMQ retries jobs, workers crash halfway. Any
+  of these could process the same thing twice.
+- **Options:** (a) chase exactly-once delivery (impossible across networks); (b) accept
+  at-least-once delivery and make every handler idempotent.
+- **Decision:** (b): unique keys on raw events (body hash for WhatsApp; bot + `update_id` for
+  Telegram) and messages (`channel_id, provider_message_id`), deterministic job IDs, and a state
+  check before every side effect.
+- **Why:** Exactly-once *effects* come from at-least-once *delivery* plus idempotent steps — the
+  standard pattern for reliable systems.
+- **Trade-off:** Every handler must be written, and tested, to be re-runnable.
+- **Say it like this:** "We assume every event arrives twice and make the second time a no-op."
+
+### D-006 · Sends are at-least-once: a rare duplicate beats silence
+**Phase 1 · Accepted**
+
+- **Problem:** Neither WhatsApp's nor Telegram's send API has an idempotency key. If our call
+  times out, the message may or may not have gone out.
+- **Options:** (a) never retry ambiguous failures (at-most-once: a customer may get no reply);
+  (b) retry them (at-least-once: a rare duplicate).
+- **Decision:** (b), with a 10 s timeout, retries only for retryable errors, and a cap of 8 attempts.
+- **Why:** In support, a duplicated reply is a small annoyance; a missing reply is a lost customer.
+- **Trade-off:** Rare duplicates (target under 0.1%), each costing a message fee on WhatsApp —
+  measured and monitored.
+- **Say it like this:** "Without an idempotency key on the provider you have to choose; we chose
+  at-least-once and measured the duplicate rate."
+
+### D-007 · One AI turn per conversation: trailing debounce + database lease
+**Phase 1 · Accepted**
+
+- **Problem:** Customers send bursts ("hi" / "price?" / "blue one" / "XL"). Answering each
+  separately is confusing and — since Oct 2026 — costs money per message. Two workers answering
+  the same chat at once would contradict each other.
+- **Options:** (a) answer each message immediately; (b) BullMQ Pro "groups" (a paid feature);
+  (c) a Redis lock; (d) trailing debounce + a lease stored on the conversation row.
+- **Decision:** (d). Each message schedules a job 2.5 s later; a job exits unless its message is
+  still the newest; the survivor takes a 60 s lease on the conversation, answers all unanswered
+  messages together, and re-checks just before sending.
+- **Why:** One coherent reply per burst, fewer billable messages, never two writers per chat. The
+  lease frees itself if a worker dies, and it's visible and debuggable in the database.
+- **Trade-off:** +2.5 s latency; a few extra database writes.
+- **Say it like this:** "Trailing-edge debounce plus a lease: one reply per burst, never two
+  writers per chat."
+
+### D-008 · Separate queues for different kinds of work
+**Phase 1 · Accepted**
+
+- **Problem:** A 5-minute website crawl must never delay a customer's reply.
+- **Options:** (a) one queue with priorities; (b) one queue per kind of work.
+- **Decision:** (b): `events`, `ai`, `outbound`, `ingest`, `media`, `notify`, `maintenance`.
+- **Why:** Each gets its own concurrency, retry policy and alarms; slow work can't hog the
+  workers customers are waiting on.
+- **Trade-off:** More configuration to manage.
+- **Say it like this:** "We isolated workloads with different latency needs instead of trusting priorities."
+
+### D-009 · Tenant isolation: shared tables + `tenant_id` + Row-Level Security
+**Phase 0 · Accepted**
+
+- **Options:** (a) a database per tenant — strongest isolation, but heavy operations and cost for
+  hundreds of small businesses; (b) a schema per tenant — migrations × N and catalog bloat;
+  (c) shared tables filtered by code only — one forgotten `WHERE` leaks data; (d) shared tables +
+  `tenant_id` + forced Postgres RLS + composite foreign keys.
+- **Decision:** (d).
+- **Why:** Cheap and simple for many small tenants, and the database enforces isolation even if
+  the code forgets. Context is set per transaction (`SET LOCAL`), so pooled connections can't
+  leak it; missing context returns zero rows (fails closed).
+- **Trade-off:** Every query runs inside a transaction with context; maintenance jobs need a
+  separate, audited role; a small query overhead.
+- **Say it like this:** "Defence in depth: application scoping plus database-enforced RLS, with a
+  CI test that fails if any table is missing it."
+
+### D-010 · Drizzle ORM with plain SQL migrations
+**Phase 0 · Accepted**
+
+- **Options:** Prisma (great developer experience, but pgvector and per-transaction RLS settings
+  are awkward); Kysely (excellent typed query builder, no schema or migration tooling); raw `pg`
+  (full control, lots of boilerplate); Drizzle (typed, SQL-like, pgvector column support,
+  migrations as SQL files).
+- **Decision:** Drizzle, with RLS policies, roles and functions written as hand-reviewed SQL migrations.
+- **Why:** Type safety without hiding SQL — important when the security model, vector search and
+  performance tuning all live in SQL.
+- **Trade-off:** A younger ecosystem than Prisma.
+- **Built in Phase 0:** migrations are applied by a small runner of our own (D-041), and a test
+  fails if the typed Drizzle schema and the SQL ever disagree.
+- **Say it like this:** "We picked an ORM that stays close to SQL because our security model lives in SQL."
+
+### D-011 · LLM behind an interface; OpenAI by default
+**Phase 1 · Accepted**
+
+- **Options:** OpenAI; DeepSeek (cheaper, OpenAI-compatible API); others.
+- **Decision:** A small `LlmProvider` interface (chat with tools, structured output, embeddings)
+  with OpenAI as the default adapter, DeepSeek as an option, and a mock for tests. Model names
+  come from environment variables.
+- **Why OpenAI by default:** mature tool calling and structured outputs; embeddings and
+  transcription from the same vendor; API data isn't used for training by default. DeepSeek
+  stores data in China — a data-transfer and trust question for Indian businesses' customer
+  data — and has no embeddings API.
+- **Trade-off:** Higher token prices than DeepSeek; vendor dependency (softened by the interface).
+- **Say it like this:** "Provider-agnostic by design; the default was chosen for tool-calling
+  reliability and data-handling terms, not just price."
+
+### D-012 · Two-step AI turn: understand, then answer
+**Phase 2 · Accepted**
+
+- **Problem:** Customers write Hinglish ("return kaise karu?"), follow-ups ("aur blue mein?") and
+  greetings. Searching the knowledge base with the raw text works poorly.
+- **Options:** (a) one LLM call with retrieval on the raw text; (b) a `search_knowledge` tool
+  the model calls itself (agentic RAG) — flexible, but it can skip searching and adds
+  unpredictable round trips; (c) an *understand* step (small model → JSON: language, intent,
+  wants_human, standalone English search query, topic) → search → an *answer* step with tools.
+- **Decision:** (c).
+- **Why:** Better retrieval for Hinglish and follow-ups; predictable and testable; the intent and
+  topic labels power "top questions" analytics for free.
+- **Trade-off:** One extra small LLM call (about 0.5–1 s, low cost).
+- **Say it like this:** "We rewrite each question into a standalone English query before
+  retrieval, so Hinglish and follow-ups retrieve well — and the eval set measures it."
+
+### D-013 · Hybrid search in Postgres + a structured catalog; private data never embedded
+**Phase 2 · Accepted**
+
+- **Options:** vector-only; keyword-only; hybrid (vector + full-text, merged with Reciprocal Rank
+  Fusion); a separate vector database (e.g. Pinecone).
+- **Decision:** Hybrid search inside Postgres (pgvector + full-text + trigram) with an FAQ boost;
+  products also stored as structured rows queried by a tool; customer order data never embedded.
+- **Why:** Meaning search handles paraphrases; keyword search catches SKUs, brand names and exact
+  terms; prices come from exact rows, not fuzzy text. One database means one backup and one
+  security model — RLS protects vectors too.
+- **Trade-off:** Postgres vector search suits millions of chunks, not billions — plenty here.
+- **Say it like this:** "Hybrid retrieval with RRF, prices from structured data, and nothing
+  customer-private in the index."
+
+### D-014 · Embeddings: `text-embedding-3-small` with an HNSW index
+**Phase 2 · Accepted**
+
+- **Options:** a larger embedding model (better quality, more cost and storage); a self-hosted
+  multilingual model such as bge-m3 (strong Hindi, but GPU operations); `text-embedding-3-small`
+  (1536 dimensions).
+- **Decision:** `text-embedding-3-small`; HNSW index with cosine distance; pgvector ≥ 0.8
+  iterative scans; the model name stored on every chunk.
+- **Why:** Cheap, good multilingual quality, and query rewriting (D-012) covers Hinglish. 1536
+  dimensions fit pgvector's HNSW limit. Iterative scans stop the tenant filter from returning too
+  few results. Storing the model name makes a future model change a safe, gradual re-embed.
+- **Trade-off:** Indexing and every query depend on an external API.
+- **Say it like this:** "We record the embedding model on every row, so switching models is a
+  migration, not a mystery."
+
+### D-015 · Tools act with server-side identity; orders require a phone match
+**Phase 2 · Accepted**
+
+- **Problem:** The model chooses tool arguments, and customers can manipulate the model.
+- **Decision:** The model supplies only *what* (an order number, a search query). *Who*
+  (business, customer phone) is injected by the server — the WhatsApp sender's number, or the
+  phone a Telegram customer shared through Telegram's own button (D-036). `get_order_status`
+  returns data only if the order's phone matches that verified phone — otherwise the
+  same "couldn't find it" reply as a missing order — with 5 lookups per hour and minimal fields.
+- **Why:** Prompt injection can't widen access beyond the person actually chatting.
+- **Trade-off:** Customers who ordered with a different number need a human (or email
+  verification, later).
+- **Say it like this:** "The LLM can choose what to look up, never whose data it can see."
+
+### D-016 · Compliance keywords are handled by code, not by the AI
+**Phase 1 · Accepted**
+
+- **Decision:** STOP / START / DELETE MY DATA (English, Hindi and Hinglish variants) are matched
+  as whole messages (case and punctuation ignored) in the `events` worker, before any AI. If the
+  AI senses opt-out or deletion intent inside a sentence, it explains how to do it instead of acting.
+  On Telegram the same intents also arrive as commands (`/stop`, `/start`, `/delete_my_data`) and
+  as block/unblock events — all handled by the same code.
+- **Why:** Legal obligations must be 100% reliable, instant and auditable — not probabilistic.
+- **Trade-off:** Keyword lists need maintenance; whole-message matching avoids false positives
+  ("my tracking stopped" is not an opt-out).
+- **Say it like this:** "Deterministic code for compliance, AI for conversation."
+
+### D-017 · Handoff = a per-conversation AI pause, checked right before sending
+**Phase 2 (switch) / 3 (inbox) · Accepted**
+
+- **Decision:** Conversations have a `mode` (`ai` / `human`). Handoff flips it; the AI checks the
+  mode under its lease immediately before saving a reply; agents claim chats with an atomic
+  update; the AI resumes only when an agent hands back or resolves (configurable).
+- **Why:** Prevents the classic bug where the bot talks over a human who just took over.
+- **Trade-off:** If no agent responds, the customer waits — which is why business-hours messages
+  and unclaimed-chat alerts exist.
+- **Say it like this:** "The pause is checked at the last possible moment, so a human takeover
+  always wins the race."
+
+### D-018 · Erasure: hard delete + keyed-hash suppression and erasure log
+**Phase 3 · Accepted**
+
+- **Options:** soft delete (a flag — the data is still there); anonymise in place; hard delete
+  and keep only a keyed hash of the phone number.
+- **Decision:** Hard delete everywhere (database, S3, Redis, raw events); keep
+  `HMAC(pepper, phone)` in `erasure_requests` and `opt_outs`.
+- **Why:** Erasure must really erase, but we still have to honour opt-outs and prove we processed
+  requests. A keyed hash with a secret pepper can't be reversed by trying every 10-digit number.
+  Backups expire in 14 days, and the erasure log is re-applied after any restore.
+- **Trade-off:** Erased history is gone for good (analytics keep counts only).
+- **Say it like this:** "We delete for real and keep only a keyed hash to honour opt-outs and
+  prove compliance."
+
+### D-019 · Auth: the Better Auth library
+**Phase 3 · Accepted**
+
+- **Options:** hand-rolled sessions and password hashing (full control, highest risk); a managed
+  service such as Cognito, Clerk or Auth0 (fast, but lock-in, per-user cost, user data outside
+  our database); Better Auth (open-source TypeScript library; data in our Postgres;
+  organisations, roles, invitations, 2FA and rate limiting built in).
+- **Decision:** Better Auth. We re-check its maturity at the start of Phase 3; the fallback is
+  hand-rolled server-side sessions with argon2id.
+- **Why:** Auth is easy to get subtly wrong. A maintained library gives secure sessions and 2FA
+  while keeping user data in Mumbai, in our own database.
+- **Trade-off:** Dependency on a relatively young project.
+- **Say it like this:** "Don't roll your own auth unless you must; we kept user data in our own
+  database and got organisations and 2FA out of the box."
+
+### D-020 · Real-time: Socket.IO with Redis; events are hints, REST is the truth
+**Phase 3 · Accepted**
+
+- **Options:** polling; Server-Sent Events; raw WebSockets; Socket.IO (rooms, reconnection,
+  Redis adapter, an emitter usable from workers).
+- **Decision:** Socket.IO with WebSocket-only transport, Redis adapter and emitter; clients
+  refetch through REST after every reconnect.
+- **Why:** Rooms map neatly to businesses and users; several api instances share events through
+  Redis; workers can emit without being socket servers. A missed event can't leave a wrong
+  screen, because the API is the source of truth.
+- **Trade-off:** Socket.IO's own protocol rather than plain WebSocket.
+- **Say it like this:** "Events tell the UI when to look; the API tells it what's true."
+
+### D-021 · Cost tracking from Meta's own billing data; money as integers
+**Phase 4 · Accepted**
+
+- **Problem:** Since 1 Oct 2026, service replies are billable (after 1,000 free per number per
+  month); the price depends on the category and the customer's country; Meta changes rates.
+- **Decision:** For each delivered message, read `pricing` from the status webhook (`billable`,
+  `category`, `type`, `subtype`) and multiply by a dated rate-card row (market, category, ₹,
+  `effective_from`). Store the rate used on each billing record. Money as integers (paise;
+  micro-dollars for AI). Telegram messages are free, so a Telegram chat's cost is AI only.
+- **Why:** Meta decides what's billable — we don't guess. History stays correct when prices
+  change. Integers avoid rounding errors.
+- **Trade-off:** It's an estimate — Meta's invoice is final, and the UI says so.
+- **Say it like this:** "We let the provider tell us what was billable and price it with a
+  versioned rate card."
+
+### D-022 · Analytics with precise, written definitions
+**Phase 4 · Accepted**
+
+- **Decision:** A support session = one customer issue (closes on resolve or after 24 h of
+  quiet). AI-resolved = at least one AI answer, no handoff, no request for a human. Response
+  times as median and p90. Days in the business's timezone. Full table in ARCHITECTURE §13.
+- **Why:** "AI resolution rate" means nothing without a definition; medians resist outliers;
+  Indian businesses think in IST days.
+- **Trade-off:** Our numbers may differ from other tools' definitions — so the definitions are
+  shown in the UI.
+- **Say it like this:** "A metric is only as good as its definition — ours are written down and
+  tested against hand-calculated fixtures."
+
+### D-023 · Logs: structured, masked, and free of message content
+**Phase 0 · Accepted**
+
+- **Decision:** JSON logs (pino) with IDs but never message text; phone numbers and emails
+  masked; tokens redacted; Sentry scrubs personal data; queue jobs carry IDs only.
+- **Why:** Logs get copied everywhere (CloudWatch, Sentry, laptops). The safest personal data is
+  the data you never log, and the DPDP safeguards point the same way.
+- **Trade-off:** Debugging means looking things up by ID in the database (correlation IDs make
+  that easy).
+- **Learned while building Phase 0:**
+  - **pino child loggers.** pino applies its bindings formatter only to the root logger; every
+    `child()` resets it. So values passed to child loggers went out unmasked. A test caught it,
+    and we now mask child bindings ourselves.
+  - **Sentry 11 defaults.** Out of the box it collects request bodies, headers, cookies, query
+    strings, database query parameters, queue job arguments, local variables and AI prompts.
+    Every one is switched off explicitly.
+- **Say it like this:** "Our logs carry IDs, never conversations."
+
+### D-024 · Configuration and secrets
+**Phase 0 · Accepted**
+
+- **Decision:** All config from environment variables, validated with zod at startup (fail
+  fast); `.env.example` committed, `.env` git-ignored; gitleaks in CI; AWS Secrets Manager in
+  production; business tokens envelope-encrypted with KMS and versioned keys.
+- **Why:** Same code in every environment; mistakes caught at boot, not at 2 a.m.; a leaked
+  database dump doesn't leak usable tokens.
+- **Trade-off:** A little more setup, and keys to look after.
+- **Say it like this:** "Secrets never touch git, and third-party tokens are encrypted with keys
+  the application can't export."
+
+### D-025 · AWS: ECS Fargate + RDS + ElastiCache + S3 in Mumbai, with Terraform
+**Phase 6 · Accepted**
+
+- **Options:** one EC2 machine with Docker Compose (cheapest; single point of failure; manual
+  patching); ECS Fargate (no servers to patch, rolling deploys, autoscaling); EKS / Kubernetes
+  (powerful, overkill here). For infrastructure as code: Terraform (most widely used,
+  cloud-neutral) vs AWS CDK (TypeScript everywhere).
+- **Decision:** ECS Fargate + RDS + ElastiCache + S3 + CloudFront in `ap-south-1`, with Terraform.
+- **Why:** Managed containers and databases let a solo developer run production without patching
+  servers; data stays in India; Terraform is the IaC tool most often asked for in job descriptions.
+- **Trade-off:** Roughly $100–180/month for a prod-like setup (the NAT gateway and load balancer
+  are fixed costs) vs about $25–40 for one EC2 machine; staging can be torn down between demos.
+- **Say it like this:** "Managed compute and databases in Mumbai, all in Terraform, so the
+  environment is reproducible and nobody patches servers."
+
+### D-026 · Testing strategy: real databases, fake vendors
+**Phase 0 · Accepted**
+
+- **Decision:** Unit tests (Vitest); integration tests against real Postgres and Redis in Docker;
+  fake WhatsApp and Telegram APIs (`mock-channels`) and a mock LLM; Playwright end-to-end tests;
+  k6 load tests; an AI eval set. Required suites: webhook (both channels), queue, tenant
+  isolation, the channel-adapter contract suite, plus the RLS schema test. Live testing happens
+  on Telegram (D-034).
+- **Why:** Mocking the database would hide exactly the bugs we care about (RLS, unique
+  constraints, locks). Faking external vendors keeps tests fast, free and deterministic.
+- **Trade-off:** Integration tests are slower than pure unit tests (seconds, not milliseconds).
+- **Say it like this:** "We test isolation against a real database, because that's where isolation lives."
+
+### D-027 · IDs: UUIDv7
+**Phase 0 · Accepted**
+
+- **Options:** auto-increment integers (guessable, reveal volume); UUIDv4 (random, poor index
+  locality); UUIDv7 (random *and* time-ordered).
+- **Decision:** UUIDv7 everywhere.
+- **Why:** Unguessable in URLs, yet index-friendly because new IDs sort by time.
+- **Trade-off:** 16 bytes instead of 8; an ID reveals roughly when its row was created.
+- **Built in Phase 0:** the app generates the IDs (`packages/shared`). PostgreSQL 17 has no
+  `uuidv7()` (PostgreSQL 18 does), so a small SQL function provides the column default for rows
+  written by plain SQL. Tests check the version bits and the embedded timestamp.
+- **Say it like this:** "Unguessable but index-friendly IDs."
+
+### D-028 · Voice notes and media in the MVP
+**Phase 1/2 · Accepted**
+
+- **Decision:** Phase 1 acknowledges media politely and stores it; Phase 3 shows it in the inbox;
+  voice-note transcription (Hindi and English) is a Phase 2 stretch goal. The same applies on
+  Telegram, where bots can download files up to 20 MB (bigger ones show as "file too big").
+- **Why:** Voice notes are very common in India, but transcription adds cost and latency. Text
+  quality comes first, and we measure how many voice notes actually arrive before investing.
+- **Trade-off:** Early users who send voice notes get a "please type your question" reply.
+- **Say it like this:** "We shipped text first and let real usage data decide when voice was worth it."
+
+### D-029 · Connecting WhatsApp: bring-your-own first, Embedded Signup later
+**Phase 5 · Accepted** · *Changed 24 Nov 2026: Embedded Signup was the main path; reversed after
+the Telegram-only testing decision (D-034).*
+
+- **Options:** (a) Meta Embedded Signup with Replyo as a Tech Provider — best experience, but
+  needs Business Verification and App Review; (b) each business creates its own Meta app and
+  pastes its credentials — no approval needed, but clunky, and every business has its own webhook
+  secret; (c) go through a WhatsApp solution partner (BSP) — extra fees and dependency.
+- **Decision:** (b) in Phase 5, with a per-business webhook URL (`/webhooks/whatsapp/t/<key>`)
+  carrying its own verify token and app secret, tested against the fake Meta API. (a) later, once
+  Replyo is approved as a Tech Provider and a live WhatsApp check is possible.
+- **Why:** We test only on Telegram, and Embedded Signup can't be built or tested without Meta's
+  approvals and a live account. Bring-your-own needs no approval and is fully testable with fakes.
+- **Trade-off:** Clunkier onboarding for the first WhatsApp businesses; a second path to build later.
+- **Say it like this:** "We built the onboarding path we could test end to end first, and left
+  the approval-gated one for when the approvals exist."
+
+### D-030 · Keep every bot strictly business-scoped
+**Phase 1 · Accepted**
+
+- **Problem:** Since 15 Jan 2026, Meta bans general-purpose AI assistants on the WhatsApp
+  Business API; AI used for a business's own customer support is allowed. Platforms like Replyo
+  aren't explicitly addressed.
+- **Decision:** Platform rules keep answers to the business's products, orders, policies and
+  support; off-topic requests are politely declined; we alert if Meta tags any of our messages
+  with the `general_purpose_ai` category.
+- **Why:** Protects every business's WhatsApp number from enforcement, lowers cost, and shrinks
+  the prompt-injection surface. The same scope applies on Telegram, which has no such ban: one
+  product, one behaviour, lower cost.
+- **Trade-off:** The bot feels narrower than a general chatbot — by design.
+- **Say it like this:** "Policy compliance became a product decision: a focused bot is safer,
+  cheaper and allowed."
+
+### D-031 · One core, many channels: adapters for WhatsApp and Telegram
+**Phase 1 · Accepted**
+
+- **Problem:** Replyo must work on WhatsApp and Telegram (added 24 Nov 2026). The two apps differ
+  in almost every detail: how webhooks are proven genuine, customer IDs, reply windows, receipts,
+  formatting, limits and cost. Two copies of the pipeline would drift apart.
+- **Options:** (a) a separate pipeline per app; (b) a third-party messaging aggregator (one API
+  for many apps — extra fees, another processor holding personal data, its own outages); (c) one
+  core pipeline plus a thin adapter per app, with a capability profile per channel.
+- **Decision:** (c). An adapter only translates: it authenticates the webhook, turns raw payloads
+  into our normalised events, sends, classifies errors, renders formatting and fetches media.
+  Everything hard — dedupe, debounce, lease, AI, tools, handoff, analytics — lives in
+  `packages/core` and never knows which app the customer used. Both adapters are built in
+  Phase 1, and every adapter must pass the same contract test suite.
+- **Why:** Building two real adapters at once keeps the interface honest — an interface designed
+  around one implementation always leaks it. A third channel later (e.g. Instagram) is one
+  adapter, not a rewrite.
+- **Trade-off:** The "lowest common denominator" risk. Capability flags (reply window, receipts,
+  message cost, who can start a chat, where a verified phone comes from) let each channel keep
+  its own features.
+- **Say it like this:** "Channels are plugins: an adapter translates each app into our events,
+  and the core never knows which app the customer used."
+
+### D-032 · Telegram: one bot per business, connected with its BotFather token
+**Phase 1 (CLI) / 5 (self-serve screen) · Accepted**
+
+- **Options:** (a) one shared Replyo bot for every business, routed by deep links — customers
+  could hop between businesses inside one chat, the branding is Replyo's rather than the shop's,
+  and one leaked token exposes every business; (b) one bot per business: the owner creates it in
+  @BotFather (two minutes) and pastes its token into Replyo; (c) a Telegram Business connection:
+  the business connects a bot to its own Telegram account, so customers chat with the shop's real
+  profile. Since May 2026 this no longer needs Telegram Premium, but the bot may only reply in
+  chats with a customer message in the last 24 hours, and it adds a permissions model.
+- **Decision:** (b) now. (c) later as a second Telegram connection type — the same adapter with a
+  few more event types (`business_connection`, `business_message`).
+- **Why:** (b) needs no approval from anyone, goes live in a minute, is fully testable, and
+  isolates businesses by credential: one leaked token exposes one bot. A bot ID can belong to
+  only one business (a unique constraint).
+- **Trade-off:** Customers chat with "@ShopNameBot" rather than the shop's own account, and the
+  owner does a short BotFather step (the connect screen walks them through it).
+- **Say it like this:** "Each business brings its own bot, so isolation starts at the credential:
+  one token, one tenant."
+
+### D-033 · Telegram webhooks: secret header + random URL key; the token never in a URL
+**Phase 1 · Accepted**
+
+- **Problem:** Telegram doesn't sign webhook bodies the way Meta does (HMAC). Many tutorials put
+  the bot token in the webhook URL, where it leaks into access logs, proxies and error reports.
+- **Options:** (a) the token in the URL path; (b) accept only Telegram's published IP ranges;
+  (c) a random `secret_token` per bot, which Telegram sends back in the
+  `X-Telegram-Bot-Api-Secret-Token` header on every request, plus a random, unguessable key in
+  the URL.
+- **Decision:** (c), with (b) as an extra WAF rule in alert-only mode (Telegram says the ranges
+  can change). Only a hash of the secret is stored; an unknown URL key and a wrong secret get the
+  same `401`; after a rotation the old secret is accepted for 10 minutes. A drift check calls
+  `getWebhookInfo` every 15 minutes: if the webhook URL isn't ours, someone else may hold the
+  token, and the owner is told to revoke it in @BotFather.
+- **Why:** Every request is authenticated without the token ever appearing in a URL, and the
+  drift check catches the one attack the secret can't stop: a stolen token used to redirect the
+  bot's updates elsewhere.
+- **Trade-off:** A shared secret is weaker than a body signature — it relies on TLS for
+  integrity. Acceptable because Telegram only delivers webhooks over HTTPS; per-bot secrets and
+  the drift check limit the blast radius.
+- **Say it like this:** "Meta signs its webhooks and Telegram doesn't, so we used a per-bot
+  secret header, kept the token out of every URL, and watch for webhook hijacking."
+
+### D-034 · Live testing on Telegram; WhatsApp proven with fakes and recorded payloads
+**Phase 0 (applies to every phase) · Accepted**
+
+- **Problem:** You chose to test only on Telegram. Live WhatsApp testing needs Meta setup: a test
+  number limited to 5 recipients, 24-hour tokens, and Business Verification for anything more.
+- **Options:** (a) live-test both; (b) live-test Telegram, and cover WhatsApp with a fake Meta API
+  and Meta's documented payloads; (c) drop WhatsApp until later.
+- **Decision:** (b):
+  - Local development uses Telegram long polling, so a real phone can chat with a laptop with no
+    public URL and no tunnel.
+  - Staging uses a real webhook through the load balancer.
+  - CI uses `mock-channels`, a fake Telegram Bot API and fake Graph API, because CI can't use
+    real Telegram.
+  - WhatsApp-only rules (24-hour window, templates, pricing, error codes) are plain logic,
+    tested with recorded payloads.
+  - Before the first real WhatsApp business, a one-day "WhatsApp live check" against Meta's
+    test number is a release gate.
+- **Why:** The core pipeline is shared (D-031), so Telegram testing exercises it end to end with
+  a real app, for free and instantly. Only the WhatsApp adapter's edges stay unproven live — and
+  they are listed.
+- **Trade-off:** WhatsApp-specific surprises (payload quirks, undocumented errors) could appear at
+  go-live. The live check and contract fixtures shrink that risk; they don't remove it.
+- **Say it like this:** "We tested live on the cheap, instant channel, proved the other with
+  contract tests, and wrote down exactly what still needed a live check."
+
+### D-035 · Telegram client: our own small, typed client
+**Phase 1 · Accepted**
+
+- **Options:** grammY or Telegraf (full bot frameworks with their own update loop and
+  middleware); node-telegram-bot-api (older, callback style); our own thin client over `fetch`
+  with zod schemas for the update fields we read.
+- **Decision:** Our own client for the dozen methods we use (`getMe`, `setWebhook`,
+  `getWebhookInfo`, `deleteWebhook`, `getUpdates`, `sendMessage`, `sendChatAction`,
+  `answerCallbackQuery`, `getFile`, `leaveChat`, `setMyCommands`, `setMyDescription`).
+- **Why:** Frameworks want to own the update loop — exactly what our inbox pattern (D-003) and
+  queues replace. And we need full control over three security-critical details: the token sits
+  inside every request URL, so nothing may ever log a URL; error classification (`retry_after`,
+  blocked users, revoked tokens); and per-bot rate limits.
+- **Trade-off:** We maintain a few hundred lines and follow the Bot API changelog ourselves
+  (Telegram ships often: version 10.5 came out on 22 Nov 2026). zod validation and contract
+  fixtures catch shape changes.
+- **Say it like this:** "We skipped the bot frameworks because our architecture already owns the
+  update loop; a thin client let us control token handling and retries."
+
+### D-036 · Identity on Telegram: user ID for the chat, verified phone only via "Share my phone number"
+**Phase 2 · Accepted**
+
+- **Problem:** Order lookups require the order's phone to match the customer (D-015). WhatsApp
+  gives us the sender's phone number; Telegram gives only a numeric user ID.
+- **Options:** (a) ask the customer to type their phone — anyone can type anyone's number, which
+  opens other people's orders; (b) send an SMS code — costs money and adds an SMS provider;
+  (c) Telegram's "Share my phone number" button (`request_contact`), which sends the number tied
+  to the Telegram account, accepted only if the shared contact's `user_id` equals the sender.
+- **Decision:** (c). The keyboard appears only when an order tool needs a phone and none is
+  verified. The phone is stored on the contact like a WhatsApp number (plus a keyed hash) and
+  marked "verified via Telegram"; it's asked for again after 90 days. Forwarded contact cards and
+  typed numbers never count.
+- **Why:** Telegram verified that number when the account was created — free, one tap, no SMS.
+  The `user_id` check blocks the obvious trick of sending someone else's contact card.
+- **Trade-off:** Customers who won't share their number can't look up orders by themselves;
+  they're offered a human.
+- **Say it like this:** "On Telegram identity is a user ID; we only trust a phone number the
+  platform vouches for, and only when the contact card belongs to the sender."
+
+### D-037 · Explicit AI consent on Telegram; humans can help without it
+**Phase 1 · Accepted**
+
+- **Problem:** Telegram's Bot Developer Terms (read on 24 Nov 2026):
+  - require a privacy policy;
+  - require keeping only what's needed and deleting it on request;
+  - forbid using user data for AI products without explicit, revocable consent;
+  - forbid bots connected to business accounts from passing chats to third-party APIs without
+    the user's permission.
+
+  Replyo sends message text to an LLM provider.
+- **Options:** (a) rely on Telegram's standard bot privacy policy — it doesn't cover our
+  processing; (b) a notice only; (c) a notice plus a one-tap "Agree & continue" before any
+  message reaches the LLM.
+- **Decision:** (c) on Telegram. The reply to `/start` says:
+  - who the business is;
+  - that an AI answers and a person can take over;
+  - how long chats are kept;
+  - the privacy link;
+  - `/stop` and `/delete_my_data`.
+
+  How the consent works:
+  - Consent is recorded with the time and the notice version.
+  - Until the customer agrees, their messages are saved and agents can answer them, but nothing
+    goes to the AI.
+  - `/stop` withdraws consent.
+
+  On WhatsApp the notice stays as it is today; one-tap consent there is a per-business option.
+- **Why:** Platform terms are part of the security model: breaking them can get every business's
+  bot banned. Consent also fits DPDP's notice-and-consent model. The cost is one tap, at the
+  moment Telegram already shows a Start button.
+- **Trade-off:** Some first-time customers won't tap Agree. Their chats still reach a human, so
+  nobody goes unanswered.
+- **Say it like this:** "We treated the platform's terms as requirements: no message reaches the
+  AI until the customer explicitly agrees, and a human can still help if they don't."
+- *This is our reading of Telegram's terms — confirm with a lawyer before launch.*
+
+### D-038 · No streaming of AI replies, even where Telegram supports it
+**Phase 1 · Accepted**
+
+- **Problem:** Since March 2026 every Telegram bot can stream a reply while it's being generated
+  (`sendMessageDraft`). Streaming feels fast.
+- **Options:** (a) stream the model's output as it arrives; (b) generate the whole reply, run the
+  checks, then send it — showing "typing…" meanwhile.
+- **Decision:** (b).
+- **Why:** Our safety steps need the complete answer:
+  - redaction;
+  - the link allowlist;
+  - the "not sure → offer a human" fallback;
+  - the check-before-send that lets a human takeover win the race (D-017).
+
+  Streaming would show customers text we might have to take back. It would also make the two
+  channels behave differently.
+- **Trade-off:** The reply appears all at once after a few seconds of "typing…", not word by word.
+- **Say it like this:** "We gave up streaming because every check we run needs the whole answer:
+  safety before speed."
+
+### D-039 · Maintenance access through explicit policies, not BYPASSRLS
+**Phase 0 · Accepted** · *Made while building Phase 0.*
+
+- **Problem:**
+  - The plan gave the maintenance role (`replyo_ops`) the `BYPASSRLS` attribute. On AWS RDS
+    only a true superuser can grant it, and the RDS master user isn't one.
+  - BYPASSRLS is also invisible in the schema: nothing in the tables shows who can see
+    everything.
+  - Separately, RLS silently stops protecting anyone if the app connects as the wrong role (a
+    superuser, the table owner). One typo in `DATABASE_URL` is enough.
+- **Options:** (a) BYPASSRLS for ops; (b) a second policy on every table —
+  `maintenance_access … TO replyo_ops, replyo_migrator USING (true)`. For the app: (c) trust the
+  configuration; (d) check the role at startup.
+- **Decision:** (b) and (d).
+  - Every tenant table has two policies: `tenant_isolation` for the app role, and
+    `maintenance_access` for the ops and migrator roles.
+  - The api and worker run `assertAppRoleSafe()` at startup. They refuse to start if their
+    role is a superuser, has BYPASSRLS, owns the tables, or has maintenance access.
+  - The app role can't delete a business at all.
+- **Why:** It works the same locally and on RDS. Who sees what is written in the schema and
+  enforced by the CI schema test. A misconfigured deploy fails loudly at boot instead of quietly
+  leaking data.
+- **Trade-off:** One extra policy per table (the schema test makes sure it's there); a few
+  milliseconds at startup.
+- **Say it like this:** "Maintenance access is an explicit policy, not a superpower — and the app
+  refuses to boot with a role that could bypass tenant isolation."
+
+### D-040 · Each service ships as one bundled file on a distroless image
+**Phase 0 · Accepted** · *Made while building Phase 0.*
+
+- **Problem:** In a pnpm monorepo, shipping a service usually means copying `node_modules` —
+  hundreds of packages, install scripts, a package manager — into the image. That's a large
+  attack surface and a slow start.
+- **Options:** (a) compile each package with tsc and deploy `node_modules` (`pnpm deploy`);
+  (b) run TypeScript directly with tsx in production; (c) bundle each service into one file with
+  esbuild and run it on a minimal image.
+- **Decision:** (c).
+  - `scripts/build-app.mjs` bundles a service into `dist/index.js`, with a source map, and
+    copies the SQL migrations next to it, so `dist/` is the whole service.
+  - The image is `distroless/nodejs24` running as non-root: no shell, no package manager, no
+    `node_modules`.
+  - Internal packages export TypeScript source directly, so development needs no build step.
+- **Why:** Less to attack; what was tested is exactly what runs; fast starts; one Dockerfile
+  for every service.
+- **Trade-off:** You can't open a shell inside a running container; logs and source maps take
+  its place. A library that loads files at runtime could need special handling (none so far).
+- **Say it like this:** "Each service is one bundled file on a distroless image — no
+  node_modules, no shell, nothing extra to attack."
+
+### D-041 · Database setup in three steps: bootstrap, migrate, seed
+**Phase 0 · Accepted** · *Made while building Phase 0.*
+
+- **Problem:** Each part of database setup needs different rights:
+  - creating roles, the database and extensions needs admin rights;
+  - applying migrations needs the table owner;
+  - demo data must never reach production.
+
+  One command with admin credentials on every deploy would be convenient — and dangerous.
+- **Options:** (a) one setup script with admin rights; (b) drizzle-kit's migrator; (c) three
+  separate commands, each with the least privilege it needs, plus a small migration runner of
+  our own.
+- **Decision:** (c), in `apps/migrate`:
+  - `bootstrap` (admin, run rarely): roles, with passwords taken from the connection URLs; the
+    database; extensions. Safe to rerun.
+  - `migrate` (migrator role, every deploy):
+    - SQL files in order, each in its own transaction;
+    - a PostgreSQL advisory lock, so two deploys can't migrate at once;
+    - a checksum per file, so editing an applied migration is an error;
+    - it refuses to run old code against a newer database.
+  - `seed` (app role, through RLS): demo businesses, only when `APP_ENV` is local or test.
+- **Why:** Routine deploys never hold admin credentials, migrations are predictable and
+  auditable, and the seed obeys the same rules as the app.
+- **Trade-off:** About 150 lines of our own code instead of a library's.
+- **Say it like this:** "Admin rights once for bootstrap, the owner role for migrations on every
+  deploy, seeds only locally — least privilege at each step."
+
+### D-042 · Supply-chain guards from day one
+**Phase 0 · Accepted** · *Made while building Phase 0.*
+
+- **Problem:** npm packages get hijacked. In 2025 attackers published malicious versions of
+  popular packages, some of them spreading on their own, and they were caught within hours or
+  days. A project that always installs the newest version takes that risk on every install.
+- **Options:** trust the registry; audit after the fact; or several cheap layers.
+- **Decision:** several cheap layers.
+  - **One-day release age.** pnpm's `minimumReleaseAge: 1440` means a version must be at least a
+    day old before we install it. During Phase 0 it blocked @sentry/node 11.17.0, which had been
+    published the night before.
+  - **Install scripts blocked** unless allowlisted (only esbuild's).
+  - **CI and updates.** GitHub Actions pinned to commit SHAs; Dependabot with a 3-day cooldown.
+  - **Secret scanning.** gitleaks scans the full history on every pull request, with an extra
+    rule: the default Telegram rule only fires when "telegram" is on the same line. We planted a
+    token, and it slipped through until we added the rule.
+  - **Audit.** `pnpm audit` fails CI on high-severity issues.
+- **Why:** Each layer is nearly free and blocks a different attack.
+- **Trade-off:** New releases, security fixes included, arrive a day later. An urgent fix can be
+  let through with `minimumReleaseAgeExclude`.
+- **Say it like this:** "We don't install anything younger than a day, block install scripts, pin
+  CI actions to SHAs — and we tested our secret scanner by planting a secret."

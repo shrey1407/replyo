@@ -1,0 +1,17 @@
+{
+  "name": "@replyo/migrate",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cli": "tsx --env-file-if-exists=../../.env src/index.ts",
+    "build": "node ../../scripts/build-app.mjs",
+    "start": "node --enable-source-maps dist/index.js"
+  },
+  "dependencies": {
+    "@replyo/config": "workspace:*",
+    "@replyo/db": "workspace:*",
+    "@replyo/observability": "workspace:*",
+    "@replyo/shared": "workspace:*"
+  }
+}

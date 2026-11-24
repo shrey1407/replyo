@@ -1,0 +1,22 @@
+# Secret scanning (SECURITY.md §5, T-15). Uses gitleaks' default rules, which include
+# Telegram bot tokens, OpenAI keys, AWS keys and generic high-entropy secrets.
+# Tests never contain token-shaped literals: they build fake tokens at runtime.
+
+title = "Replyo"
+
+[extend]
+useDefault = true
+
+# The default Telegram rule only fires when "telegram" appears on the same line, so
+# `BOT_TOKEN = '<token>'` slipped through when we tested it (T-26). This rule matches the
+# token's shape anywhere. The entropy threshold skips placeholders like 123:AAAA….
+[[rules]]
+id = "replyo-telegram-bot-token"
+description = "Telegram bot token, in any context"
+regex = '''\b[0-9]{5,16}:A[A-Za-z0-9_-]{34}\b'''
+entropy = 3.5
+keywords = [":a"]
+
+[[allowlists]]
+description = "Dependencies and build output are not our code"
+paths = ['''(^|/)node_modules/''', '''(^|/)dist/''', '''(^|/)coverage/''']

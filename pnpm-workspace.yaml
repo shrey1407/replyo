@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Supply-chain guards (SECURITY.md §5):
+# - dependency install scripts are blocked unless listed here;
+# - a version must be at least a day old before we install it, so a freshly
+#   hijacked release has time to be caught and pulled before it reaches us.
+onlyBuiltDependencies:
+  - esbuild
+minimumReleaseAge: 1440

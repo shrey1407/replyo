@@ -1,0 +1,25 @@
+{
+  "name": "@replyo/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
+    "build": "node ../../scripts/build-app.mjs",
+    "start": "node --enable-source-maps dist/index.js"
+  },
+  "dependencies": {
+    "@replyo/config": "workspace:*",
+    "@replyo/db": "workspace:*",
+    "@replyo/observability": "workspace:*",
+    "@replyo/shared": "workspace:*",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "ioredis": "^6.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2"
+  }
+}
