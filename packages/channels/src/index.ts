@@ -65,44 +65,8 @@ export interface RejectedWebhook {
   readonly reason: string;
 }
 
-export type MessageKind =
-  | 'text'
-  | 'image'
-  | 'voice'
-  | 'video'
-  | 'document'
-  | 'sticker'
-  | 'location'
-  | 'contact'
-  | 'button'
-  | 'unsupported';
-
-/** Provider events, translated into Replyo's own vocabulary. */
-export type NormalizedEvent =
-  | {
-      readonly kind: 'message';
-      readonly providerMessageId: string;
-      readonly externalUserId: string;
-      readonly messageKind: MessageKind;
-      readonly sentAt: Date;
-    }
-  | { readonly kind: 'message_edited'; readonly providerMessageId: string; readonly editedAt: Date }
-  | {
-      readonly kind: 'status';
-      readonly providerMessageId: string;
-      readonly status: 'sent' | 'delivered' | 'read' | 'failed';
-    }
-  | {
-      readonly kind: 'command';
-      readonly externalUserId: string;
-      readonly intent: 'start' | 'stop' | 'help' | 'human' | 'privacy' | 'delete_my_data';
-    }
-  | {
-      readonly kind: 'subscription';
-      readonly externalUserId: string;
-      readonly state: 'blocked' | 'unblocked';
-    }
-  | { readonly kind: 'channel_alert'; readonly code: string };
+export type { ChatRef, InboundEvent, InboundMessage, MessageKind, Sender } from './events.js';
+import type { InboundEvent } from './events.js';
 
 /** Errors are classified once, by the adapter, so the send worker knows what to do (ARCHITECTURE §4.5). */
 export type SendErrorClass =
@@ -118,9 +82,11 @@ export interface ChannelAdapter {
   /** api side: is this webhook genuine, and whose is it? */
   authenticate(request: RawWebhook): Promise<RoutedWebhook | RejectedWebhook>;
   /** worker side: a stored raw payload → Replyo's events. */
-  parse(payload: unknown): NormalizedEvent[];
+  parse(payload: unknown): InboundEvent[];
   /** Turns our reply into the provider's format, split to fit `caps.maxTextLength`. */
   render(markdown: string): string[];
   /** Maps any provider error to a retry decision. */
   classifyError(error: unknown): SendErrorClass;
 }
+
+export * as telegram from './telegram/index.js';

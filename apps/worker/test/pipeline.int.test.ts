@@ -1,0 +1,126 @@
+/**
+ * The whole milestone-1 pipeline through the real queues: saved update → BullMQ `events`
+ * job → `outbound` job → fake Telegram. Proves the Phase 1 "done when" items that live in
+ * the queues: one reply per duplicate burst, flood control, pacing.
+ */
+import { randomBytes } from 'node:crypto';
+import { recordTelegramUpdate } from '@replyo/core';
+import { createLogger } from '@replyo/observability';
+import { createQueues, createWorkerConnection, enqueueEvent, type Queues } from '@replyo/queue';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHarness, type Harness, type TestBusiness } from '../../../test/harness.js';
+import { TEST_REDIS_URL } from '../../../test/support.js';
+import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
+import { waitFor } from '../../../test/wait.js';
+import { startJobWorkers, type JobWorkers } from '../src/jobs.js';
+import { createRedisPacer } from '../src/pacer.js';
+
+const prefix = `replyo-test-${randomBytes(4).toString('hex')}`;
+const connection = createWorkerConnection(TEST_REDIS_URL);
+let queues: Queues;
+let workers: JobWorkers;
+let h: Harness;
+let shop: TestBusiness;
+let nextUpdateId = 50_000;
+let personCounter = 900_000_000;
+
+/** What the webhook and the poller do: save first, then queue (D-003). */
+async function deliver(update: Record<string, unknown>) {
+  const result = await recordTelegramUpdate(h.db, {
+    tenantId: shop.tenantId,
+    channelId: shop.channelId,
+    update: { ...update, update_id: update.update_id ?? (nextUpdateId += 1) },
+  });
+  if (result.status !== 'malformed' && result.needsProcessing) {
+    await enqueueEvent(queues, { tenantId: shop.tenantId, eventId: result.eventId });
+  }
+}
+
+const sentTo = (person: { userId: number }) =>
+  shop.sent().filter((s) => String(s.params.chat_id) === String(person.userId));
+
+async function consentedPerson() {
+  const person = { userId: (personCounter += 1) };
+  await deliver(textUpdate('/start', person));
+  const notice = await waitFor(() => sentTo(person).find((s) => buttonsOf(s).length > 0), {
+    what: 'the notice',
+  });
+  await deliver(buttonTap(buttonsOf(notice)[0]!, person));
+  await waitFor(() => sentTo(person).length === 2 || undefined, { what: 'the consent thanks' });
+  return person;
+}
+
+beforeAll(async () => {
+  h = await createHarness();
+  shop = await h.business('Pipeline Shop');
+  queues = createQueues(connection, prefix);
+  workers = startJobWorkers({
+    connection,
+    queues,
+    core: { ...h.deps, pacer: createRedisPacer(connection) },
+    logger: createLogger({ service: 'worker-test', level: 'silent' }),
+  });
+});
+
+afterAll(async () => {
+  await workers.close();
+  await queues.events.obliterate({ force: true });
+  await queues.outbound.obliterate({ force: true });
+  await queues.close();
+  await connection.quit();
+  await h.close();
+});
+
+describe('the milestone-1 pipeline, through real queues', () => {
+  it('round trip: /start → notice, Agree → thanks, a question → a reply', async () => {
+    const person = await consentedPerson();
+    await deliver(textUpdate('mera order kab aayega?', person));
+    await waitFor(
+      () => sentTo(person).some((s) => s.text.includes('got your message')) || undefined,
+      {
+        what: 'the reply',
+      },
+    );
+  });
+
+  it('the same update delivered 5 times gets exactly 1 reply (EC-N01)', async () => {
+    const person = await consentedPerson();
+    const update = {
+      ...textUpdate('just one answer please', person),
+      update_id: (nextUpdateId += 1),
+    };
+    await Promise.all(Array.from({ length: 5 }, () => deliver(update)));
+    await waitFor(() => sentTo(person).length === 3 || undefined, { what: 'the reply' });
+    await new Promise((resolve) => setTimeout(resolve, 1_500)); // time for any duplicate to show up
+    expect(sentTo(person)).toHaveLength(3); // notice, thanks, one reply
+  });
+
+  it("survives Telegram's flood control: waits retry_after, then delivers (EC-N29)", async () => {
+    const person = await consentedPerson();
+    h.telegram.fake.injectFailure(shop.botId, {
+      method: 'sendMessage',
+      errorCode: 429,
+      description: 'Too Many Requests: retry after 1',
+      retryAfter: 1,
+    });
+    const started = Date.now();
+    await deliver(textUpdate('are you open today?', person));
+    await waitFor(() => sentTo(person).length === 3 || undefined, {
+      what: 'the reply after flood control',
+      timeoutMs: 10_000,
+    });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_000);
+  });
+
+  it('keeps at least a second between messages to the same chat (ARCHITECTURE §4.6)', async () => {
+    const person = await consentedPerson();
+    await deliver(textUpdate('first', person));
+    await deliver(textUpdate('second', person));
+    await waitFor(() => sentTo(person).length === 4 || undefined, { what: 'both replies' });
+    const [third, fourth] = h.telegram.fake
+      .calls(shop.botId, 'sendMessage')
+      .filter((c) => String(c.params.chat_id) === String(person.userId))
+      .slice(2);
+    expect(fourth!.at - third!.at).toBeGreaterThanOrEqual(900);
+  });
+});

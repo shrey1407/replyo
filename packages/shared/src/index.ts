@@ -12,3 +12,4 @@ export {
   type ShutdownOptions,
 } from './shutdown.js';
 export { TimeoutError, withTimeout } from './timeout.js';
+export { sleep } from './sleep.js';

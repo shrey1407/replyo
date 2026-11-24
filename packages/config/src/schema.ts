@@ -97,8 +97,49 @@ export const httpSection = z.object({
 export const telegramSection = z.object({
   TELEGRAM_API_BASE_URL: httpUrl().default('https://api.telegram.org'),
   TELEGRAM_TRANSPORT: z.enum(['webhook', 'polling']).default('webhook'),
-  /** Local development only: one bot per demo business (D-034). */
+});
+
+/** Local development only: one bot per demo business (D-034). */
+export const devBotsSection = z.object({
   DEV_TELEGRAM_BOT_TOKENS: telegramTokens,
+});
+
+/**
+ * Public, well-known development values. Fine on a laptop; the production rules below
+ * refuse to start with them.
+ */
+export const DEV_ENCRYPTION_KEY = Buffer.from('replyo-dev-only-key-do-not-use!!').toString(
+  'base64',
+);
+export const DEV_IDENTITY_HASH_PEPPER = 'replyo-dev-only-pepper-do-not-use-in-production';
+
+const KEYRING_ENTRY = /^\d{1,5}:[A-Za-z0-9+/]+={0,2}$/;
+const encryptionKeys = required().refine(
+  (value) =>
+    value
+      .split(',')
+      .map((entry) => entry.trim())
+      .every(
+        (entry) =>
+          KEYRING_ENTRY.test(entry) &&
+          Buffer.from(entry.slice(entry.indexOf(':') + 1), 'base64').length === 32,
+      ),
+  'must be "<version>:<base64 of 32 bytes>", comma-separated (e.g. 1:<key>)',
+);
+
+/** Master keys for token encryption (D-044). Locally from here; AWS KMS in production. */
+export const cryptoSection = z.object({
+  ENCRYPTION_KEYS: encryptionKeys,
+});
+
+/** Secret for keyed hashes of customer identities in opt-out and erasure records (D-018). */
+export const identitySection = z.object({
+  IDENTITY_HASH_PEPPER: required().min(32, 'must be at least 32 characters'),
+});
+
+/** Linked from the first-contact notice and /privacy (D-037). */
+export const privacySection = z.object({
+  PRIVACY_POLICY_URL: httpUrl(),
 });
 
 export const workerSection = z.object({
@@ -109,6 +150,13 @@ export const workerSection = z.object({
 export const migrateRoleUrlsSection = z.object({
   DATABASE_URL: optional(postgresUrl()),
   DATABASE_OPS_URL: optional(postgresUrl()),
+});
+
+/** Seeding and connecting bots need these; plain `migrate` doesn't. */
+export const migrateExtrasSection = z.object({
+  ENCRYPTION_KEYS: optional(encryptionKeys),
+  PRIVACY_POLICY_URL: optional(httpUrl()),
+  APP_BASE_URL: optional(httpUrl()),
 });
 
 export const mockChannelsSection = z.object({
@@ -162,6 +210,21 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     }
     if (Array.isArray(env.DEV_TELEGRAM_BOT_TOKENS) && env.DEV_TELEGRAM_BOT_TOKENS.length > 0) {
       fail('DEV_TELEGRAM_BOT_TOKENS', 'must not be set in production');
+    }
+    if (
+      typeof env.ENCRYPTION_KEYS === 'string' &&
+      env.ENCRYPTION_KEYS.includes(DEV_ENCRYPTION_KEY)
+    ) {
+      fail('ENCRYPTION_KEYS', 'contains the public development key');
+    }
+    if (env.IDENTITY_HASH_PEPPER === DEV_IDENTITY_HASH_PEPPER) {
+      fail('IDENTITY_HASH_PEPPER', 'is the public development value');
+    }
+    if (
+      typeof env.PRIVACY_POLICY_URL === 'string' &&
+      !env.PRIVACY_POLICY_URL.startsWith('https://')
+    ) {
+      fail('PRIVACY_POLICY_URL', 'must be https in production');
     }
   });
 }

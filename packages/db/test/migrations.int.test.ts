@@ -10,8 +10,10 @@ import {
   defaultMigrationsDir,
   DEMO_TENANTS,
   getSchemaVersion,
+  loadMigrations,
   migrate,
   MigrationError,
+  requiredSchemaVersion,
   schema,
   seedDemoData,
   withTenant,
@@ -52,12 +54,16 @@ describe('migrate', () => {
 
 describe('schema version and readiness', () => {
   it('reports the applied version to the app role', async () => {
-    await expect(getSchemaVersion(appPool)).resolves.toBe(1);
+    const latest = requiredSchemaVersion(await loadMigrations(defaultMigrationsDir()));
+    await expect(getSchemaVersion(appPool)).resolves.toBe(latest);
   });
 
   it('is ready when the schema is at least what the code needs', async () => {
-    await expect(databaseReadinessCheck(appPool, 1).check()).resolves.toBeUndefined();
-    await expect(databaseReadinessCheck(appPool, 2).check()).rejects.toThrow(/needs 2/);
+    const latest = requiredSchemaVersion(await loadMigrations(defaultMigrationsDir()));
+    await expect(databaseReadinessCheck(appPool, latest).check()).resolves.toBeUndefined();
+    await expect(databaseReadinessCheck(appPool, latest + 1).check()).rejects.toThrow(
+      new RegExp(`needs ${latest + 1}`),
+    );
   });
 });
 

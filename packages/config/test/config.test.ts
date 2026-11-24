@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadApiConfig, loadMigrateConfig, loadWorkerConfig } from '../src/index.js';
+import {
+  ConfigError,
+  DEV_ENCRYPTION_KEY,
+  DEV_IDENTITY_HASH_PEPPER,
+  loadApiConfig,
+  loadMigrateConfig,
+  loadWorkerConfig,
+} from '../src/index.js';
 
 // Built at runtime so secret scanners never see a token-shaped literal in the repo.
 const fakeTelegramToken = (botId: string) => `${botId}:${'AA'}${'x'.repeat(33)}`;
@@ -22,11 +29,29 @@ const productionApi = {
   DASHBOARD_ORIGINS: 'https://app.replyo.example',
 };
 
+const realKey = () => `1:${Buffer.alloc(32, 7).toString('base64')}`;
+
 const localWorker = {
   NODE_ENV: 'development',
   APP_ENV: 'local',
   DATABASE_URL: localApi.DATABASE_URL,
   REDIS_URL: localApi.REDIS_URL,
+  ENCRYPTION_KEYS: `1:${DEV_ENCRYPTION_KEY}`,
+  IDENTITY_HASH_PEPPER: DEV_IDENTITY_HASH_PEPPER,
+  PRIVACY_POLICY_URL: 'http://localhost:5173/privacy',
+};
+
+const productionWorker = {
+  ...productionApi,
+  ENCRYPTION_KEYS: realKey(),
+  IDENTITY_HASH_PEPPER: 'a-real-pepper-from-secrets-manager-0123456789',
+  PRIVACY_POLICY_URL: 'https://replyo.example/privacy',
+};
+
+const localMigrate = {
+  NODE_ENV: 'development',
+  APP_ENV: 'local',
+  DATABASE_MIGRATOR_URL: 'postgres://replyo_migrator:dev-password@localhost:5432/replyo',
 };
 
 function problemsOf(load: () => unknown): string[] {
@@ -114,15 +139,38 @@ describe('production safety rules', () => {
     ).toEqual(['NODE_ENV']);
   });
 
-  it('refuses Telegram polling and dev bot tokens in production', () => {
+  it('accepts a correct production worker configuration', () => {
+    expect(() => loadWorkerConfig(productionWorker)).not.toThrow();
+  });
+
+  it('refuses Telegram polling and the public dev key and pepper in production', () => {
     const problems = problemsOf(() =>
       loadWorkerConfig({
-        ...productionApi,
+        ...productionWorker,
         TELEGRAM_TRANSPORT: 'polling',
+        ENCRYPTION_KEYS: `${realKey()},2:${DEV_ENCRYPTION_KEY}`,
+        IDENTITY_HASH_PEPPER: DEV_IDENTITY_HASH_PEPPER,
+        PRIVACY_POLICY_URL: 'http://replyo.example/privacy',
+      }),
+    );
+    expect(variablesIn(problems).sort()).toEqual([
+      'ENCRYPTION_KEYS',
+      'IDENTITY_HASH_PEPPER',
+      'PRIVACY_POLICY_URL',
+      'TELEGRAM_TRANSPORT',
+    ]);
+  });
+
+  it('refuses dev bot tokens in production', () => {
+    const problems = problemsOf(() =>
+      loadMigrateConfig({
+        NODE_ENV: 'production',
+        APP_ENV: 'production',
+        DATABASE_MIGRATOR_URL: 'postgres://m:p@db.internal:5432/replyo?sslmode=verify-full',
         DEV_TELEGRAM_BOT_TOKENS: fakeTelegramToken('123456789'),
       }),
     );
-    expect(variablesIn(problems).sort()).toEqual(['DEV_TELEGRAM_BOT_TOKENS', 'TELEGRAM_TRANSPORT']);
+    expect(variablesIn(problems)).toEqual(['DEV_TELEGRAM_BOT_TOKENS']);
   });
 
   it('checks TLS on every database URL the migrate tool uses', () => {
@@ -141,19 +189,23 @@ describe('production safety rules', () => {
 });
 
 describe('Telegram settings', () => {
-  it('defaults to webhook transport and parses a list of dev bot tokens', () => {
+  it('defaults to webhook transport', () => {
+    const config = loadWorkerConfig(localWorker);
+    expect(config.TELEGRAM_TRANSPORT).toBe('webhook');
+    expect(config.TELEGRAM_API_BASE_URL).toBe('https://api.telegram.org');
+  });
+
+  it('parses a list of dev bot tokens for the seed', () => {
     const a = fakeTelegramToken('123456789');
     const b = fakeTelegramToken('987654321');
-    const config = loadWorkerConfig({ ...localWorker, DEV_TELEGRAM_BOT_TOKENS: ` ${a} , ${b} ` });
-    expect(config.TELEGRAM_TRANSPORT).toBe('webhook');
+    const config = loadMigrateConfig({ ...localMigrate, DEV_TELEGRAM_BOT_TOKENS: ` ${a} , ${b} ` });
     expect(config.DEV_TELEGRAM_BOT_TOKENS).toEqual([a, b]);
-    expect(config.TELEGRAM_API_BASE_URL).toBe('https://api.telegram.org');
   });
 
   it('rejects a malformed token without printing it', () => {
     const err = (() => {
       try {
-        loadWorkerConfig({ ...localWorker, DEV_TELEGRAM_BOT_TOKENS: 'notatoken-SECRETPART' });
+        loadMigrateConfig({ ...localMigrate, DEV_TELEGRAM_BOT_TOKENS: 'notatoken-SECRETPART' });
       } catch (e) {
         return e as Error;
       }
@@ -161,5 +213,33 @@ describe('Telegram settings', () => {
     })();
     expect(err.message).toContain('DEV_TELEGRAM_BOT_TOKENS');
     expect(err.message).not.toContain('SECRETPART');
+  });
+});
+
+describe('secrets settings', () => {
+  it('requires the encryption keys, pepper and privacy link for the worker', () => {
+    const { ENCRYPTION_KEYS, IDENTITY_HASH_PEPPER, PRIVACY_POLICY_URL, ...rest } = localWorker;
+    void ENCRYPTION_KEYS;
+    void IDENTITY_HASH_PEPPER;
+    void PRIVACY_POLICY_URL;
+    expect(variablesIn(problemsOf(() => loadWorkerConfig(rest))).sort()).toEqual([
+      'ENCRYPTION_KEYS',
+      'IDENTITY_HASH_PEPPER',
+      'PRIVACY_POLICY_URL',
+    ]);
+  });
+
+  it('accepts only 32-byte keys, and never prints them', () => {
+    const short = `1:${Buffer.alloc(16, 1).toString('base64')}`;
+    const err = (() => {
+      try {
+        loadWorkerConfig({ ...localWorker, ENCRYPTION_KEYS: short });
+      } catch (e) {
+        return e as Error;
+      }
+      throw new Error('expected failure');
+    })();
+    expect(err.message).toContain('ENCRYPTION_KEYS');
+    expect(err.message).not.toContain(short);
   });
 });

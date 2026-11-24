@@ -1,11 +1,16 @@
 import type { z } from 'zod';
 import {
   baseSection,
+  cryptoSection,
   databaseSection,
+  devBotsSection,
   httpSection,
+  identitySection,
+  migrateExtrasSection,
   migrateRoleUrlsSection,
   migratorSection,
   mockChannelsSection,
+  privacySection,
   redisSection,
   telegramSection,
   withEnvironmentRules,
@@ -50,11 +55,19 @@ const workerSchema = withEnvironmentRules(
     .extend(databaseSection.shape)
     .extend(redisSection.shape)
     .extend(telegramSection.shape)
+    .extend(cryptoSection.shape)
+    .extend(identitySection.shape)
+    .extend(privacySection.shape)
     .extend(workerSection.shape),
 );
 
 const migrateSchema = withEnvironmentRules(
-  baseSection.extend(migratorSection.shape).extend(migrateRoleUrlsSection.shape),
+  baseSection
+    .extend(migratorSection.shape)
+    .extend(migrateRoleUrlsSection.shape)
+    .extend(telegramSection.shape)
+    .extend(devBotsSection.shape)
+    .extend(migrateExtrasSection.shape),
 );
 
 const mockChannelsSchema = withEnvironmentRules(baseSection.extend(mockChannelsSection.shape));

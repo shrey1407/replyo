@@ -1,0 +1,21 @@
+{
+  "name": "@replyo/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@replyo/channels": "workspace:*",
+    "@replyo/crypto": "workspace:*",
+    "@replyo/db": "workspace:*",
+    "@replyo/observability": "workspace:*",
+    "@replyo/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

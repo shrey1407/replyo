@@ -1,8 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { hostname } from 'node:os';
 import { CHANNEL_TYPES } from '@replyo/channels';
 import { loadOrExit, loadWorkerConfig } from '@replyo/config';
+import { startTelegramPolling, type TelegramPoller } from '@replyo/core';
+import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
 import {
   assertAppRoleSafe,
+  createDb,
   createPool,
   databaseReadinessCheck,
   defaultMigrationsDir,
@@ -10,12 +14,15 @@ import {
   requiredSchemaVersion,
 } from '@replyo/db';
 import { createLogger, flushErrorReports, initSentry, reportError } from '@replyo/observability';
+import { createQueues, createWorkerConnection, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck, runReadinessChecks } from '@replyo/shared';
-import { Redis } from 'ioredis';
+import { startJobWorkers } from './jobs.js';
+import { createRedisPacer } from './pacer.js';
 
 /**
- * The background worker. Phase 0 is its skeleton: configuration, connections, health
- * checks and graceful shutdown. The queues (events, ai, outbound, …) arrive in Phase 1.
+ * The background worker: processes saved events, sends replies, and — on a laptop — polls
+ * Telegram for updates. Configuration, connections, health checks and graceful shutdown
+ * work as in Phase 0.
  */
 
 const config = loadOrExit(() => loadWorkerConfig());
@@ -33,6 +40,7 @@ process.on('uncaughtException', (err) => {
 });
 
 // Workers get longer to finish jobs in flight than the api gets for requests (§4.7).
+// Handlers close in reverse order of registration.
 const shutdown = createShutdown({ timeoutMs: 30_000, logger });
 shutdown.listen();
 shutdown.register({ name: 'error reports', close: () => flushErrorReports() });
@@ -47,14 +55,43 @@ shutdown.register({ name: 'database', close: () => pool.end() });
 
 await assertAppRoleSafe(pool);
 const schemaVersion = requiredSchemaVersion(await loadMigrations(defaultMigrationsDir()));
+const db = createDb(pool);
+const keyring = createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS));
 
-const redis = new Redis(config.REDIS_URL, {
-  enableOfflineQueue: false,
-  maxRetriesPerRequest: 1,
-  connectTimeout: 5_000,
-});
+const redis = createWorkerConnection(config.REDIS_URL);
 redis.on('error', (err) => logger.warn({ err }, 'redis connection error'));
 shutdown.register({ name: 'redis', close: async () => void (await redis.quit()) });
+const queues = createQueues(redis);
+shutdown.register({ name: 'queues', close: () => queues.close() });
+
+const core = {
+  db,
+  keyring,
+  telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
+  pepper: config.IDENTITY_HASH_PEPPER,
+  privacyUrl: config.PRIVACY_POLICY_URL,
+  pacer: createRedisPacer(redis),
+  logger,
+};
+const workers = startJobWorkers({ connection: redis, queues, core, logger });
+shutdown.register({ name: 'job workers', close: () => workers.close() });
+
+let poller: TelegramPoller | undefined;
+if (config.TELEGRAM_TRANSPORT === 'polling') {
+  // Local development only; the config refuses polling in production (§18.4).
+  poller = startTelegramPolling({
+    pool,
+    db,
+    keyring,
+    telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
+    enqueueEvent: (job) => enqueueEvent(queues, job),
+    logger,
+    // Stable across a container restart (same hostname, same pid), so a crashed worker that
+    // comes back takes its bots back at once instead of waiting out its own lease.
+    ownerId: `worker-${hostname()}-${process.pid}`,
+  });
+  shutdown.register({ name: 'telegram poller', close: () => poller!.stop() });
+}
 
 let shuttingDown = false;
 const checks = [databaseReadinessCheck(pool, schemaVersion), redisReadinessCheck(redis)];
@@ -87,9 +124,8 @@ healthServer.listen(config.WORKER_HEALTH_PORT, '127.0.0.1', () => {
       schema_version: schemaVersion,
       channels: CHANNEL_TYPES,
       telegram_transport: config.TELEGRAM_TRANSPORT,
-      dev_bots: config.DEV_TELEGRAM_BOT_TOKENS.length,
     },
-    'worker ready (queues arrive in Phase 1)',
+    'worker ready',
   );
 });
 

@@ -2,6 +2,7 @@ import type { Server } from 'node:http';
 import { loadApiConfig, loadOrExit } from '@replyo/config';
 import {
   assertAppRoleSafe,
+  createDb,
   createPool,
   databaseReadinessCheck,
   defaultMigrationsDir,
@@ -9,9 +10,10 @@ import {
   requiredSchemaVersion,
 } from '@replyo/db';
 import { createLogger, flushErrorReports, initSentry, reportError } from '@replyo/observability';
+import { createProducerConnection, createQueues, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck } from '@replyo/shared';
-import { Redis } from 'ioredis';
 import { createApp } from './app.js';
+import { telegramWebhookRouter } from './telegram-webhook.js';
 
 const config = loadOrExit(() => loadApiConfig());
 const logger = createLogger({ service: 'api', level: config.LOG_LEVEL, env: config.APP_ENV });
@@ -45,19 +47,25 @@ shutdown.register({ name: 'database', close: () => pool.end() });
 await assertAppRoleSafe(pool);
 const schemaVersion = requiredSchemaVersion(await loadMigrations(defaultMigrationsDir()));
 
-const redis = new Redis(config.REDIS_URL, {
-  // Fail fast while disconnected, so /readyz reports it instead of hanging.
-  enableOfflineQueue: false,
-  maxRetriesPerRequest: 1,
-  connectTimeout: 5_000,
-});
+// Fails fast while Redis is down: webhooks are saved in Postgres first anyway (D-003).
+const redis = createProducerConnection(config.REDIS_URL);
 redis.on('error', (err) => logger.warn({ err }, 'redis connection error'));
 shutdown.register({ name: 'redis', close: async () => void (await redis.quit()) });
+const queues = createQueues(redis);
+shutdown.register({ name: 'queues', close: () => queues.close() });
 
 let shuttingDown = false;
 const app = createApp({
   logger,
   readinessChecks: [databaseReadinessCheck(pool, schemaVersion), redisReadinessCheck(redis)],
+  routers: [
+    telegramWebhookRouter({
+      pool,
+      db: createDb(pool),
+      enqueueEvent: (job) => enqueueEvent(queues, job),
+      logger,
+    }),
+  ],
   isShuttingDown: () => shuttingDown,
   onError: (err) => reportError(err),
 });

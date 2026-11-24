@@ -1,0 +1,124 @@
+import { telegram } from '@replyo/channels';
+
+const { html } = telegram;
+
+/**
+ * Fixed customer-facing texts, in English and Hindi, as Telegram HTML. Every value we
+ * didn't write (business names, links) goes through `html`, which escapes it (EC-N27).
+ */
+
+export type Lang = 'en' | 'hi';
+
+/** The app's language setting picks the language until the AI can mirror the customer (M2). */
+export const languageOf = (code?: string | null): Lang =>
+  code?.toLowerCase().startsWith('hi') ? 'hi' : 'en';
+
+/** Bump when the notice's meaning changes: consent is recorded against a version (D-037). */
+export const CONSENT_NOTICE_VERSION = 1;
+
+interface NoticeFacts {
+  business: string;
+  privacyUrl: string;
+  retentionMonths: number;
+}
+
+export function consentNotice(lang: Lang, f: NoticeFacts): string {
+  if (lang === 'hi') {
+    return [
+      html`<b>नमस्ते! मैं ${f.business} का सहायक हूँ।</b>`,
+      html`मैं आपके सवालों के जवाब देने के लिए AI का इस्तेमाल करता हूँ, और ${f.business} की टीम का कोई व्यक्ति कभी भी बातचीत संभाल सकता है।`,
+      html`आपकी मदद के लिए यह चैट ${f.retentionMonths} महीने तक रखी जाती है। गोपनीयता सूचना: ${f.privacyUrl}`,
+      'सहायक से बात करने के लिए <b>सहमत हूँ</b> दबाएँ। स्वचालित जवाब बंद करने के लिए कभी भी /stop भेजें।',
+    ].join('\n\n');
+  }
+  return [
+    html`<b>Hi! I'm the assistant for ${f.business}.</b>`,
+    html`I use AI to answer your questions, and a person from ${f.business} can take over at any time.`,
+    html`This chat is kept for up to ${f.retentionMonths} months to help you. Privacy notice: ${f.privacyUrl}`,
+    'Tap <b>Agree &amp; continue</b> to chat with the assistant. Send /stop at any time to turn off automated replies.',
+  ].join('\n\n');
+}
+
+/** Button labels are plain text, not HTML. */
+export const noticeButtons = (lang: Lang) =>
+  lang === 'hi'
+    ? { agree: 'सहमत हूँ', person: 'किसी व्यक्ति से बात करें' }
+    : { agree: 'Agree & continue', person: 'Talk to a person' };
+
+type Template = (lang: Lang, business: string) => string;
+
+export const consentThanks: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`धन्यवाद! ${business} के बारे में कुछ भी पूछें।`
+    : html`Thanks! Ask me anything about ${business}.`;
+
+export const welcomeBack: Template = (lang) =>
+  lang === 'hi' ? 'फिर से स्वागत है! मैं आपकी क्या मदद करूँ?' : 'Welcome back! How can I help?';
+
+export const helpText: Template = (lang, business) =>
+  lang === 'hi'
+    ? [
+        html`मैं ${business} का सहायक हूँ। अपना सवाल लिखें, या:`,
+        '/human — किसी व्यक्ति से बात करें',
+        '/privacy — गोपनीयता सूचना',
+        '/stop — स्वचालित जवाब बंद करें',
+      ].join('\n')
+    : [
+        html`I'm the assistant for ${business}. Ask me a question, or use:`,
+        '/human — talk to a person',
+        '/privacy — privacy notice',
+        '/stop — turn off automated replies',
+      ].join('\n');
+
+export const handoffText: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`ठीक है — ${business} से कोई व्यक्ति यहीं जवाब देगा।`
+    : html`Okay — a person from ${business} will reply here.`;
+
+export const privacyText = (lang: Lang, business: string, url: string) =>
+  lang === 'hi'
+    ? html`${business} की गोपनीयता सूचना: ${url}`
+    : html`Privacy notice for ${business}: ${url}`;
+
+export const stoppedText: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`अब आपको ${business} से स्वचालित जवाब नहीं मिलेंगे। इन्हें फिर से चालू करने के लिए /start भेजें।`
+    : html`You won't get automated replies from ${business} any more. Send /start to turn them back on.`;
+
+/** Milestone 1's stand-in for the AI reply: proves the round trip. Replaced in milestone 2. */
+export const acknowledgement: Template = (lang, business) =>
+  lang === 'hi'
+    ? html`धन्यवाद — आपका संदेश मिल गया। ${business} से कोई जल्द ही जवाब देगा।`
+    : html`Thanks — got your message. Someone from ${business} will reply soon.`;
+
+export const privateChatsOnly = (botUsername: string) =>
+  html`I only work in private chats. Message me directly: @${botUsername}`;
+
+export const BUTTON_EXPIRED = 'This button has expired.';
+
+/** Bot menu commands (setMyCommands), per language (ARCHITECTURE §18.5). */
+export const BOT_COMMANDS: Record<Lang, { command: string; description: string }[]> = {
+  en: [
+    { command: 'start', description: 'Start, and see the privacy notice' },
+    { command: 'help', description: 'What I can do' },
+    { command: 'human', description: 'Talk to a person' },
+    { command: 'privacy', description: 'Privacy notice' },
+    { command: 'stop', description: 'Turn off automated replies' },
+  ],
+  hi: [
+    { command: 'start', description: 'शुरू करें और गोपनीयता सूचना देखें' },
+    { command: 'help', description: 'मैं क्या कर सकता हूँ' },
+    { command: 'human', description: 'किसी व्यक्ति से बात करें' },
+    { command: 'privacy', description: 'गोपनीयता सूचना' },
+    { command: 'stop', description: 'स्वचालित जवाब बंद करें' },
+  ],
+};
+
+/** The bot's profile text (plain text, not HTML). */
+export const botDescription = (business: string, privacyUrl: string) => ({
+  long: `AI assistant for ${business}. A person from the team can take over at any time. Privacy: ${privacyUrl}`.slice(
+    0,
+    512,
+  ),
+  short: `AI assistant for ${business} — a person can take over.`.slice(0, 120),
+});
