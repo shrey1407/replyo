@@ -12,6 +12,7 @@ export const QUEUE_NAMES = {
   ai: 'ai',
   outbound: 'outbound',
   maintenance: 'maintenance',
+  ingest: 'ingest',
 } as const;
 export const QUEUE_PREFIX = 'replyo';
 
@@ -35,11 +36,23 @@ export interface SendMessageJob {
   messageId: string;
 }
 
+/** Read one content source into searchable pieces (ARCHITECTURE §7). */
+export interface IngestJob {
+  tenantId: string;
+  sourceId: string;
+  /**
+   * The content revision that asked for this read. It's part of the job ID, so every change
+   * gets its own job, even while an earlier read of the same source is still running.
+   */
+  revision: number;
+}
+
 /** Deterministic job IDs: adding the same job twice is a no-op (D-005). */
 export const jobIds = {
   processEvent: (eventId: string) => `evt_${eventId}`,
   aiReply: (conversationId: string, messageId: string) => `ai_${conversationId}_${messageId}`,
   sendMessage: (messageId: string) => `send_${messageId}`,
+  ingest: (sourceId: string, revision: number) => `ingest_${sourceId}_${revision}`,
 };
 
 const keep = { removeOnComplete: { age: 3_600 }, removeOnFail: { age: 7 * 24 * 3_600 } };
@@ -51,6 +64,8 @@ export const JOB_OPTIONS = {
   // 'custom' → sendBackoffMs below, which honours Telegram's retry_after.
   outbound: { attempts: 8, backoff: { type: 'custom' }, ...keep },
   maintenance: { attempts: 3, backoff: { type: 'exponential', delay: 10_000 }, ...keep },
+  // 'custom' → retryBackoffMs: embedding outages honour the provider's Retry-After too.
+  ingest: { attempts: 5, backoff: { type: 'custom' }, ...keep },
 } satisfies Record<keyof typeof QUEUE_NAMES, JobsOptions>;
 
 /**
@@ -77,6 +92,7 @@ export interface Queues {
   ai: Queue<AiReplyJob>;
   outbound: Queue<SendMessageJob>;
   maintenance: Queue<Record<string, never>, unknown, MaintenanceJobName>;
+  ingest: Queue<IngestJob>;
   close(): Promise<void>;
 }
 
@@ -100,14 +116,26 @@ export function createQueues(connection: Redis, prefix = QUEUE_PREFIX): Queues {
     QUEUE_NAMES.maintenance,
     { connection, prefix, defaultJobOptions: JOB_OPTIONS.maintenance },
   );
+  const ingest = new Queue<IngestJob>(QUEUE_NAMES.ingest, {
+    connection,
+    prefix,
+    defaultJobOptions: JOB_OPTIONS.ingest,
+  });
   return {
     prefix,
     events,
     ai,
     outbound,
     maintenance,
+    ingest,
     close: async () => {
-      await Promise.all([events.close(), ai.close(), outbound.close(), maintenance.close()]);
+      await Promise.all([
+        events.close(),
+        ai.close(),
+        outbound.close(),
+        maintenance.close(),
+        ingest.close(),
+      ]);
     },
   };
 }
@@ -148,6 +176,9 @@ export async function requeue<T extends object>(
 
 export const enqueueSend = (queues: Pick<Queues, 'outbound'>, job: SendMessageJob) =>
   queues.outbound.add('send-message', job, { jobId: jobIds.sendMessage(job.messageId) });
+
+export const enqueueIngest = (queues: Pick<Queues, 'ingest'>, job: IngestJob) =>
+  queues.ingest.add('ingest', job, { jobId: jobIds.ingest(job.sourceId, job.revision) });
 
 /**
  * Retry delay for sends (ARCHITECTURE §4.5): exactly what Telegram asked for (retry_after),

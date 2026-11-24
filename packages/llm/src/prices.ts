@@ -11,6 +11,9 @@ const PRICES: Record<string, { input: number; cachedInput: number; output: numbe
   'gpt-5-nano': { input: 0.05, cachedInput: 0.005, output: 0.4 },
   'gpt-5.4-mini': { input: 0.75, cachedInput: 0.75, output: 4.5 },
   'gpt-5.4-nano': { input: 0.2, cachedInput: 0.2, output: 1.25 },
+  // Embeddings: input only.
+  'text-embedding-3-small': { input: 0.02, cachedInput: 0.02, output: 0 },
+  'text-embedding-3-large': { input: 0.13, cachedInput: 0.13, output: 0 },
 };
 
 /** "gpt-5-mini-2025-08-07" → "gpt-5-mini": snapshots cost the same as their family. */

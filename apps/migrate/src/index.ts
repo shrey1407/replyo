@@ -6,6 +6,7 @@ import {
   connectTelegramBot,
   connectWhatsAppNumber,
   resolveBotHandle,
+  SourceError,
   TelegramConnectError,
   WhatsAppConnectError,
 } from '@replyo/core';
@@ -27,6 +28,7 @@ import {
   type Db,
 } from '@replyo/db';
 import { createLogger } from '@replyo/observability';
+import { isManageCommand, MANAGE_COMMANDS, runManageCommand, UsageError } from './manage.js';
 
 /**
  * Database and setup CLI (D-041):
@@ -40,6 +42,7 @@ import { createLogger } from '@replyo/observability';
  *                     doesn't end up in shell history or process listings
  *   connect-whatsapp  connects a WhatsApp number (bring-your-own, D-029); the access token and
  *                     app secret come from WHATSAPP_ACCESS_TOKEN and WHATSAPP_APP_SECRET
+ *   bots, bot:…, content:…   bots and their content, until the dashboard (manage.ts, D-055)
  */
 
 const COMMANDS = [
@@ -50,6 +53,7 @@ const COMMANDS = [
   'all',
   'connect-telegram',
   'connect-whatsapp',
+  ...MANAGE_COMMANDS,
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -57,7 +61,7 @@ const isCommand = (value: string): value is Command =>
   (COMMANDS as readonly string[]).includes(value);
 const command = process.argv[2] ?? 'all';
 if (!isCommand(command)) {
-  process.stderr.write(`usage: migrate <${COMMANDS.join('|')}>\n`);
+  process.stderr.write(`usage: migrate <${COMMANDS.join('|')}> …\n`);
   process.exit(2);
 }
 
@@ -346,9 +350,26 @@ try {
       await runMigrate();
       if (seedAllowed) await runSeed();
       break;
+    default:
+      if (isManageCommand(command)) {
+        await runManageCommand(command, process.argv.slice(3), {
+          withAppDb,
+          redisUrl: config.REDIS_URL,
+          out: (line) => void process.stdout.write(`${line}\n`),
+        });
+      }
   }
 } catch (err) {
+  const parseError = (err as { code?: unknown }).code;
   if (
+    err instanceof UsageError ||
+    err instanceof SourceError ||
+    (err instanceof BotError && isManageCommand(command)) ||
+    (typeof parseError === 'string' && parseError.startsWith('ERR_PARSE_ARGS'))
+  ) {
+    // Mistakes a person can fix: just the message.
+    process.stderr.write(`${(err as Error).message}\n`);
+  } else if (
     err instanceof TelegramConnectError ||
     err instanceof WhatsAppConnectError ||
     err instanceof BotError

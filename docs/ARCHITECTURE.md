@@ -478,26 +478,28 @@ business's API can't show one customer another customer's order.
 
 ```mermaid
 flowchart LR
-    U["Owner adds a source"] --> V["Validate type, size, URL safety"]
-    V --> O[("Original saved in S3")]
-    O --> J["ingest job"]
-    J --> T["Extract text"]
-    T --> CH["Chunk by headings, about 500 tokens"]
-    CH --> DD["Skip duplicate chunks"]
-    DD --> E["Embed in batches"]
-    E --> SW["Swap old chunks for new in one transaction"]
-    SW --> RD["Ready - shown in dashboard"]
+    U["Owner adds a source"] --> V["Validate type, size, address"]
+    V --> O[("Original kept: Postgres now, S3 in Phase 7")]
+    O --> J["ingest job, one per revision"]
+    J --> T["Extract text with its headings"]
+    T --> UC{"Same as last time?"}
+    UC -- yes --> RD
+    UC -- no --> CH["Cut into pieces, about 500 tokens"]
+    CH --> E["Embed in batches"]
+    E --> SW["Swap old pieces for new in one transaction"]
+    SW --> RD["Ready"]
 ```
 
 | Source | How it is read | Default limits | Notes |
 |---|---|---|---|
-| Website URL | SSRF-safe fetch; sitemap first, else same-host links; main-content extraction | 50 pages, depth 2, 2 MB and 10 s per page | robots.txt respected; JS-only sites get a warning (EC-E06) |
-| PDF | Page-by-page text extraction in the worker | 20 MB, 200 pages, 60 s | Scanned PDFs rejected with a clear message |
-| Text | Pasted or typed in the builder | 200,000 characters per source | Re-indexed on save |
-| Word (DOCX), TXT | Text extraction in the worker | 20 MB | Headings kept for chunk titles |
-| FAQ (Q&A pairs) | Typed in the dashboard (or a CSV) | 2,000 entries | One chunk per Q&A; boosted in ranking |
-| Product CSV | Column mapping (name, SKU, price, stock, URL, description) | 10 MB, 20,000 rows | Rows go to `products` **and** one chunk per product |
-| Order CSV | Column mapping (order no., phone, status, tracking, ETA) | 10 MB, 100,000 rows | Private: `imported_orders` only — **never embedded** |
+| Website URL | SSRF-safe fetch; sitemap first, else same-site links; main content via Readability | 50 pages, depth 2, 2 MB and 10 s per page, 120 s in all | robots.txt respected; JS-only pages skipped with a reason (EC-E06) |
+| PDF | Page by page (unpdf, pdf.js) in the worker | 20 MB, 200 pages | Scanned, garbled, password-protected or broken PDFs fail with a clear message |
+| Text, Markdown | Pasted, or a file | 200,000 characters per source | `#` headings kept for piece titles |
+| Word (DOCX) | mammoth → HTML → sections | 20 MB | Headings kept for piece titles; old `.doc` refused with advice |
+| Q&A pairs | One at a time, or a CSV with question and answer columns | 2,000 per bot | One piece per pair, never split; boosted in ranking |
+| Other CSV | One line per row ("Name: …; Price: …") | 20 MB | BOM, `;` separators and quotes handled (EC-E12) |
+| Product CSV *(Phase 5)* | Column mapping (name, SKU, price, stock, URL, description) | 10 MB, 20,000 rows | Rows go to `products` **and** one chunk per product |
+| Order CSV *(Phase 5)* | Column mapping (order no., phone, status, tracking, ETA) | 10 MB, 100,000 rows | Private: `imported_orders` only — **never embedded** |
 
 - **Scope:** every source belongs to one bot, and search only looks at that bot's chunks
   (D-051). Products and imported orders belong to the account, shared by its customer-care
@@ -507,6 +509,29 @@ flowchart LR
   its source URL or page number.
 - **Versioning:** each re-sync builds a new version and replaces the old chunks in one
   transaction, so customers never see a half-indexed source (EC-E14).
+- **As built (Phase 2, milestone 2):**
+  - *Pieces:* about 2,000 characters (≈ 500 tokens) with 200 characters of overlap, cut at
+    paragraphs, then lines, then sentences (Hindi's "।" too), then words. What gets embedded is
+    the title path plus the text.
+  - *Embeddings:* `text-embedding-3-small` at 1,536 dimensions (`EMBEDDING_MODEL`), 100 pieces
+    per request; the mock provider makes deterministic ones locally for free. Cost goes to
+    `llm_runs` with purpose `embed`.
+  - *Unchanged content costs nothing:* a SHA-256 over the extracted sections, the embedding model
+    and the pipeline version is compared before embedding, so re-syncing an unchanged site
+    makes no API call.
+  - *Changes during a read (D-056):* every change (more Q&A pairs, a re-sync) raises the
+    source's `revision` and queues `ingest_<source>_<revision>`. A read writes only while the
+    revision is still the one it started from; otherwise it ends as `superseded`.
+  - *Failures:* content problems end as `failed` with a message for the owner; embedding outages
+    put the source back to `pending` and retry (5 attempts, honouring Retry-After), then the
+    reconciler takes over (pending over 2 minutes, or processing over 15); unexpected errors
+    retry too, and after the last attempt say "something went wrong on our side".
+  - *Limits:* 100 sources and 10,000 pieces per bot, 2,000 pieces per source.
+  - *Websites (T-07):* only http(s) on ports 80 and 443; every address a name resolves to must be
+    public, and the connection is pinned to the address that was checked (DNS rebinding); every
+    redirect is checked again; the size cap counts decompressed bytes (EC-E01 – EC-E05).
+  - *Files* are kept in a `blobs` table for now (D-054). Content is managed from the command
+    line until the dashboard (D-055).
 - **Hybrid search:**
   - *Meaning:* cosine distance on `embedding` through an HNSW index. pgvector ≥ 0.8 "iterative
     scans" stop the tenant and bot filters from starving the results.
@@ -623,7 +648,8 @@ Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 | `messages` | Every message in or out | `direction`, `author` (customer / ai / agent / system), `purpose` (conversation / notice / compliance / command), `provider_message_id` (WhatsApp `wamid` / Telegram `<chat_id>:<message_id>`; unique per channel), `kind`, `text`, `payload` (e.g. a reply's buttons and parse mode), `status` (received / queued / sending / sent / delivered / read / failed / cancelled), `attempts`, `error_code`, `source_event_id` (the event that queued a reply, so a retried event finds its replies instead of queuing them twice), `provider_timestamp`, `edited_at`, `sent_at`, `ai_state` (pending / answered / skipped — from milestone 2) |
 | `notes` | Internal agent notes | Never sent to customers |
 | `tickets` | Support tickets | Per-tenant number, `summary`, `category`, `priority`, `status`, `session_id` |
-| `kb_sources` | A bot's content: text, files, website, Q&A pairs, product CSV | `bot_id`, `kind`, `status`, `error`, `version`, `content_hash`, `s3_key` |
+| `kb_sources` | A bot's content: text, files, website, Q&A pairs | `bot_id`, `kind`, `status`, `error`, `version`, `revision` (D-056), `content_hash`, `blob_id`, `stats` |
+| `blobs` | Uploaded files, once per account (D-054) | `sha256`, `size_bytes`, `mime_type`, `content` |
 | `kb_chunks` | Searchable pieces | `bot_id`, `content`, `title_path`, `embedding vector(1536)`, `tsv`, `embedding_model`, `version` |
 | `faqs` | Owner-written Q&A pairs for one bot | `bot_id`; one chunk each; boosted |
 | `products` | Catalog | `sku` (unique per tenant), `name`, `price_paise`, `in_stock`, `url`, `attributes` |

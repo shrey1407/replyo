@@ -77,3 +77,50 @@ export {
   type SendDependencies,
   type SendOutcome,
 } from './outbound/send.js';
+export { chunkSections, embeddingInput, estimateTokens, type Chunk } from './knowledge/chunk.js';
+export {
+  crawlSite,
+  DEFAULT_CRAWL_LIMITS,
+  parseRobots,
+  type CrawlLimits,
+} from './knowledge/crawl.js';
+export {
+  csvToSections,
+  detectFileType,
+  ExtractError,
+  extractFile,
+  FILE_LIMITS,
+  GARBLED_PDF_MESSAGE,
+  looksGarbled,
+  extractHtml,
+  htmlToSections,
+  textToSections,
+  type Section,
+} from './knowledge/extract.js';
+export {
+  INGEST_FAILED_ON_OUR_SIDE,
+  INGEST_LIMITS,
+  ingestSource,
+  type IngestDependencies,
+  type IngestLimits,
+  type IngestResult,
+} from './knowledge/ingest.js';
+export {
+  createSafeFetcher,
+  FetchRefusedError,
+  isPublicAddress,
+  type SafeFetcher,
+  type SafeFetcherConfig,
+} from './knowledge/safe-fetch.js';
+export {
+  addFaqs,
+  addFileSource,
+  addTextSource,
+  addWebsiteSource,
+  listSources,
+  removeSource,
+  resyncSource,
+  SOURCE_LIMITS,
+  SourceError,
+  type Source,
+} from './knowledge/sources.js';

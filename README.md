@@ -122,6 +122,41 @@ For real answers, in your customer's language:
 The default model is `gpt-5-mini` (`LLM_MODEL_ANSWER` in `.env` changes it). Every call is
 recorded in the `llm_runs` table with its tokens and cost — never the text.
 
+## Teach a bot its content
+
+Each bot learns from its own content: text, Q&A pairs, files (PDF, Word, CSV, text, Markdown)
+and websites. Until the dashboard arrives, you do it from the command line (D-055):
+
+```bash
+pnpm replyo bots
+```
+
+```bash
+pnpm replyo content:file demo-clinic ./clinic-guide.pdf
+```
+
+```bash
+pnpm replyo content:faq demo-store --question "Do you ship abroad?" --answer "Not yet, only within India."
+```
+
+```bash
+pnpm replyo content:url demo-store https://your-shop.example
+```
+
+```bash
+pnpm replyo content:list demo-store
+```
+
+- Each command saves the content, has the worker read it (cut into pieces, each with an
+  embedding for meaning search) and waits for the result: `Ready: 12 pieces`, or a reason it
+  failed, such as a scanned PDF.
+- More commands: `content:text` (a text or Markdown file), `content:resync` (read again; free
+  if nothing changed), `content:remove`, `bot:create`, `bot:set` (type, language, contact,
+  instructions). The list is at the top of [scripts/replyo.mjs](scripts/replyo.mjs).
+- With the mock AI, embeddings are made locally for free. With a real key, `text-embedding-3-small`
+  costs about $0.02 per million tokens — a 50-page PDF is well under a cent.
+- After pulling new code, rebuild first: `docker compose build migrate`.
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).

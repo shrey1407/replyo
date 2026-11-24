@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { LlmError } from './errors.js';
-import type { LlmProvider, LlmRequest, LlmResult } from './types.js';
+import type { EmbedRequest, EmbedResult, LlmProvider, LlmRequest, LlmResult } from './types.js';
 
 /**
  * A small client for OpenAI's Chat Completions API with structured outputs. Plain fetch, no
@@ -70,11 +70,70 @@ async function errorFor(res: Response): Promise<LlmError> {
   return new LlmError('bad_request', label, res.status);
 }
 
+const Embeddings = z.object({
+  model: z.string(),
+  data: z.array(z.object({ index: z.number().int(), embedding: z.array(z.number()) })),
+  usage: z.object({ prompt_tokens: z.number().int().nonnegative() }).nullish(),
+});
+
 export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
-  const endpoint = `${(options.baseUrl ?? 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
+  const base = (options.baseUrl ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const endpoint = `${base}/chat/completions`;
+
+  /** POST with the key; network failures and timeouts become LlmErrors. */
+  async function post(url: string, body: unknown, timeoutMs: number): Promise<Response> {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${options.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) throw await errorFor(res);
+      return res;
+    } catch (err) {
+      if (err instanceof LlmError) throw err;
+      const name = (err as { name?: string }).name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        throw new LlmError('timeout', `LLM call timed out after ${timeoutMs} ms`);
+      }
+      throw new LlmError('network', 'could not reach the LLM provider');
+    }
+  }
 
   return {
     name: 'openai',
+
+    async embed(request: EmbedRequest): Promise<EmbedResult> {
+      const started = Date.now();
+      const res = await post(
+        `${base}/embeddings`,
+        {
+          model: request.model,
+          input: request.input,
+          dimensions: request.dimensions,
+          encoding_format: 'float',
+        },
+        request.timeoutMs,
+      );
+      const parsed = Embeddings.safeParse(await res.json().catch(() => undefined));
+      if (!parsed.success || parsed.data.data.length !== request.input.length) {
+        throw new LlmError('invalid_output', 'unexpected embeddings response');
+      }
+      const vectors = [...parsed.data.data]
+        .sort((a, b) => a.index - b.index)
+        .map((d) => d.embedding);
+      if (vectors.some((v) => v.length !== request.dimensions)) {
+        throw new LlmError('invalid_output', 'embeddings have the wrong size');
+      }
+      return {
+        vectors,
+        model: parsed.data.model,
+        latencyMs: Date.now() - started,
+        usage: { inputTokens: parsed.data.usage?.prompt_tokens ?? 0 },
+      };
+    },
+
     async complete(request: LlmRequest): Promise<LlmResult> {
       const started = Date.now();
       const body = {
@@ -88,25 +147,7 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
         ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
       };
 
-      let res: Response;
-      try {
-        res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${options.apiKey}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(request.timeoutMs),
-        });
-      } catch (err) {
-        const name = (err as { name?: string }).name;
-        if (name === 'TimeoutError' || name === 'AbortError') {
-          throw new LlmError('timeout', `LLM call timed out after ${request.timeoutMs} ms`);
-        }
-        throw new LlmError('network', 'could not reach the LLM provider');
-      }
-      if (!res.ok) throw await errorFor(res);
+      const res = await post(endpoint, body, request.timeoutMs);
 
       const parsed = ChatCompletion.safeParse(await res.json().catch(() => undefined));
       if (!parsed.success) throw new LlmError('invalid_output', 'unexpected response shape');

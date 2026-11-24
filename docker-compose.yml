@@ -89,6 +89,7 @@ services:
 
   # Creates roles, database and extensions, applies migrations, then seeds the demo
   # businesses and connects a Telegram bot to each (fake bots unless you set your own); exits.
+  # Also runs one-off commands: `pnpm replyo …` (bots and their content, scripts/replyo.mjs).
   migrate:
     build:
       context: .
@@ -109,8 +110,12 @@ services:
       APP_BASE_URL: http://api:3000
       # Your own dev bots, from .env. Only this one-off container ever sees the raw tokens.
       DEV_TELEGRAM_BOT_TOKENS: ${DEV_TELEGRAM_BOT_TOKENS:-}
+      # Queues the reading of content added with `pnpm replyo content:…`.
+      REDIS_URL: redis://redis:6379
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       mock-channels:
         condition: service_healthy
@@ -172,6 +177,7 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
       LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-gpt-5-mini}
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-minimal}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       AI_REPLY_DEBOUNCE_MS: ${AI_REPLY_DEBOUNCE_MS:-2500}
     depends_on:
       migrate:

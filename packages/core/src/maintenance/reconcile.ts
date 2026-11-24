@@ -2,17 +2,19 @@ import { schema, withTenant, type Db } from '@replyo/db';
 import { and, eq, lte, sql } from 'drizzle-orm';
 import type pg from 'pg';
 
-const { messages } = schema;
+const { kbSources, messages } = schema;
 
 /** Work to put back on the queues: IDs only, like every job (ARCHITECTURE §3). */
 export interface StuckWork {
   events: { tenantId: string; eventId: string }[];
   aiTurns: { tenantId: string; conversationId: string; messageId: string }[];
   sends: { tenantId: string; messageId: string }[];
+  /** Content saved but never read, or whose reading died midway (ARCHITECTURE §7). */
+  ingests: { tenantId: string; sourceId: string; revision: number }[];
 }
 
 interface StuckRow {
-  kind: 'event' | 'ai' | 'send' | 'sending';
+  kind: 'event' | 'ai' | 'send' | 'sending' | 'ingest';
   tenant_id: string;
   id: string;
   conversation_id: string | null;
@@ -40,7 +42,7 @@ export async function findStuckWork(
        FROM stuck_work($1, make_interval(secs => $2), make_interval(secs => $3))`,
     [limit, waitSeconds, sendingSeconds],
   );
-  const work: StuckWork = { events: [], aiTurns: [], sends: [] };
+  const work: StuckWork = { events: [], aiTurns: [], sends: [], ingests: [] };
   for (const row of rows) {
     if (onlyTenants && !onlyTenants.includes(row.tenant_id)) continue;
     switch (row.kind) {
@@ -74,6 +76,23 @@ export async function findStuckWork(
             .returning({ id: messages.id }),
         );
         if (reset) work.sends.push({ tenantId: row.tenant_id, messageId: row.id });
+        break;
+      }
+      case 'ingest': {
+        // The job ID carries the content's revision, so look up the current one.
+        const [source] = await withTenant(deps.db, row.tenant_id, (tx) =>
+          tx
+            .select({ revision: kbSources.revision })
+            .from(kbSources)
+            .where(eq(kbSources.id, row.id)),
+        );
+        if (source) {
+          work.ingests.push({
+            tenantId: row.tenant_id,
+            sourceId: row.id,
+            revision: source.revision,
+          });
+        }
         break;
       }
     }

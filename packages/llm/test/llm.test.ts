@@ -5,6 +5,7 @@ import {
   costMicroUsd,
   createOpenAiProvider,
   defaultMockReply,
+  mockEmbedding,
   LlmError,
   MockLlmProvider,
   withCircuitBreaker,
@@ -217,10 +218,8 @@ describe('costs', () => {
 
 describe('circuit breaker', () => {
   let clock = 0;
-  const outage: LlmProvider = {
-    name: 'down',
-    complete: () => Promise.reject(new LlmError('server', 'down')),
-  };
+  const down = () => Promise.reject(new LlmError('server', 'down'));
+  const outage: LlmProvider = { name: 'down', complete: down, embed: down };
 
   it('opens after repeated outages, fails fast, then lets one trial call through', async () => {
     clock = 0;
@@ -231,6 +230,10 @@ describe('circuit breaker', () => {
       complete: (req) => {
         calls += 1;
         return healthy ? new MockLlmProvider().complete(req) : outage.complete(req);
+      },
+      embed: (req) => {
+        calls += 1;
+        return healthy ? new MockLlmProvider().embed(req) : outage.embed(req);
       },
     };
     const guarded = withCircuitBreaker(flaky, {
@@ -244,6 +247,12 @@ describe('circuit breaker', () => {
     expect((await failureOf(guarded.complete(request())))?.kind).toBe('circuit_open');
     expect(calls).toBe(3); // failed fast, without calling the provider
 
+    // Embedding calls share the same breaker: the provider is down for both.
+    expect(
+      (await failureOf(guarded.embed({ model: 'e', input: ['x'], dimensions: 8, timeoutMs: 1000 })))
+        ?.kind,
+    ).toBe('circuit_open');
+
     clock += 30_001;
     healthy = true;
     await expect(guarded.complete(request())).resolves.toBeDefined();
@@ -253,13 +262,75 @@ describe('circuit breaker', () => {
 
   it("doesn't count our own bad requests as outages", async () => {
     clock = 0;
-    const rejecting: LlmProvider = {
-      name: 'strict',
-      complete: () => Promise.reject(new LlmError('bad_request', 'bad')),
-    };
+    const bad = () => Promise.reject(new LlmError('bad_request', 'bad'));
+    const rejecting: LlmProvider = { name: 'strict', complete: bad, embed: bad };
     const guarded = withCircuitBreaker(rejecting, { failureThreshold: 2, now: () => clock });
     for (let i = 0; i < 5; i += 1) {
       expect((await failureOf(guarded.complete(request())))?.kind).toBe('bad_request');
     }
+  });
+});
+
+describe('embeddings', () => {
+  const cosine = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i]!, 0);
+
+  it('OpenAI: sends the model, inputs and size, and keeps the order', async () => {
+    handler = (_req, body, res) => {
+      const { input } = body as { input: string[] };
+      json(res, 200, {
+        model: 'text-embedding-3-small',
+        // Out of order on purpose: results are matched by `index`.
+        data: input
+          .map((_t, index) => ({ index, embedding: Array<number>(4).fill(index) }))
+          .reverse(),
+        usage: { prompt_tokens: 7 },
+      });
+    };
+    const result = await createOpenAiProvider({ apiKey, baseUrl }).embed({
+      model: 'text-embedding-3-small',
+      input: ['a', 'b', 'c'],
+      dimensions: 4,
+      timeoutMs: 2_000,
+    });
+    expect(received[0]!.body).toEqual({
+      model: 'text-embedding-3-small',
+      input: ['a', 'b', 'c'],
+      dimensions: 4,
+      encoding_format: 'float',
+    });
+    expect(result.vectors.map((v) => v[0])).toEqual([0, 1, 2]);
+    expect(result.usage.inputTokens).toBe(7);
+    expect(
+      costMicroUsd(result.model, {
+        inputTokens: 1_000_000,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+      }),
+    ).toBe(20_000);
+  });
+
+  it('OpenAI: refuses vectors of the wrong size', async () => {
+    handler = (_req, _body, res) =>
+      json(res, 200, { model: 'm', data: [{ index: 0, embedding: [1, 2] }] });
+    const err = await failureOf(
+      createOpenAiProvider({ apiKey, baseUrl }).embed({
+        model: 'm',
+        input: ['a'],
+        dimensions: 4,
+        timeoutMs: 2_000,
+      }),
+    );
+    expect(err?.kind).toBe('invalid_output');
+  });
+
+  it('mock: deterministic unit vectors, closer when texts share words', () => {
+    const a = mockEmbedding('What are your opening hours on Sunday?', 1536);
+    const b = mockEmbedding('Opening hours: Monday to Sunday, 9 am to 7 pm', 1536);
+    const c = mockEmbedding('We deliver kurtas across India', 1536);
+    expect(mockEmbedding('What are your opening hours on Sunday?', 1536)).toEqual(a);
+    expect(Math.hypot(...a)).toBeCloseTo(1, 6);
+    expect(cosine(a, b)).toBeGreaterThan(cosine(a, c));
+    expect(mockEmbedding('', 8)).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
   });
 });

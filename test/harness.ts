@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import {
   connectTelegramBot,
   connectWhatsAppNumber,
+  createSafeFetcher,
   processEvent,
   recordTelegramUpdate,
   recordWhatsAppEvent,
@@ -14,6 +15,7 @@ import {
   sendOutboundMessage,
   type AiTurnDependencies,
   type AiTurnResult,
+  type IngestDependencies,
   type ProcessEventResult,
   type SendDependencies,
   type ProcessEventDependencies,
@@ -34,7 +36,10 @@ import { createTestTenant, type TestBotOptions } from './tenants.js';
 
 export const quietLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
-export type HarnessDependencies = ProcessEventDependencies & SendDependencies & AiTurnDependencies;
+export type HarnessDependencies = ProcessEventDependencies &
+  SendDependencies &
+  AiTurnDependencies &
+  IngestDependencies;
 
 export interface Harness {
   telegram: FakeTelegramServer;
@@ -109,6 +114,9 @@ export async function createHarness(): Promise<Harness> {
     whatsapp: { graphBaseUrl: telegram.graphBaseUrl, apiVersion: 'v27.0' },
     llm,
     ai: { model: 'gpt-5-mini', maxOutputTokens: 800, timeoutMs: 5_000 },
+    embedding: { model: 'text-embedding-3-small', dimensions: 1536, timeoutMs: 5_000 },
+    // Refuses private addresses, as in production; tests that crawl a local site pass their own.
+    fetcher: createSafeFetcher(),
     logger: quietLogger,
   };
 

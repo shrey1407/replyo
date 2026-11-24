@@ -4,10 +4,17 @@
  * the queues: one reply per duplicate burst, flood control, pacing.
  */
 import { randomBytes } from 'node:crypto';
-import { recordTelegramUpdate } from '@replyo/core';
-import { createPool } from '@replyo/db';
+import { addTextSource, recordTelegramUpdate } from '@replyo/core';
+import { createPool, schema, withTenant } from '@replyo/db';
 import { createLogger } from '@replyo/observability';
-import { createQueues, createWorkerConnection, enqueueEvent, type Queues } from '@replyo/queue';
+import {
+  createQueues,
+  createWorkerConnection,
+  enqueueEvent,
+  enqueueIngest,
+  type Queues,
+} from '@replyo/queue';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness, type TestBusiness } from '../../../test/harness.js';
 import { TEST_REDIS_URL, testUrls } from '../../../test/support.js';
@@ -78,6 +85,7 @@ afterAll(async () => {
   await queues.ai.obliterate({ force: true });
   await queues.outbound.obliterate({ force: true });
   await queues.maintenance.obliterate({ force: true });
+  await queues.ingest.obliterate({ force: true });
   await pool.end();
   await queues.close();
   await connection.quit();
@@ -165,5 +173,38 @@ describe('the Phase 1 pipeline, through real queues', () => {
     await waitFor(() => sentTo(person).some((s) => s.text.includes('(mock AI)')) || undefined, {
       what: 'the reply, after the reconciler',
     });
+  });
+});
+
+describe("a bot's content, through the ingest queue (ARCHITECTURE §7)", () => {
+  const statusOf = async (sourceId: string) => {
+    const [row] = await withTenant(h.db, shop.tenantId, (tx) =>
+      tx.select().from(schema.kbSources).where(eq(schema.kbSources.id, sourceId)),
+    );
+    return row?.status === 'ready' ? row : undefined;
+  };
+
+  it('reads saved content into searchable pieces', async () => {
+    const source = await addTextSource(h.db, shop.tenantId, shop.replyoBotId, {
+      title: 'Hours',
+      text: 'Open 10 am to 8 pm, Monday to Saturday.',
+    });
+    await enqueueIngest(queues, {
+      tenantId: shop.tenantId,
+      sourceId: source.id,
+      revision: source.revision,
+    });
+    const ready = await waitFor(() => statusOf(source.id), { what: 'the source, read' });
+    expect(ready.stats).toMatchObject({ chunks: 1 });
+  });
+
+  it('reads content whose job was lost: the reconciler re-queues it (§4.1)', async () => {
+    // Saved, but never queued — as when Redis is down while the owner adds it.
+    const source = await addTextSource(h.db, shop.tenantId, shop.replyoBotId, {
+      title: 'Returns',
+      text: 'Returns within 7 days of delivery.',
+    });
+    await queues.maintenance.add('reconcile', {});
+    await waitFor(() => statusOf(source.id), { what: 'the source, after the reconciler' });
   });
 });

@@ -142,10 +142,10 @@
 | EC-E06 | JavaScript-only website (empty HTML) | Warning "couldn't read content"; suggest PDF or FAQ (headless browser later) | 2 | Manual |
 | EC-E07 | Crawl explosion (calendars, filters, thousands of pages) | Same host only, 50-page cap, depth cap, robots.txt, sitemap first | 2 | Auto |
 | EC-E08 | Scanned PDF (images only) | Clear error: "scanned PDFs aren't supported yet" | 2 | Auto |
-| EC-E09 | PDF with broken Hindi font encoding (garbled text) | Garbage detection → warning | 2 | Auto |
+| EC-E09 | PDF with broken Hindi font encoding (garbled text) | Garbage detection: garbled pages are left out and counted; a PDF with only garbled pages fails with advice | 2 | Auto |
 | EC-E10 | Password-protected or corrupt PDF | Clear error | 2 | Auto |
 | EC-E11 | Fake file type or file too big | Magic-byte check and size limits → rejected | 2 | Auto |
-| EC-E12 | Messy CSV: BOM, Excel encodings, `;` separators, "₹1,299.00", missing columns, duplicate SKUs | Robust parsing, column mapping, per-row error report, prices converted to paise | 2 | Auto |
+| EC-E12 | Messy CSV: BOM, Excel encodings, `;` separators, "₹1,299.00", missing columns, duplicate SKUs | Robust parsing (Phase 2: BOM, separators, quotes); column mapping, per-row error report, prices in paise and SKUs with the product catalog (Phase 5) | 2/5 | Auto |
 | EC-E13 | Same document uploaded twice | Content-hash dedupe | 2 | Auto |
 | EC-E14 | Re-sync while customers are chatting | Atomic swap: old content stays until the new version is fully ready | 2 | Auto |
 | EC-E15 | Embedding API fails midway | Job retries; a half-built version is never visible | 2 | Auto |

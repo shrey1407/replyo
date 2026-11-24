@@ -2,11 +2,13 @@ import {
   AiTurnBusyError,
   checkTelegramWebhooks,
   findStuckWork,
+  ingestSource,
   processEvent,
   runAiTurn,
   sendOutboundMessage,
   SendPacedError,
   type AiTurnDependencies,
+  type IngestDependencies,
   type ProcessEventDependencies,
   type SendDependencies,
 } from '@replyo/core';
@@ -20,6 +22,7 @@ import {
   retryBackoffMs,
   sendBackoffMs,
   type AiReplyJob,
+  type IngestJob,
   type MaintenanceJobName,
   type ProcessEventJob,
   type Queues,
@@ -35,14 +38,14 @@ export interface JobWorkers {
 
 /**
  * The background workers (ARCHITECTURE §3): `events` turns saved events into conversations
- * and queued replies; `ai` writes the AI's answers; `outbound` delivers them. Concurrency,
- * retries and limits per queue.
+ * and queued replies; `ai` writes the AI's answers; `outbound` delivers them; `ingest` reads
+ * bots' content into searchable pieces. Concurrency, retries and limits per queue.
  */
 export function startJobWorkers(options: {
   connection: Redis;
   /** Where jobs are added. Workers listen under the same Redis prefix. */
-  queues: Pick<Queues, 'prefix' | 'events' | 'ai' | 'outbound' | 'maintenance'>;
-  core: ProcessEventDependencies & SendDependencies & AiTurnDependencies;
+  queues: Pick<Queues, 'prefix' | 'events' | 'ai' | 'outbound' | 'maintenance' | 'ingest'>;
+  core: ProcessEventDependencies & SendDependencies & AiTurnDependencies & IngestDependencies;
   /** The burst pause before an AI turn (D-007). */
   aiDebounceMs: number;
   /** Housekeeping (reconciler, webhook drift check). Off in tests that don't need it. */
@@ -135,6 +138,23 @@ export function startJobWorkers(options: {
     },
   );
 
+  // Reading files and websites is slow and memory-hungry: two at a time per worker.
+  const ingest = new Worker<IngestJob>(
+    QUEUE_NAMES.ingest,
+    async (job) => {
+      const result = await ingestSource(core, job.data, { isLastAttempt: isLastAttempt(job) });
+      return result.status;
+    },
+    {
+      connection,
+      prefix,
+      concurrency: 2,
+      settings: {
+        backoffStrategy: (attemptsMade, _type, err) => retryBackoffMs(attemptsMade, err),
+      },
+    },
+  );
+
   const maintenance = options.maintenance
     ? new Worker<Record<string, never>, unknown, MaintenanceJobName>(
         QUEUE_NAMES.maintenance,
@@ -170,6 +190,10 @@ export function startJobWorkers(options: {
             )
               requeued += 1;
           }
+          for (const source of stuck.ingests) {
+            const id = jobIds.ingest(source.sourceId, source.revision);
+            if (await requeue(queues.ingest, 'ingest', source, id)) requeued += 1;
+          }
           if (requeued > 0) {
             // Something got stuck: worth a look (ARCHITECTURE §4.1). IDs only in the log.
             logger.warn(
@@ -177,6 +201,7 @@ export function startJobWorkers(options: {
                 events: stuck.events.length,
                 ai_turns: stuck.aiTurns.length,
                 sends: stuck.sends.length,
+                ingests: stuck.ingests.length,
                 requeued,
               },
               'reconciler re-queued stuck work',
@@ -192,6 +217,7 @@ export function startJobWorkers(options: {
     ['events', events],
     ['ai', ai],
     ['outbound', outbound],
+    ['ingest', ingest],
     ...(maintenance ? [['maintenance', maintenance] as const] : []),
   ] as const) {
     worker.on('failed', (job, err) => {
@@ -203,7 +229,13 @@ export function startJobWorkers(options: {
   return {
     // Lets running jobs finish (graceful shutdown, ARCHITECTURE §4.7).
     close: async () => {
-      await Promise.all([events.close(), ai.close(), outbound.close(), maintenance?.close()]);
+      await Promise.all([
+        events.close(),
+        ai.close(),
+        outbound.close(),
+        ingest.close(),
+        maintenance?.close(),
+      ]);
     },
   };
 }

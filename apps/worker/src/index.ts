@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { hostname } from 'node:os';
 import { CHANNEL_TYPES } from '@replyo/channels';
 import { loadOrExit, loadWorkerConfig } from '@replyo/config';
-import { startTelegramPolling, type TelegramPoller } from '@replyo/core';
+import { createSafeFetcher, startTelegramPolling, type TelegramPoller } from '@replyo/core';
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
 import { createOpenAiProvider, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
 import {
@@ -13,6 +13,7 @@ import {
   defaultMigrationsDir,
   loadMigrations,
   requiredSchemaVersion,
+  schema,
 } from '@replyo/db';
 import { createLogger, flushErrorReports, initSentry, reportError } from '@replyo/observability';
 import { createQueues, createWorkerConnection, enqueueEvent } from '@replyo/queue';
@@ -88,6 +89,13 @@ const core = {
     maxOutputTokens: config.LLM_MAX_OUTPUT_TOKENS,
     timeoutMs: config.LLM_TIMEOUT_MS,
   },
+  embedding: {
+    model: config.EMBEDDING_MODEL,
+    dimensions: schema.EMBEDDING_DIMENSIONS,
+    timeoutMs: config.LLM_TIMEOUT_MS,
+  },
+  // Websites are read from public addresses only, checked again on every redirect (T-07).
+  fetcher: createSafeFetcher(),
   logger,
 };
 const workers = startJobWorkers({
@@ -158,7 +166,11 @@ healthServer.listen(config.WORKER_HEALTH_PORT, '127.0.0.1', () => {
       channels: CHANNEL_TYPES,
       telegram_transport: config.TELEGRAM_TRANSPORT,
       // Which AI answers — never the key.
-      llm: { provider: llm.name, model: config.LLM_MODEL_ANSWER },
+      llm: {
+        provider: llm.name,
+        model: config.LLM_MODEL_ANSWER,
+        embedding: config.EMBEDDING_MODEL,
+      },
     },
     'worker ready',
   );

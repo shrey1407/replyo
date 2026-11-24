@@ -11,6 +11,7 @@ import { testUrls } from '../../../test/support.js';
 import { createTestTenant } from '../../../test/tenants.js';
 import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
 import {
+  addTextSource,
   checkTelegramWebhooks,
   connectTelegramBot,
   findStuckWork,
@@ -62,7 +63,12 @@ const stuckNow = async () => {
   const work = await findStuckWork({ pool, db: h.db }, { waitSeconds: 0, sendingSeconds: 0 });
   const mine = <T extends { tenantId: string }>(items: T[]) =>
     items.filter((item) => item.tenantId === shop.tenantId);
-  return { events: mine(work.events), aiTurns: mine(work.aiTurns), sends: mine(work.sends) };
+  return {
+    events: mine(work.events),
+    aiTurns: mine(work.aiTurns),
+    sends: mine(work.sends),
+    ingests: mine(work.ingests),
+  };
 };
 
 describe('the reconciler', () => {
@@ -122,6 +128,25 @@ describe('the reconciler', () => {
       tx.select().from(schema.messages).where(eq(schema.messages.id, queuedId)),
     );
     expect(row?.status).toBe('queued');
+  });
+
+  it('finds content that was saved but never read, with its current revision (§7)', async () => {
+    const source = await addTextSource(h.db, shop.tenantId, shop.replyoBotId, {
+      title: 'Hours',
+      text: 'Open 10 to 8.',
+    });
+    expect((await stuckNow()).ingests).toContainEqual({
+      tenantId: shop.tenantId,
+      sourceId: source.id,
+      revision: 0,
+    });
+    await shop.query((tx) =>
+      tx
+        .update(schema.kbSources)
+        .set({ status: 'ready' })
+        .where(eq(schema.kbSources.id, source.id)),
+    );
+    expect((await stuckNow()).ingests.some((i) => i.sourceId === source.id)).toBe(false);
   });
 
   it('leaves recent work alone (the default waits are 2 and 5 minutes)', async () => {

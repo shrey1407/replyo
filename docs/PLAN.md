@@ -1,8 +1,8 @@
 # Replyo — Project Plan
 
 > **Every question, answered.**
-> Plan v1.3 · 24 Nov 2026 · Status: **Phase 1 built (24 Nov 2026) — next: Phase 2, bots and
-> knowledge**
+> Plan v1.3 · 24 Nov 2026 · Status: **Phase 2 in progress — bots and content built; next:
+> answers with sources**
 > v1.1: Telegram is now a second channel, and all live testing happens on Telegram (your
 > addition of 24 Nov 2026 — see the addendum in [BRIEF.md](BRIEF.md)).
 > v1.2: Replyo is open source under the MIT license — a personal project for your resume, with
@@ -446,7 +446,7 @@ owner gives text, Q&A pairs, files or a website link; Replyo cuts them into smal
 each piece into a "meaning fingerprint" (an embedding) and stores it. When someone asks a
 question, Replyo finds the most relevant pieces and the AI answers only from them, showing where
 the answer came from — or says it doesn't know and shares the owner's contact. Until the
-dashboard (Phase 4), bots are created and fed from the command line and a small admin API.
+dashboard (Phase 4), bots are created and fed from the command line (D-055).
 
 **Progress, in three milestones**
 - **Milestone 1 — bots: built 24 Nov 2026.** Accounts have many bots; each has a type, settings
@@ -454,7 +454,14 @@ dashboard (Phase 4), bots are created and fed from the command line and a small 
   holding Phase 1 data, and on your local one). Telegram's notice, help and command menu follow
   the bot's skills, and the AI's prompt is built from the bot. Demo Store is now a customer-care
   bot and Demo Clinic a Q&A bot with health rules.
-- **Milestone 2 — content:** text, Q&A pairs, files and websites turned into searchable pieces.
+- **Milestone 2 — content: built 24 Nov 2026.** Text, Q&A pairs, files (PDF, Word, CSV, text,
+  Markdown) and websites become searchable pieces, each with an embedding and a keyword index.
+  `pnpm replyo content:…` adds them and waits for the result; checked on the full Docker stack
+  with real files and a real website. Also built: a safe website fetcher (private addresses,
+  redirects, DNS rebinding, compressed bombs), re-syncs that cost nothing when nothing changed,
+  and a revision per source so a change made during a read is never lost (D-056).
+  *As built:* files are kept in Postgres until Phase 7 (D-054), and there's no admin API — the
+  command line calls the core functions directly (D-055).
 - **Milestone 3 — answers:** search, the new AI turn with sources, the gap list, the budget and
   the test-question set.
 
@@ -472,7 +479,8 @@ dashboard (Phase 4), bots are created and fed from the command line and a small 
   the owner's contact. Telegram's Agree step stays for every type (D-037).
 - **Content:** paste text, Q&A pairs, files (PDF, DOCX, TXT, CSV) and a website link (an
   SSRF-safe crawler); files stored in S3, with a local S3 chosen for Docker; an admin API and
-  CLI until the dashboard.
+  CLI until the dashboard. *(As built: files in Postgres until Phase 7, D-054; a CLI and no
+  admin API, D-055.)*
 - **`ingest` worker:** extract text → cut into chunks → skip duplicates → embed → swap old
   content for new in one step; clear error messages; per-account limits.
 - **Hybrid search** (meaning + keywords) scoped to the bot; Q&A pairs boosted; a confidence
@@ -503,7 +511,7 @@ when handoff is off · budget guard · the Phase 1 data migrates with every chan
 
 **Interview takeaway:** RAG, embeddings, hybrid search, grounding and citations, prompt
 injection, SSRF, migrating a live data model without breaking anything.
-**Decisions:** D-012 – D-014, D-028, D-050, D-051.
+**Decisions:** D-012 – D-014, D-028, D-050, D-051, D-054 – D-056.
 
 ### Phase 3 — Developer kit and web
 

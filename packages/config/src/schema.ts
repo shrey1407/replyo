@@ -168,6 +168,11 @@ export const llmSection = z.object({
   /** Includes a reasoning model's hidden reasoning tokens. */
   LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(200).max(32_000).default(2_000),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
+  /**
+   * Turns a bot's content into vectors for meaning search. It must give 1,536 numbers (the
+   * database column's size); text-embedding-3-small does, and -large can be asked to.
+   */
+  EMBEDDING_MODEL: required().default('text-embedding-3-small'),
   /** The pause that turns a burst of messages into one reply (D-007): 0–10 s. */
   AI_REPLY_DEBOUNCE_MS: z.coerce.number().int().min(0).max(10_000).default(2_500),
 });
@@ -182,8 +187,10 @@ export const migrateRoleUrlsSection = z.object({
   DATABASE_OPS_URL: optional(postgresUrl()),
 });
 
-/** Seeding and connecting bots need these; plain `migrate` doesn't. */
+/** Seeding, connecting bots and managing content need these; plain `migrate` doesn't. */
 export const migrateExtrasSection = z.object({
+  /** Queues the reading of content added from the command line; without it, the reconciler does. */
+  REDIS_URL: optional(redisUrl()),
   ENCRYPTION_KEYS: optional(encryptionKeys),
   PRIVACY_POLICY_URL: optional(httpUrl()),
   APP_BASE_URL: optional(httpUrl()),

@@ -1,5 +1,5 @@
 import { LlmError, type LlmErrorKind } from './errors.js';
-import type { LlmProvider, LlmRequest, LlmResult } from './types.js';
+import type { EmbedRequest, EmbedResult, LlmProvider, LlmRequest, LlmResult } from './types.js';
 
 /**
  * A stand-in LLM for tests and for running Replyo without an API key. Deterministic, free,
@@ -34,6 +34,42 @@ export function defaultMockReply(request: LlmRequest): Record<string, unknown> {
   return { reply, no_reply: false, needs_human: false };
 }
 
+/** FNV-1a: a small, stable 32-bit hash. */
+function fnv1a(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * A free, deterministic stand-in for an embedding model ("feature hashing"): each word, and
+ * each pair of neighbouring words, adds ±1 to a few dimensions. Texts that share words point
+ * the same way, so search behaves sensibly in tests and keyless demos — by words, not meaning.
+ */
+export function mockEmbedding(text: string, dimensions: number): number[] {
+  const vector = new Array<number>(dimensions).fill(0);
+  const words = (
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
+  const features = [...words, ...words.slice(1).map((w, i) => `${words[i]} ${w}`)];
+  for (const feature of features) {
+    const hash = fnv1a(feature);
+    vector[hash % dimensions]! += (hash & 0x80000000) === 0 ? 1 : -1;
+  }
+  const norm = Math.hypot(...vector);
+  if (norm === 0) {
+    vector[0] = 1;
+    return vector;
+  }
+  return vector.map((v) => v / norm);
+}
+
 export class MockLlmProvider implements LlmProvider {
   readonly name = 'mock';
   /** Every request received, for assertions (tests check what reached "the LLM"). */
@@ -45,6 +81,21 @@ export class MockLlmProvider implements LlmProvider {
   /** The next `times` calls fail with this kind of error. */
   failNext(kind: LlmErrorKind, times = 1): void {
     for (let i = 0; i < times; i += 1) this.failures.push(kind);
+  }
+
+  /** Every embedding request, for assertions. */
+  readonly embedRequests: EmbedRequest[] = [];
+
+  embed(request: EmbedRequest): Promise<EmbedResult> {
+    this.embedRequests.push(request);
+    const failure = this.failures.shift();
+    if (failure) return Promise.reject(new LlmError(failure, `mock LLM failure: ${failure}`));
+    return Promise.resolve({
+      vectors: request.input.map((text) => mockEmbedding(text, request.dimensions)),
+      model: `mock/${request.model}`,
+      latencyMs: 0,
+      usage: { inputTokens: request.input.reduce((n, t) => n + Math.ceil(t.length / 4), 0) },
+    });
   }
 
   async complete(request: LlmRequest): Promise<LlmResult> {

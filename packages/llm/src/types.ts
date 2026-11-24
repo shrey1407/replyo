@@ -45,9 +45,27 @@ export interface LlmResult {
   latencyMs: number;
 }
 
+export interface EmbedRequest {
+  model: string;
+  /** Texts to embed, in order; the result keeps the same order. */
+  input: string[];
+  /** The vector size (D-014: 1536). */
+  dimensions: number;
+  timeoutMs: number;
+}
+
+export interface EmbedResult {
+  vectors: number[][];
+  usage: { inputTokens: number };
+  model: string;
+  latencyMs: number;
+}
+
 export interface LlmProvider {
   readonly name: string;
   complete(request: LlmRequest): Promise<LlmResult>;
+  /** Meaning vectors (embeddings) for search (D-014). */
+  embed(request: EmbedRequest): Promise<EmbedResult>;
 }
 
 export const NO_USAGE: LlmUsage = {

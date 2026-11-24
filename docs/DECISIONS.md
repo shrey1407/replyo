@@ -1150,3 +1150,61 @@ D-030.*
 - **Say it like this:** "We reordered so every phase ships something usable, and built the SDK
   before the dashboard, so the dashboard is built on it."
 
+
+### D-054 · Uploaded files live in Postgres until Phase 7, then S3
+**Phase 2 · Accepted** · *24 Nov 2026, milestone 2.*
+
+- **Problem:** A file must be kept after it's read, so it can be read again later (a better
+  parser, a new embedding model). The plan said S3, with a local S3 in Docker — but MinIO's
+  community images are no longer published (see Phase 0), and any other local S3 is one more
+  service to run.
+- **Options:** (a) another local S3 stand-in; (b) a `blobs` table in Postgres for now, S3 in
+  Phase 7; (c) keep nothing: read each file once and throw it away.
+- **Decision:** (b). A blob belongs to one account, is stored once per account however often
+  it's uploaded (SHA-256, EC-E13), is at most 20 MB, and sits under RLS like every table. A
+  source points at its blob; removing the last source that uses it deletes it.
+- **Why:** nothing new to run; files get the same isolation and backups as the rest of the data;
+  only two places touch file bytes (saving a file source, reading it in the ingest worker), so
+  moving to S3 changes those two.
+- **Trade-off:** files make the database and its backups bigger. Fine for a demo's handful of
+  files, not for many accounts — hence S3 in Phase 7.
+- **Say it like this:** "Files sit in Postgres for now, deduplicated and under the same row-level
+  security; moving them to S3 is a storage swap in two places, not a redesign."
+
+### D-055 · A command line instead of an admin API until the dashboard
+**Phase 2 · Accepted** · *24 Nov 2026, milestone 2.*
+
+- **Problem:** Until the dashboard (Phase 4), bots must be created, set up and taught their
+  content some other way. The plan said "an admin API and CLI".
+- **Options:** (a) an admin HTTP API guarded by one master key, plus a CLI that calls it; (b) a
+  CLI that runs the same core functions itself, in a one-off container that already has the
+  database settings.
+- **Decision:** (b): `pnpm replyo <command>` runs `docker compose run migrate <command>`
+  (`apps/migrate/src/manage.ts`); files go in on stdin. The real APIs arrive with their users
+  and real sign-in: the chat API in Phase 3, the builder's API in Phase 4.
+- **Why:** an admin API would be a powerful endpoint across every account, behind one shared
+  key — something to design, secure, test and later delete. The CLI adds nothing to attack:
+  whoever can run containers on the machine already owns the database.
+- **Trade-off:** it works only where the stack runs (your laptop); nothing remote can add content
+  before Phase 4.
+- **Say it like this:** "I skipped a throwaway admin API with a master key: the CLI calls the
+  same core functions locally, and the real APIs come with real authentication."
+
+### D-056 · Every change to a source gets its own read, and an older read gives way
+**Phase 2 · Accepted** · *24 Nov 2026, milestone 2.*
+
+- **Problem:** Reading a source takes seconds to minutes. If the owner adds a Q&A pair while it's
+  being read, the read finishes with the old pairs and marks the source "ready": the new pair is
+  silently lost. Job IDs make it worse — a second job for the same source is dropped while the
+  first one still exists.
+- **Options:** (a) lock the source for the whole read (the owner's edits wait); (b) a revision
+  number: every change raises it and queues a job named after it, and a read only writes if the
+  revision is still the one it started from; (c) always read twice "just in case" (double cost).
+- **Decision:** (b). `kb_sources.revision`; job ID `ingest_<source>_<revision>`; every write at
+  the end of a read checks the revision. A read that lost the race ends as `superseded`, and
+  what it spent on embeddings is still recorded (`llm_runs.outcome = 'discarded'`).
+- **Why:** owners never wait, no change is lost, and a slow old read can never overwrite a newer
+  one.
+- **Trade-off:** a superseded read's embeddings are wasted — a fraction of a cent per source.
+- **Say it like this:** "Ingestion uses optimistic concurrency: a revision per source, one job
+  per revision, and compare-before-write, so a slow old read can't clobber a newer one."
