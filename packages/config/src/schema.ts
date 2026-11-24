@@ -163,6 +163,8 @@ export const llmSection = z.object({
   LLM_API_KEY: optional(required()),
   LLM_BASE_URL: httpUrl().default('https://api.openai.com/v1'),
   LLM_MODEL_ANSWER: required().default('gpt-5-mini'),
+  /** The small, cheap model that rewrites each question for search (D-012). */
+  LLM_MODEL_UNDERSTAND: required().default('gpt-5-nano'),
   /** For reasoning models only; leave empty for models that reject it. */
   LLM_REASONING_EFFORT: optional(z.enum(['none', 'minimal', 'low', 'medium', 'high'])),
   /** Includes a reasoning model's hidden reasoning tokens. */
@@ -175,6 +177,14 @@ export const llmSection = z.object({
   EMBEDDING_MODEL: required().default('text-embedding-3-small'),
   /** The pause that turns a burst of messages into one reply (D-007): 0–10 s. */
   AI_REPLY_DEBOUNCE_MS: z.coerce.number().int().min(0).max(10_000).default(2_500),
+});
+
+/**
+ * The AI for one-off commands (`pnpm replyo ask`). Optional: plain `migrate` runs without it,
+ * including in production, where the mock isn't allowed.
+ */
+export const migrateLlmSection = llmSection.extend({
+  LLM_PROVIDER: optional(z.enum(['openai', 'mock'])),
 });
 
 export const workerSection = z.object({

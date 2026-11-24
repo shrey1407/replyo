@@ -10,9 +10,28 @@ export {
 } from './ai/turn.js';
 export { redactSensitive, REDACTED } from './ai/redact.js';
 export {
+  composeAnswer,
+  keepAllowedLinks,
+  type AnswerDependencies,
+  type AnswerInput,
+  type AnswerOutcome,
+  type AnswerSource,
+  type ModelCall,
+} from './ai/answer.js';
+export {
+  REPLY_OUTPUT,
+  systemPrompt,
+  UNDERSTAND_OUTPUT,
+  type BotProfile,
+  type ReferencePiece,
+  type ReplyDecision,
+  type Understanding,
+} from './ai/prompt.js';
+export {
   assertChannelAllowed,
   BOT_TEMPLATES,
   BotError,
+  botProfile,
   createBot,
   CreateBotInput,
   getBot,
@@ -124,3 +143,27 @@ export {
   SourceError,
   type Source,
 } from './knowledge/sources.js';
+export {
+  findStaleEmbeddings,
+  keywordQuery,
+  SEARCH,
+  searchConfidence,
+  searchKnowledge,
+  type SearchHit,
+  type SearchQuery,
+} from './knowledge/search.js';
+export {
+  addDemoContent,
+  DEMO_CONTENT,
+  seedDemoContent,
+  type DemoBot,
+  type DemoContent,
+} from './knowledge/demo-content.js';
+export {
+  answerGap,
+  closeGap,
+  GAP_MERGE_SIMILARITY,
+  listGaps,
+  recordGap,
+  type KnowledgeGap,
+} from './knowledge/gaps.js';

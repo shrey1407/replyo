@@ -119,7 +119,7 @@
 | EC-D12 | Reply too long | Asked to be brief; hard split at 4,096 characters, max 2 messages | 1 | Auto |
 | EC-D13 | Model writes Markdown (`**bold**`, headings, `[link](url)`) | Converted to the channel's format (WhatsApp syntax or Telegram HTML) | 1 | Auto |
 | EC-D14 | "Are you a bot?" | Honest: it's the business's AI assistant; offers a human | 1 | Eval |
-| EC-D15 | The business's daily AI budget is used up | AI pauses for that business; chats go to the inbox; owner alerted | 2 | Auto |
+| EC-D15 | The business's daily AI budget is used up | AI pauses for that bot until midnight in the account's time zone (conversation costs only; reading content doesn't count, D-057); a polite message — with the owner's contact on bots without a person; logged. Inbox and owner alerts in Phases 5–6 | 2/6 | Auto |
 | EC-D16 | Hinglish question, English knowledge base | Rewritten into an English search query first | 2 | Eval |
 | EC-D17 | "insaan se baat karao" / "talk to an agent" | Understood in any language: bots with handoff pass the chat to a person; other bots share the owner's contact (EC-Q03) | 2/5 | Eval |
 | EC-D18 | Same question asked 3 times (the AI isn't helping) | Handoff | 5 | Auto |

@@ -8,6 +8,7 @@ import {
   identitySection,
   llmSection,
   metaSection,
+  migrateLlmSection,
   migrateExtrasSection,
   migrateRoleUrlsSection,
   migratorSection,
@@ -77,7 +78,8 @@ const migrateSchema = withEnvironmentRules(
     .extend(telegramSection.shape)
     .extend(metaSection.shape)
     .extend(devBotsSection.shape)
-    .extend(migrateExtrasSection.shape),
+    .extend(migrateExtrasSection.shape)
+    .extend(migrateLlmSection.shape),
 );
 
 const mockChannelsSchema = withEnvironmentRules(baseSection.extend(mockChannelsSection.shape));

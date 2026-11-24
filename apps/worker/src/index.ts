@@ -85,6 +85,7 @@ const core = {
   llm,
   ai: {
     model: config.LLM_MODEL_ANSWER,
+    understandModel: config.LLM_MODEL_UNDERSTAND,
     reasoningEffort: config.LLM_REASONING_EFFORT,
     maxOutputTokens: config.LLM_MAX_OUTPUT_TOKENS,
     timeoutMs: config.LLM_TIMEOUT_MS,

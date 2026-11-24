@@ -133,6 +133,9 @@ importers:
       '@replyo/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@replyo/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@replyo/observability':
         specifier: workspace:*
         version: link:../../packages/observability

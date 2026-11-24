@@ -1,8 +1,8 @@
 # Replyo — Project Plan
 
 > **Every question, answered.**
-> Plan v1.3 · 24 Nov 2026 · Status: **Phase 2 in progress — bots and content built; next:
-> answers with sources**
+> Plan v1.3 · 24 Nov 2026 · Status: **Phase 2 built (24 Nov 2026), waiting for its real-AI eval
+> run — next: Phase 3, developer kit and web**
 > v1.1: Telegram is now a second channel, and all live testing happens on Telegram (your
 > addition of 24 Nov 2026 — see the addendum in [BRIEF.md](BRIEF.md)).
 > v1.2: Replyo is open source under the MIT license — a personal project for your resume, with
@@ -462,8 +462,15 @@ dashboard (Phase 4), bots are created and fed from the command line (D-055).
   and a revision per source so a change made during a read is never lost (D-056).
   *As built:* files are kept in Postgres until Phase 7 (D-054), and there's no admin API — the
   command line calls the core functions directly (D-055).
-- **Milestone 3 — answers:** search, the new AI turn with sources, the gap list, the budget and
-  the test-question set.
+- **Milestone 3 — answers: built 24 Nov 2026.** Bots answer from their content: the
+  understand step rewrites each question for search, hybrid search finds the pieces, and the
+  answer says which ones it used. Questions it can't answer go on a gap list, where the owner
+  turns them into Q&A pairs. A per-bot daily budget, a link allowlist, re-embedding after a
+  model change, demo content for both demo bots, `pnpm replyo ask`, and the eval set
+  (`pnpm eval`, 163 questions). The mock AI now answers from what search finds, so keyless
+  demos show retrieval working. *Still to do:* the eval run with a real key (the mock scores
+  about 50%, as expected; search finds the needed fact for about 87% of answerable questions
+  even with the mock's word-hashing vectors).
 
 **We build**
 - **Bots (D-051):**
@@ -501,17 +508,18 @@ answer isn't in the content · Telegram consent still required for every type ·
 when handoff is off · budget guard · the Phase 1 data migrates with every channel still working.
 
 **Done when**
-- [ ] One account runs two bots of different types on two Telegram bots, each answering only
-      from its own content.
+- [x] One account runs two bots of different types on two Telegram bots, each answering only
+      from its own content. *(Tests: two bots in one account never see each other's content;
+      on your phone, Demo Store and Demo Clinic each answer from their own.)*
 - [ ] Eval pass rate ≥ 90%, and 100% on injection, "never invent" and "not in the content"
-      cases.
-- [ ] Unanswerable questions → "I don't know" plus the owner's contact (or a person, when the
+      cases. *(The harness is built; this needs one run with a real key: `pnpm eval`.)*
+- [x] Unanswerable questions → "I don't know" plus the owner's contact (or a person, when the
       bot has handoff), and they appear in the gap list.
-- [ ] Bad files fail with clear, human-readable reasons.
+- [x] Bad files fail with clear, human-readable reasons.
 
 **Interview takeaway:** RAG, embeddings, hybrid search, grounding and citations, prompt
 injection, SSRF, migrating a live data model without breaking anything.
-**Decisions:** D-012 – D-014, D-028, D-050, D-051, D-054 – D-056.
+**Decisions:** D-012 – D-014, D-028, D-050, D-051, D-054 – D-057.
 
 ### Phase 3 — Developer kit and web
 

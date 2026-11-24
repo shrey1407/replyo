@@ -24,6 +24,17 @@ x-telegram-env: &telegram-env
   # WhatsApp is always the fake locally (D-034): Meta's API needs a verified business.
   META_GRAPH_BASE_URL: ${META_GRAPH_BASE_URL:-http://mock-channels:4010/graph}
 
+# The AI: a free mock unless .env says otherwise (README: "Real AI replies"). The worker answers
+# with it; migrate uses it for `pnpm replyo ask`.
+x-llm-env: &llm-env
+  LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+  LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-gpt-5-mini}
+  LLM_MODEL_UNDERSTAND: ${LLM_MODEL_UNDERSTAND:-gpt-5-nano}
+  LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-minimal}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+
 services:
   postgres:
     image: pgvector/pgvector:0.8.1-pg17
@@ -105,7 +116,7 @@ services:
       DATABASE_MIGRATOR_URL: postgres://replyo_migrator:${REPLYO_MIGRATOR_DB_PASSWORD:-migrator_dev_only}@postgres:5432/replyo
       DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
       DATABASE_OPS_URL: postgres://replyo_ops:${REPLYO_OPS_DB_PASSWORD:-ops_role_dev_only}@postgres:5432/replyo
-      <<: [*secrets-env, *telegram-env]
+      <<: [*secrets-env, *telegram-env, *llm-env]
       # Where the fake WhatsApp delivers webhooks: the api, inside this network.
       APP_BASE_URL: http://api:3000
       # Your own dev bots, from .env. Only this one-off container ever sees the raw tokens.
@@ -169,15 +180,8 @@ services:
       REDIS_URL: redis://redis:6379
       SENTRY_DSN: ${SENTRY_DSN:-}
       WORKER_HEALTH_PORT: '3001'
-      <<: [*secrets-env, *telegram-env]
       IDENTITY_HASH_PEPPER: ${IDENTITY_HASH_PEPPER:-replyo-dev-only-pepper-do-not-use-in-production}
-      # The AI: a free mock unless .env says otherwise (README: "Real AI replies").
-      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
-      LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-gpt-5-mini}
-      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-minimal}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      <<: [*secrets-env, *telegram-env, *llm-env]
       AI_REPLY_DEBOUNCE_MS: ${AI_REPLY_DEBOUNCE_MS:-2500}
     depends_on:
       migrate:

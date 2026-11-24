@@ -6,6 +6,7 @@ import {
   connectTelegramBot,
   connectWhatsAppNumber,
   resolveBotHandle,
+  seedDemoContent,
   SourceError,
   TelegramConnectError,
   WhatsAppConnectError,
@@ -24,11 +25,19 @@ import {
   loadMigrations,
   migrate,
   requiredSchemaVersion,
+  schema,
   seedDemoData,
   type Db,
 } from '@replyo/db';
+import { createOpenAiProvider, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
 import { createLogger } from '@replyo/observability';
-import { isManageCommand, MANAGE_COMMANDS, runManageCommand, UsageError } from './manage.js';
+import {
+  isManageCommand,
+  MANAGE_COMMANDS,
+  queueReads,
+  runManageCommand,
+  UsageError,
+} from './manage.js';
 
 /**
  * Database and setup CLI (D-041):
@@ -146,6 +155,12 @@ async function runSeed(): Promise<void> {
   await withAppDb(async (db) => {
     await seedDemoData(db);
     logger.info({ tenants: DEMO_TENANTS.map((t) => `${t.name} (${t.id})`) }, 'demo data ready');
+    // Something for the demo bots to answer from; the worker reads it once it starts.
+    const content = await seedDemoContent(db);
+    if (content.length > 0) {
+      const queued = await queueReads(config.REDIS_URL, content);
+      logger.info({ sources: content.length, queued }, 'demo content added');
+    }
     await seedFakeWhatsApp(db);
 
     const real = config.DEV_TELEGRAM_BOT_TOKENS;
@@ -356,6 +371,31 @@ try {
           withAppDb,
           redisUrl: config.REDIS_URL,
           out: (line) => void process.stdout.write(`${line}\n`),
+          // The same AI the worker uses (docker-compose.yml shares the settings).
+          answerDependencies: (db) => ({
+            db,
+            llm:
+              config.LLM_PROVIDER === 'openai'
+                ? withCircuitBreaker(
+                    createOpenAiProvider({
+                      apiKey: config.LLM_API_KEY!,
+                      baseUrl: config.LLM_BASE_URL,
+                    }),
+                  )
+                : new MockLlmProvider(),
+            ai: {
+              model: config.LLM_MODEL_ANSWER,
+              understandModel: config.LLM_MODEL_UNDERSTAND,
+              reasoningEffort: config.LLM_REASONING_EFFORT,
+              maxOutputTokens: config.LLM_MAX_OUTPUT_TOKENS,
+              timeoutMs: config.LLM_TIMEOUT_MS,
+            },
+            embedding: {
+              model: config.EMBEDDING_MODEL,
+              dimensions: schema.EMBEDDING_DIMENSIONS,
+              timeoutMs: config.LLM_TIMEOUT_MS,
+            },
+          }),
         });
       }
   }

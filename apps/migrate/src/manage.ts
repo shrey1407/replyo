@@ -5,19 +5,27 @@ import {
   addFileSource,
   addTextSource,
   addWebsiteSource,
+  answerGap,
+  botProfile,
+  closeGap,
+  composeAnswer,
   createBot,
   FILE_LIMITS,
+  getBot,
   listBots,
+  listGaps,
   listSources,
+  redactSensitive,
   removeSource,
   resolveBotHandle,
   resyncSource,
   SOURCE_LIMITS,
   updateBot,
+  type AnswerDependencies,
   type BotTemplate,
   type Source,
 } from '@replyo/core';
-import { DEMO_TENANTS, type Db } from '@replyo/db';
+import { DEMO_TENANTS, withTenant, type Db } from '@replyo/db';
 import { createProducerConnection, createQueues, enqueueIngest } from '@replyo/queue';
 
 /**
@@ -37,6 +45,10 @@ import { createProducerConnection, createQueues, enqueueIngest } from '@replyo/q
  *   content:faq <handle> --question <q> --answer <a>
  *   content:resync <handle> <source-id>
  *   content:remove <handle> <source-id>
+ *   ask <handle> <question>                      try a question: what search found, the answer
+ *   gaps <handle>                                questions the bot couldn't answer, most asked first
+ *   gaps:answer <handle> <gap-id> --answer <a>   turns one into a Q&A pair, and closes it
+ *   gaps:dismiss <handle> <gap-id>
  *
  * Adding content saves it and queues its reading; the command then waits for the result
  * (--no-wait to skip). Without Redis, the reconciler reads it within about two minutes.
@@ -53,6 +65,10 @@ export const MANAGE_COMMANDS = [
   'content:faq',
   'content:resync',
   'content:remove',
+  'ask',
+  'gaps',
+  'gaps:answer',
+  'gaps:dismiss',
 ] as const;
 export type ManageCommand = (typeof MANAGE_COMMANDS)[number];
 
@@ -73,6 +89,8 @@ export interface ManageContext {
   out(line: string): void;
   /** Reads stdin; tests pass their own. */
   stdin?: () => Promise<Buffer>;
+  /** The AI, for `ask`; made only when needed. */
+  answerDependencies?: (db: Db) => AnswerDependencies;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -108,10 +126,13 @@ async function botByHandle(pool: pg.Pool, handle: string | undefined) {
   return bot;
 }
 
-/** Queues the source's reading. False when Redis isn't reachable: the reconciler will. */
-async function queueRead(ctx: ManageContext, source: Source): Promise<boolean> {
-  if (!ctx.redisUrl) return false;
-  const redis = createProducerConnection(ctx.redisUrl);
+/** Queues the sources' reading. False when Redis isn't reachable: the reconciler will. */
+export async function queueReads(
+  redisUrl: string | undefined,
+  sources: Source[],
+): Promise<boolean> {
+  if (!redisUrl || sources.length === 0) return false;
+  const redis = createProducerConnection(redisUrl);
   redis.on('error', () => {});
   try {
     await new Promise<void>((resolve, reject) => {
@@ -120,11 +141,13 @@ async function queueRead(ctx: ManageContext, source: Source): Promise<boolean> {
     });
     const queues = createQueues(redis);
     try {
-      await enqueueIngest(queues, {
-        tenantId: source.tenantId,
-        sourceId: source.id,
-        revision: source.revision,
-      });
+      for (const source of sources) {
+        await enqueueIngest(queues, {
+          tenantId: source.tenantId,
+          sourceId: source.id,
+          revision: source.revision,
+        });
+      }
     } finally {
       await queues.close();
     }
@@ -156,7 +179,7 @@ async function afterSave(
   source: Source,
   options: { wait: boolean; verb?: string },
 ): Promise<void> {
-  const queued = await queueRead(ctx, source);
+  const queued = await queueReads(ctx.redisUrl, [source]);
   ctx.out(`${options.verb ?? 'Saved'} "${source.title}" (${source.kind}, ${source.id}).`);
   if (!queued) ctx.out('The worker will read it within about two minutes.');
   if (!options.wait) return;
@@ -408,6 +431,104 @@ export async function runManageCommand(
         }
         const source = await resyncSource(db, bot.tenantId, owned.id);
         await afterSave(ctx, db, source, { ...values, verb: 'Reading again' });
+      });
+      return;
+    }
+
+    case 'ask': {
+      const { positionals } = parseArgs({ args: argv, allowPositionals: true });
+      const [handle, ...words] = positionals;
+      const question = words.join(' ').trim();
+      if (!question) throw new UsageError('usage: ask <handle> "<question>"');
+      if (!ctx.answerDependencies) throw new UsageError('ask needs the AI settings.');
+      await ctx.withAppDb(async (db, pool) => {
+        const target = await botByHandle(pool, handle);
+        const bot = await withTenant(db, target.tenantId, (tx) => getBot(tx, target.botId));
+        const sources = await listSources(db, target.tenantId, target.botId);
+        const outcome = await composeAnswer(ctx.answerDependencies!(db), {
+          tenantId: target.tenantId,
+          botId: target.botId,
+          bot: botProfile(bot!),
+          channel: 'web',
+          history: [],
+          latest: [{ from: 'customer', kind: 'text', text: redactSensitive(question) }],
+          hasContent: sources.some((s) => s.status === 'ready'),
+        });
+        const u = outcome.understanding;
+        if (u) ctx.out(`Understood: "${u.search_query_en}" (${u.intent}, ${u.language})`);
+        if (outcome.hits.length > 0) {
+          ctx.out('Found:');
+          outcome.hits.forEach((hit, i) => {
+            const similarity = hit.similarity === null ? ' -  ' : hit.similarity.toFixed(2);
+            ctx.out(`  K${i + 1}  ${similarity}  ${hit.titlePath}`);
+          });
+        }
+        const d = outcome.decision;
+        if (!d) {
+          process.exitCode = 1;
+          return ctx.out(`The AI failed: ${outcome.failure?.kind ?? 'unknown'}`);
+        }
+        if (d.needs_human)
+          return ctx.out('Answer: (hands the chat to a person, or shares the contact)');
+        if (d.no_reply) return ctx.out('Answer: (no reply needed)');
+        ctx.out(`Answer: ${outcome.reply}`);
+        if (outcome.sources.length > 0) {
+          ctx.out(`Sources: ${outcome.sources.map((s) => s.title).join(', ')}`);
+        }
+        if (d.not_sure) ctx.out('Not sure: in a chat, this question goes on the gap list.');
+      });
+      return;
+    }
+
+    case 'gaps': {
+      const { positionals } = parseArgs({ args: argv, allowPositionals: true });
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const gaps = await listGaps(db, bot.tenantId, bot.botId);
+        if (gaps.length === 0)
+          return ctx.out('No open questions: the bot could answer everything.');
+        ctx.out(
+          table(
+            ['ID', 'ASKED', 'LAST ASKED', 'QUESTION'],
+            gaps.map((g) => [
+              g.id,
+              String(g.timesAsked),
+              g.lastAskedAt.toISOString().slice(0, 10),
+              g.question,
+            ]),
+          ),
+        );
+      });
+      return;
+    }
+
+    case 'gaps:answer':
+    case 'gaps:dismiss': {
+      const { values, positionals } = parseArgs({
+        args: argv,
+        allowPositionals: true,
+        options: { answer: { type: 'string' }, wait },
+        allowNegative: true,
+      });
+      if (!positionals[1] || (command === 'gaps:answer' && !values.answer)) {
+        throw new UsageError(
+          command === 'gaps:answer'
+            ? 'usage: gaps:answer <handle> <gap-id> --answer "<answer>"'
+            : 'usage: gaps:dismiss <handle> <gap-id>',
+        );
+      }
+      await ctx.withAppDb(async (db, pool) => {
+        const bot = await botByHandle(pool, positionals[0]);
+        const gap = (await listGaps(db, bot.tenantId, bot.botId, 1_000)).find(
+          (g) => g.id === positionals[1],
+        );
+        if (!gap) throw new UsageError(`${positionals[0]} has no open question ${positionals[1]}.`);
+        if (command === 'gaps:dismiss') {
+          await closeGap(db, bot.tenantId, gap.id, 'dismissed');
+          return ctx.out('Dismissed.');
+        }
+        const source = await answerGap(db, bot.tenantId, gap.id, values.answer!);
+        await afterSave(ctx, db, source, { ...values, verb: 'Answered, as a Q&A pair in' });
       });
       return;
     }

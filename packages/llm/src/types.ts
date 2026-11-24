@@ -66,6 +66,11 @@ export interface LlmProvider {
   complete(request: LlmRequest): Promise<LlmResult>;
   /** Meaning vectors (embeddings) for search (D-014). */
   embed(request: EmbedRequest): Promise<EmbedResult>;
+  /**
+   * The name stored with this provider's vectors for `model`. Vectors under different names
+   * can't be compared, so search and re-embedding go by it (D-014).
+   */
+  embeddingModelId(model: string): string;
 }
 
 export const NO_USAGE: LlmUsage = {

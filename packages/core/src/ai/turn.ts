@@ -1,13 +1,6 @@
 import { telegram } from '@replyo/channels';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
-import {
-  costMicroUsd,
-  LlmError,
-  NO_USAGE,
-  type LlmProvider,
-  type LlmUsage,
-  type ReasoningEffort,
-} from '@replyo/llm';
+import { costMicroUsd } from '@replyo/llm';
 import {
   and,
   asc,
@@ -16,49 +9,44 @@ import {
   eq,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   notInArray,
   or,
   sql,
 } from 'drizzle-orm';
+import { botProfile } from '../bots.js';
 import { hasConsent } from '../consent.js';
+import { recordGap } from '../knowledge/gaps.js';
 import { queueReply } from '../outbound/queue.js';
 import * as texts from '../texts.js';
 import {
-  conversationTurns,
-  REPLY_OUTPUT,
-  ReplyDecision,
-  systemPrompt,
-  type BotProfile,
-  type ChannelType,
-  type PromptMessage,
-} from './prompt.js';
+  composeAnswer,
+  type AnswerDependencies,
+  type AnswerOutcome,
+  type ModelCall,
+} from './answer.js';
+import type { BotProfile, ChannelType, PromptMessage } from './prompt.js';
 import { redactSensitive } from './redact.js';
 import { startTyping, type TypingDependencies } from './typing.js';
 
-const { bots, channels, contacts, conversations, llmRuns, messages } = schema;
+export type { AiSettings } from './answer.js';
+
+const { bots, channels, contacts, conversations, kbChunks, llmRuns, messages, tenants } = schema;
 
 /**
  * One AI turn per conversation (ARCHITECTURE §4.3 and §6, D-007):
  * 1. Debounce: a job only runs if its message is still the newest unanswered one.
  * 2. Lease: the conversation row says who is answering; a dead worker's lease expires.
  * 3. Gate: AI mode, not opted out or blocked, consent on Telegram, under the reply caps.
- * 4. The model call happens outside any transaction, with "typing…" showing.
+ * 4. The answer (understand → search → answer, answer.ts) happens outside any transaction,
+ *    with "typing…" showing — unless the bot is over its daily AI budget.
  * 5. Check before send: a newer message, a human takeover or a lost lease discards the draft.
  */
 
-export interface AiSettings {
-  model: string;
-  reasoningEffort?: ReasoningEffort;
-  maxOutputTokens: number;
-  timeoutMs: number;
-}
-
-export interface AiTurnDependencies extends TypingDependencies {
+export interface AiTurnDependencies extends TypingDependencies, AnswerDependencies {
   db: Db;
-  llm: LlmProvider;
-  ai: AiSettings;
   logger: { warn(obj: object, msg?: string): void };
 }
 
@@ -129,6 +117,10 @@ interface Prepared {
   lang: texts.Lang;
   botId: string;
   bot: BotProfile;
+  /** Whether the bot has content to search. */
+  hasContent: boolean;
+  /** Today's conversation costs reached the bot's daily budget (ARCHITECTURE §12). */
+  overBudget: boolean;
 }
 
 type Preparation = { kind: 'ready'; prepared: Prepared } | { kind: 'done'; result: AiTurnResult };
@@ -196,10 +188,11 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   if (!leased) throw new AiTurnBusyError();
 
   const [row] = await tx
-    .select({ contact: contacts, channel: channels, bot: bots })
+    .select({ contact: contacts, channel: channels, bot: bots, timezone: tenants.timezone })
     .from(contacts)
     .innerJoin(channels, eq(channels.id, leased.channelId))
     .innerJoin(bots, eq(bots.id, channels.botId))
+    .innerJoin(tenants, eq(tenants.id, bots.tenantId))
     .where(eq(contacts.id, leased.contactId));
   const ids = pending.map((m) => m.id);
   const skip = async (reason: string) => {
@@ -208,7 +201,7 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
     return done('skipped', reason);
   };
   if (!row) return skip('missing');
-  const { contact, channel, bot } = row;
+  const { contact, channel, bot, timezone } = row;
   if (leased.mode !== 'ai') return skip('human_mode');
   // A paused or draft bot keeps saving messages but doesn't answer (EC-Q07).
   if (bot.status !== 'live') return skip('bot_not_live');
@@ -242,6 +235,25 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   ]);
   if ((aiReplies?.n ?? 0) >= AI_REPLIES_PER_HOUR) return skip('reply_cap');
   if ((inbound?.n ?? 0) > INBOUND_PER_MINUTE) return skip('flood');
+
+  // What this bot's conversations cost since midnight in the account's time zone. Reading
+  // content in (embedding sources) doesn't count: owners shouldn't silence their own bot.
+  const [[spent], [content]] = await Promise.all([
+    tx
+      .select({ total: sql<string>`coalesce(sum(${llmRuns.costMicroUsd}), 0)` })
+      .from(llmRuns)
+      .where(
+        and(
+          eq(llmRuns.botId, bot.id),
+          isNotNull(llmRuns.conversationId),
+          gte(
+            llmRuns.createdAt,
+            sql`date_trunc('day', now() AT TIME ZONE ${timezone}) AT TIME ZONE ${timezone}`,
+          ),
+        ),
+      ),
+    tx.select({ id: kbChunks.id }).from(kbChunks).where(eq(kbChunks.botId, bot.id)).limit(1),
+  ]);
 
   // Recent history before this burst, oldest first; only real conversation, only what was sent.
   const firstPending = pending[0]!;
@@ -280,18 +292,9 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
       chatId: leased.externalChatId,
       lang: texts.languageOf(contact.languageCode),
       botId: bot.id,
-      bot: {
-        name: bot.name,
-        template: bot.template,
-        description: bot.description,
-        instructions: bot.instructions,
-        tone: bot.tone,
-        language: bot.language,
-        grounded: bot.grounded,
-        healthTopics: bot.healthTopics,
-        handoff: bot.skills.handoff === true,
-        fallbackContact: bot.fallbackContact,
-      },
+      bot: botProfile(bot),
+      hasContent: content !== undefined,
+      overBudget: Number(spent?.total ?? 0) >= bot.dailyBudgetMicroUsd,
     },
   };
 }
@@ -316,81 +319,74 @@ export async function runAiTurn(
   const lastPayload = p.pending.at(-1)!.payload;
   const threadId = typeof lastPayload.thread_id === 'number' ? lastPayload.thread_id : undefined;
 
-  const record = (
-    tx: TenantTx,
-    outcome: (typeof llmRuns.$inferInsert)['outcome'],
-    extra: { model?: string; usage?: LlmUsage; latencyMs?: number; errorCode?: string },
-  ) => {
-    const usage = extra.usage ?? NO_USAGE;
-    const model = extra.model ?? deps.ai.model;
-    return tx.insert(llmRuns).values({
+  let answer: AnswerOutcome | undefined;
+  if (p.overBudget) {
+    // IDs only: worth a look, and the owner may want a higher budget.
+    deps.logger.warn({ tenant_id: tenantId, bot_id: p.botId }, 'bot is over its daily AI budget');
+  } else {
+    // 4. The answer: outside any transaction, redacted, with "typing…" showing.
+    const stopTyping = await startTyping(deps, {
       tenantId,
-      botId: p.botId,
-      conversationId,
-      purpose: 'reply',
-      provider: deps.llm.name,
-      model,
-      inputTokens: usage.inputTokens,
-      cachedInputTokens: usage.cachedInputTokens,
-      outputTokens: usage.outputTokens,
-      reasoningTokens: usage.reasoningTokens,
-      costMicroUsd: costMicroUsd(model, usage) ?? null,
-      latencyMs: extra.latencyMs ?? 0,
-      outcome,
-      errorCode: extra.errorCode,
+      channelId: p.channelId,
+      chatId: p.chatId,
+      threadId,
+      replyingTo: p.pending.at(-1)!.providerMessageId ?? undefined,
     });
-  };
-
-  // 4. The model call: outside any transaction, redacted, with "typing…" showing.
-  const request = {
-    model: deps.ai.model,
-    reasoningEffort: deps.ai.reasoningEffort,
-    maxOutputTokens: deps.ai.maxOutputTokens,
-    timeoutMs: deps.ai.timeoutMs,
-    output: REPLY_OUTPUT,
-    system: systemPrompt(p.bot, p.channelType),
-    messages: conversationTurns(
-      p.history.map((m) => ({ ...m, text: m.text && redactSensitive(m.text) })),
-      p.pending.map((m) => ({
-        from: 'customer',
-        kind: m.kind,
-        text: m.text && redactSensitive(m.text),
-      })),
-    ),
-  };
-
-  const stopTyping = await startTyping(deps, {
-    tenantId,
-    channelId: p.channelId,
-    chatId: p.chatId,
-    threadId,
-    replyingTo: p.pending.at(-1)!.providerMessageId ?? undefined,
-  });
-  let decision: ReplyDecision | undefined;
-  let failure: LlmError | undefined;
-  let meta: { model?: string; usage?: LlmUsage; latencyMs?: number } = {};
-  try {
-    const result = await deps.llm.complete(request);
-    meta = { model: result.model, usage: result.usage, latencyMs: result.latencyMs };
-    const parsed = ReplyDecision.safeParse(result.json);
-    if (!parsed.success) failure = new LlmError('invalid_output', 'the reply had the wrong shape');
-    else if (!parsed.data.no_reply && !parsed.data.needs_human && !parsed.data.reply.trim()) {
-      failure = new LlmError('invalid_output', 'the reply was empty');
-    } else decision = parsed.data;
-  } catch (err) {
-    failure = err instanceof LlmError ? err : new LlmError('network', 'unexpected LLM failure');
-  } finally {
-    stopTyping();
+    try {
+      answer = await composeAnswer(deps, {
+        tenantId,
+        botId: p.botId,
+        bot: p.bot,
+        channel: p.channelType,
+        history: p.history.map((m) => ({ ...m, text: m.text && redactSensitive(m.text) })),
+        latest: p.pending.map((m) => ({
+          from: 'customer',
+          kind: m.kind,
+          text: m.text && redactSensitive(m.text),
+        })),
+        hasContent: p.hasContent,
+      });
+    } finally {
+      stopTyping();
+    }
   }
+  const llmFailure = answer?.failure;
+  const llmDecision = answer?.decision;
 
-  const llmFailure = failure;
-  const llmDecision = decision;
-  const usage = meta;
+  /** One `llm_runs` row per model call; a failed call says so, the rest share the turn's fate. */
+  const record = (tx: TenantTx, outcome: (typeof llmRuns.$inferInsert)['outcome']) => {
+    const calls: ModelCall[] = answer?.calls ?? [];
+    if (calls.length === 0) return Promise.resolve();
+    return tx.insert(llmRuns).values(
+      calls.map((call) => ({
+        tenantId,
+        botId: p.botId,
+        conversationId,
+        purpose: call.purpose,
+        provider: deps.llm.name,
+        model: call.model,
+        inputTokens: call.usage.inputTokens,
+        cachedInputTokens: call.usage.cachedInputTokens,
+        outputTokens: call.usage.outputTokens,
+        reasoningTokens: call.usage.reasoningTokens,
+        costMicroUsd: costMicroUsd(call.model, call.usage) ?? null,
+        latencyMs: call.latencyMs,
+        outcome: call.errorCode ? ('error' as const) : outcome,
+        errorCode: call.errorCode,
+        ...(call.purpose === 'reply' && answer
+          ? {
+              chunkIds: answer.hits.map((hit) => hit.chunkId),
+              searchConfidence: answer.confidence,
+            }
+          : {}),
+      })),
+    );
+  };
 
   // An outage on a non-final attempt: retry later (the circuit breaker's "open" means don't).
   if (llmFailure?.retryable && llmFailure.kind !== 'circuit_open' && !run.isLastAttempt) {
     await withTenant(deps.db, tenantId, async (tx) => {
-      await record(tx, 'error', { ...usage, errorCode: llmFailure.kind });
+      await record(tx, 'error');
       await releaseLease(tx, conversationId, owner);
     });
     throw new RetryableAiError(llmFailure.kind, llmFailure.retryAfterMs);
@@ -404,7 +400,7 @@ export async function runAiTurn(
       .where(eq(conversations.id, conversationId))
       .for('update');
     const discard = async (reason: string): Promise<AiTurnResult> => {
-      await record(tx, 'discarded', usage);
+      await record(tx, 'discarded');
       await releaseLease(tx, conversationId, owner);
       return { status: 'discarded', reason, sends: [] };
     };
@@ -430,7 +426,12 @@ export async function runAiTurn(
       return discard('human_took_over');
     }
 
-    const reply = (text: string, author: 'ai' | 'system', purpose: 'conversation' | 'command') =>
+    const reply = (
+      text: string,
+      author: 'ai' | 'system',
+      purpose: 'conversation' | 'command',
+      sources?: AnswerOutcome['sources'],
+    ) =>
       queueReply(tx, {
         tenantId,
         conversationId,
@@ -439,18 +440,29 @@ export async function runAiTurn(
         author,
         purpose,
         threadId,
+        ...(sources && sources.length > 0 ? { sources } : {}),
       });
 
     let result: AiTurnResult;
-    if (llmFailure || !llmDecision) {
-      // The provider is down, or its answer was unusable: say so politely (§4.8).
-      await record(tx, 'error', { ...usage, errorCode: llmFailure?.kind ?? 'invalid_output' });
-      const id = await reply(texts.aiUnavailable(p.lang, p.bot.name), 'system', 'conversation');
+    if (!llmDecision) {
+      // Over budget, the provider is down, or its answer was unusable: say so politely (§4.8).
+      await record(tx, 'error');
+      const id = await reply(
+        p.bot.handoff
+          ? texts.aiUnavailable(p.lang, p.bot.name)
+          : texts.aiUnavailableNoHandoff(p.lang, p.bot.name, p.bot.fallbackContact ?? null),
+        'system',
+        'conversation',
+      );
       await settle(tx, pendingIds, 'failed');
-      result = { status: 'fallback', reason: llmFailure?.kind, sends: [id] };
+      result = {
+        status: 'fallback',
+        reason: p.overBudget ? 'over_budget' : (llmFailure?.kind ?? 'invalid_output'),
+        sends: [id],
+      };
     } else if (llmDecision.needs_human && !p.bot.handoff) {
       // No person behind this bot (D-050): say so, and share the owner's contact (EC-Q03).
-      await record(tx, 'replied', usage);
+      await record(tx, 'replied');
       const id = await reply(
         texts.noHandoffText(p.lang, p.bot.name, p.bot.fallbackContact ?? null),
         'system',
@@ -463,23 +475,38 @@ export async function runAiTurn(
         .update(conversations)
         .set({ mode: 'human' })
         .where(eq(conversations.id, conversationId));
-      await record(tx, 'handoff', usage);
+      await record(tx, 'handoff');
       const id = await reply(texts.handoffText(p.lang, p.bot.name), 'system', 'command');
       await settle(tx, pendingIds, 'answered');
       result = { status: 'handoff', sends: [id] };
     } else if (llmDecision.no_reply) {
-      await record(tx, 'no_reply', usage);
+      await record(tx, 'no_reply');
       await settle(tx, pendingIds, 'skipped');
       result = { status: 'no_reply', sends: [] };
     } else {
-      await record(tx, 'replied', usage);
+      await record(tx, 'replied');
       const id = await reply(
-        formatForChannel(p.channelType, llmDecision.reply.trim()),
+        formatForChannel(p.channelType, answer!.reply),
         'ai',
         'conversation',
+        answer!.sources,
       );
+      if (llmDecision.not_sure) {
+        // Not in the bot's content: on the owner's gap list (ARCHITECTURE §7).
+        await recordGap(tx, {
+          tenantId,
+          botId: p.botId,
+          question: p.pending.map((m) => m.text ?? '').join('\n'),
+          queryEn: answer!.understanding?.search_query_en,
+          embedding: answer!.queryEmbedding,
+        });
+      }
       await settle(tx, pendingIds, 'answered');
-      result = { status: 'replied', sends: [id] };
+      result = {
+        status: 'replied',
+        ...(llmDecision.not_sure ? { reason: 'not_sure' } : {}),
+        sends: [id],
+      };
     }
     await releaseLease(tx, conversationId, owner);
     return result;

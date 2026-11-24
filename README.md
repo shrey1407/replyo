@@ -119,13 +119,20 @@ For real answers, in your customer's language:
    docker compose up -d --wait
    ```
 
-The default model is `gpt-5-mini` (`LLM_MODEL_ANSWER` in `.env` changes it). Every call is
-recorded in the `llm_runs` table with its tokens and cost — never the text.
+The default model is `gpt-5-mini` (`LLM_MODEL_ANSWER` in `.env` changes it); a smaller one,
+`gpt-5-nano` (`LLM_MODEL_UNDERSTAND`), rewrites each question for search first. Content read in
+by the mock is embedded again with the real model automatically, a few sources a minute. Every
+call is recorded in the `llm_runs` table with its tokens and cost — never the text. Each bot
+stops answering for the day once its conversations cost US$2 (`pnpm replyo bot:set <handle>
+--budget 5` changes it).
 
 ## Teach a bot its content
 
 Each bot learns from its own content: text, Q&A pairs, files (PDF, Word, CSV, text, Markdown)
-and websites. Until the dashboard arrives, you do it from the command line (D-055):
+and websites, and answers from it, saying "I'm not sure" when the answer isn't there. The demo
+bots come with some content already (a clothing store's policies, a clinic's timings and
+fees), so you can ask them on Telegram straight away. Until the dashboard arrives, you manage
+content from the command line (D-055):
 
 ```bash
 pnpm replyo bots
@@ -156,6 +163,31 @@ pnpm replyo content:list demo-store
 - With the mock AI, embeddings are made locally for free. With a real key, `text-embedding-3-small`
   costs about $0.02 per million tokens — a 50-page PDF is well under a cent.
 - After pulling new code, rebuild first: `docker compose build migrate`.
+
+Try a question without Telegram, and see what search found and which pieces the answer used:
+
+```bash
+pnpm replyo ask demo-clinic "how much does a consultation cost?"
+```
+
+Questions a bot couldn't answer collect on its gap list, most asked first. Answering one turns
+it into a Q&A pair:
+
+```bash
+pnpm replyo gaps demo-store
+```
+
+```bash
+pnpm replyo gaps:answer demo-store <gap-id> --answer "Yes, we ship to Nepal in 7-10 days."
+```
+
+## Measure the answers
+
+`pnpm eval` asks the two demo bots 163 golden questions — in English, Hinglish and Hindi,
+including prompt-injection attempts, health questions and things the content doesn't cover —
+and reports pass rates by category, language and bot. It needs `docker compose up -d postgres`
+and uses the test database. With the mock AI it mostly checks search; with a real key
+(see "Real AI replies"), it's the real score, and costs a few US cents.
 
 ## Developing with hot reload
 

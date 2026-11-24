@@ -11,6 +11,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  real,
   text,
   timestamp,
   uuid,
@@ -284,6 +285,12 @@ export const llmRuns = pgTable('llm_runs', {
     enum: ['replied', 'no_reply', 'handoff', 'discarded', 'error'],
   }).notNull(),
   errorCode: text('error_code'),
+  /** The pieces of content shown to the AI, and how close the best one was (ARCHITECTURE §7). */
+  chunkIds: uuid('chunk_ids')
+    .array()
+    .notNull()
+    .default(sql`'{}'`),
+  searchConfidence: real('search_confidence'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -352,6 +359,23 @@ export const kbChunks = pgTable('kb_chunks', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const GAP_STATUSES = ['open', 'answered', 'dismissed'] as const;
+
+/** A question a bot couldn't answer from its content (ARCHITECTURE §7, "Knowledge gaps"). */
+export const knowledgeGaps = pgTable('knowledge_gaps', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  question: text('question').notNull(),
+  queryEn: text('query_en').notNull(),
+  embedding: vector('embedding', { dimensions: EMBEDDING_DIMENSIONS }),
+  embeddingModel: text('embedding_model'),
+  timesAsked: integer('times_asked').notNull().default(1),
+  status: text('status', { enum: GAP_STATUSES }).notNull().default('open'),
+  lastAskedAt: timestamp('last_asked_at', { withTimezone: true }).notNull().defaultNow(),
+  ...timestamps,
+});
+
 /** Every table that belongs to a tenant. */
 export const tenantTables = {
   tenants,
@@ -370,4 +394,5 @@ export const tenantTables = {
   kbSources,
   faqs,
   kbChunks,
+  knowledgeGaps,
 };

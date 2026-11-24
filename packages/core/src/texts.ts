@@ -143,6 +143,19 @@ export const aiUnavailable: Template = (lang, business) =>
     ? html`धन्यवाद! ${business} की टीम जल्द ही यहाँ जवाब देगी।`
     : html`Thanks! The ${business} team will reply here shortly.`;
 
+/** The same, for a bot with no person behind it (D-050): no promise anyone will reply. */
+export const aiUnavailableNoHandoff = (lang: Lang, business: string, contact: string | null) => {
+  if (lang === 'hi') {
+    const base = 'माफ़ कीजिए, मैं अभी जवाब नहीं दे पा रहा हूँ। कृपया थोड़ी देर बाद फिर पूछें।';
+    return contact ? `${base} ${html`${business} से संपर्क करें: ${contact}`}` : base;
+  }
+  const base = "Sorry, I can't answer right now. Please ask again in a little while.";
+  return contact ? `${base} ${html`You can also reach ${business} at ${contact}.`}` : base;
+};
+
+/** Before the link to the page an answer came from (ARCHITECTURE §6, post-processing). */
+export const moreLinkLabel = (lang: Lang) => (lang === 'hi' ? 'और जानकारी:' : 'More:');
+
 /** Voice notes, photos and files: the AI can't read them yet (D-028). */
 export const mediaFallback: Template = (lang) =>
   lang === 'hi'

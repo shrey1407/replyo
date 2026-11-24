@@ -1208,3 +1208,22 @@ D-030.*
 - **Trade-off:** a superseded read's embeddings are wasted — a fraction of a cent per source.
 - **Say it like this:** "Ingestion uses optimistic concurrency: a revision per source, one job
   per revision, and compare-before-write, so a slow old read can't clobber a newer one."
+
+### D-057 · The daily AI budget counts conversations, not reading content
+**Phase 2 · Accepted** · *24 Nov 2026, milestone 3.*
+
+- **Problem:** Each bot has a daily AI budget (US$2 by default), so a runaway chat or a flood of
+  messages can't run up a bill. But reading content costs money too (embeddings): an owner who
+  uploads a big PDF could use up the day's budget and silence their own bot.
+- **Options:** (a) one budget for everything; (b) the budget counts what conversations cost —
+  understanding, searching and answering — and reading content is limited separately, by the
+  content limits (100 sources, 10,000 pieces per bot).
+- **Decision:** (b). The day ends at midnight in the account's time zone. Over budget, the bot
+  sends a polite message instead of calling the AI — on bots without a person, with the owner's
+  contact and no promise that anyone will reply — and the worker logs it (IDs only).
+- **Why:** owners control what they upload, and the content limits already cap it; what owners
+  can't control is how much people chat.
+- **Trade-off:** embeddings are outside the daily guard. At $0.02 per million tokens, even the
+  content limit is a few cents.
+- **Say it like this:** "The budget guards what strangers can trigger — conversations — while
+  what the owner uploads is capped by content limits."

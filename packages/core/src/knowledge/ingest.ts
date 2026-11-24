@@ -64,7 +64,10 @@ const PROCESSING_TIMEOUT_MS = 15 * 60_000;
 /** Part of the content hash: bump it when cutting changes, so re-syncs rebuild the pieces. */
 const PIPELINE_VERSION = 1;
 
-/** The model is part of it too: a new embedding model re-embeds everything on its next read. */
+/**
+ * The embedding model's ID is part of it too: after a model change (or a switch from the mock
+ * to a real key) every source is embedded again on its next read (D-014).
+ */
 const hashOf = (sections: Section[], model: string) =>
   createHash('sha256')
     .update(`${PIPELINE_VERSION}\n${model}\n${JSON.stringify(sections)}`)
@@ -173,7 +176,8 @@ export async function ingestSource(
     }
 
     // 3. Unchanged content is never embedded twice.
-    const contentHash = hashOf(sections, deps.embedding.model);
+    const embeddingModel = deps.llm.embeddingModelId(deps.embedding.model);
+    const contentHash = hashOf(sections, embeddingModel);
     if (contentHash === source.contentHash && source.version > 0) {
       const [row] = await withTenant(db, tenantId, (tx) =>
         tx
@@ -260,7 +264,7 @@ export async function ingestSource(
             tokenCount: chunk.tokenCount,
             isFaq: chunk.isFaq,
             embedding: vectors[i + j]!,
-            embeddingModel: model,
+            embeddingModel,
           })),
         );
       }

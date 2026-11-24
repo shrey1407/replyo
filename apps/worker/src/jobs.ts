@@ -1,9 +1,11 @@
 import {
   AiTurnBusyError,
   checkTelegramWebhooks,
+  findStaleEmbeddings,
   findStuckWork,
   ingestSource,
   processEvent,
+  resyncSource,
   runAiTurn,
   sendOutboundMessage,
   SendPacedError,
@@ -15,6 +17,7 @@ import {
 import type { Logger } from '@replyo/observability';
 import {
   enqueueAiReply,
+  enqueueIngest,
   enqueueSend,
   jobIds,
   QUEUE_NAMES,
@@ -193,6 +196,20 @@ export function startJobWorkers(options: {
           for (const source of stuck.ingests) {
             const id = jobIds.ingest(source.sourceId, source.revision);
             if (await requeue(queues.ingest, 'ingest', source, id)) requeued += 1;
+          }
+          // Pieces embedded by another model can't be compared with new questions: re-read a
+          // few sources a minute until every one uses the current model (D-014).
+          const model = core.llm.embeddingModelId(core.embedding.model);
+          const { onlyTenants } = options.maintenance!;
+          const stale = (await findStaleEmbeddings(options.maintenance!.pool, model)).filter(
+            (s) => !onlyTenants || onlyTenants.includes(s.tenantId),
+          );
+          for (const { tenantId, sourceId } of stale) {
+            const source = await resyncSource(core.db, tenantId, sourceId);
+            await enqueueIngest(queues, { tenantId, sourceId, revision: source.revision });
+          }
+          if (stale.length > 0) {
+            logger.info({ sources: stale.length }, 're-embedding sources made by another model');
           }
           if (requeued > 0) {
             // Something got stuck: worth a look (ARCHITECTURE §4.1). IDs only in the log.

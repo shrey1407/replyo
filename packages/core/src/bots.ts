@@ -3,6 +3,7 @@ import { isUniqueViolation, schema, withTenant, type Db, type TenantTx } from '@
 import { and, eq, ne } from 'drizzle-orm';
 import type pg from 'pg';
 import { z } from 'zod';
+import type { BotProfile } from './ai/prompt.js';
 
 const { bots, channels } = schema;
 
@@ -207,6 +208,22 @@ export async function updateBot(
     if (handleTaken(err)) throw new BotError('handle_taken', 'That handle is taken.');
     throw err;
   }
+}
+
+/** What the AI is told about a bot (ARCHITECTURE §6, "Prompt layout"). */
+export function botProfile(bot: Bot): BotProfile {
+  return {
+    name: bot.name,
+    template: bot.template,
+    description: bot.description,
+    instructions: bot.instructions,
+    tone: bot.tone,
+    language: bot.language,
+    grounded: bot.grounded,
+    healthTopics: bot.healthTopics,
+    handoff: bot.skills.handoff === true,
+    fallbackContact: bot.fallbackContact,
+  };
 }
 
 /** All bots of an account, oldest first. */

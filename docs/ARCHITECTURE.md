@@ -419,6 +419,28 @@ now one model call answers from the business profile alone:
 - a burst is shown to the model in the order the customer wrote it (`messages.provider_seq`,
   Telegram's `message_id`), while arrival order decides which job answers (§4.3).
 
+**As built in Phase 2 (milestone 3).** Steps 4–6 and the answer's sources are in place, in
+`core/ai/answer.ts` (`composeAnswer`) — the same code serves the chat, `pnpm replyo ask` and the
+eval set:
+- *Understand* runs only for bots that have content (otherwise there's nothing to search), on
+  `LLM_MODEL_UNDERSTAND` (`gpt-5-nano` by default) with the last 6 messages. If it fails, the
+  turn goes on and searches with the person's own words. Fast paths: `wants_human` → handoff (or
+  the owner's contact); `thanks` → no reply; greetings skip search.
+- *Search* (§7) embeds the English query and also matches its words and the person's own.
+- *Answer* gets REFERENCE pieces labelled `[K1]`…`[K6]` and returns `reply`, `no_reply`,
+  `needs_human`, `not_sure` and `sources` (the labels it used). `not_sure` puts the question on
+  the gap list (§7).
+- *Post-processing:* links in the reply must point to a domain that the bot's content, profile
+  or contact mentions; others are removed (EC-D21). When the answer used a web page, a
+  "More: <url>" line points to it. The sources are saved on the reply's `payload.sources`, for
+  the web chat's citations (Phase 3).
+- *Records:* one `llm_runs` row per call (`understand`, `embed`, `reply`); the reply's row keeps
+  the IDs of the pieces shown (`chunk_ids`) and the best similarity (`search_confidence`).
+- *Budget:* a gate check before anything else (§12, D-057).
+- *The mock AI* without a key: it describes messages by simple word rules, and answers with the
+  REFERENCE sentences that share the most words with the question (or says it isn't sure). So
+  keyless demos and the tests exercise retrieval for real.
+
 ### Prompt layout (earlier sections win)
 
 1. **Platform rules** (fixed by Replyo): you are {bot name}, an AI assistant, on {WhatsApp |
@@ -537,14 +559,39 @@ flowchart LR
     scans" stop the tenant and bot filters from starving the results.
   - *Keywords:* PostgreSQL full-text search (`simple` configuration, so Hinglish and brand words
     match) + trigram matching for product names and SKUs.
-  - *Merge:* Reciprocal Rank Fusion, `score = Σ 1 / (60 + rank)`; FAQ chunks × 1.2; top 6 go
-    into the prompt.
+  - *Merge:* Reciprocal Rank Fusion, `score = Σ 1 / (60 + rank)`; FAQ chunks ranked a little
+    higher (as built: half a place in each list, and they win ties); top 6 go into the prompt.
   - *Query:* the English `search_query_en` from the understand step, plus the original text for keywords.
   - *Confidence:* the best meaning-similarity score; the "too low" threshold is tuned on the eval set.
 - **Knowledge gaps:** when the AI says it doesn't know, confidence is low, or a handoff happens
   for missing information → save the masked question, the English query and its embedding →
   merge into an existing open gap if similarity > 0.9 (count + 1) → the dashboard lists gaps by
   count with **Add answer** → creates an FAQ → re-indexed → gap closed.
+- **As built (Phase 2, milestone 3):**
+  - *Search* (`core/knowledge/search.ts`) is one SQL query: the 30 nearest pieces by cosine
+    distance (HNSW, `hnsw.iterative_scan = relaxed_order`) and the 30 best keyword matches
+    (`ts_rank_cd`), each ranked, then merged with RRF (k = 60); the top 6 from the live version
+    of each source. Confidence is the best cosine similarity.
+  - *Q&A pairs* count as if they ranked half a place higher in each list, and win ties. The
+    planned "× 1.2" would have been far stronger than it sounds: neighbouring RRF scores differ
+    by under 2%, so × 1.2 let any Q&A pair near the top outrank the best text piece (found with
+    `ask` on the demo clinic: a certificate FAQ beat the consultation-fees piece).
+  - *Keywords* become an OR query of content words (common English and Hinglish words left out).
+    Only Latin letters and digits go in, so nothing can be read as query syntax; Devanagari is
+    left to meaning search, because Postgres's word splitter cuts it at vowel signs.
+  - *One model at a time (D-014):* meaning search only compares vectors made by the current
+    embedding model (`LlmProvider.embeddingModelId`, which is `mock/…` for the mock). After a
+    switch — a new model, or the mock replaced by a real key — the reconciler re-reads 20 stale
+    sources a minute (`stale_embedding_sources`), and keyword search covers them meanwhile.
+  - *Gaps* are saved only when the answer says `not_sure` — the AI's own judgement, measured by
+    the eval set — with phone numbers, emails, cards, OTPs, Aadhaar and PAN masked. "Add answer"
+    turns the English query and the owner's answer into a Q&A pair (`gaps:answer` until the
+    dashboard).
+  - *The eval set* (`pnpm eval`, `eval/golden.ts`): 163 golden questions for the two demo bots —
+    answers in English, Hinglish and Hindi, follow-ups, questions the content can't answer,
+    prompt injection, off-topic, health rules, handoff and small talk. It reports pass rates by
+    category, language and bot, and separately how often search put the needed fact in front of
+    the AI. Injection, not-in-content and health cases must all pass.
 
 ## 8. Multi-tenancy
 
@@ -745,6 +792,11 @@ field × `llm_prices` (dated) → micro-dollars → ₹ at an exchange rate stor
 
 **Shown to the owner:** ₹ per day split into WhatsApp messages and AI, per bot and per channel; cost per
 conversation; cost per AI-resolved conversation; budget used; alerts at 80% and 100%.
+
+**The daily AI budget (as built in Phase 2):** each bot has `daily_budget_micro_usd` (US$2 by
+default). Before an AI turn, the worker adds up the bot's `llm_runs` costs since midnight in the
+account's time zone — conversation calls only; reading content doesn't count (D-057). At or over
+the budget, no AI call is made: a polite message goes instead, and the worker logs it.
 
 ## 13. Analytics definitions
 

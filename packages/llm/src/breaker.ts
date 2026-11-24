@@ -60,5 +60,6 @@ export function withCircuitBreaker(
     complete: (request: LlmRequest): Promise<LlmResult> =>
       guarded(() => provider.complete(request)),
     embed: (request: EmbedRequest): Promise<EmbedResult> => guarded(() => provider.embed(request)),
+    embeddingModelId: (model: string) => provider.embeddingModelId(model),
   };
 }

@@ -31,7 +31,8 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.browser } },
   },
   {
-    files: ['scripts/**'],
+    // Command-line tools talk to people through the terminal.
+    files: ['scripts/**', 'eval/**'],
     rules: { 'no-console': 'off' },
   },
 );

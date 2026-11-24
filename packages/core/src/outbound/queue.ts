@@ -14,6 +14,8 @@ export interface QueueReplyInput {
   buttons?: telegram.InlineButton[][];
   threadId?: number;
   sourceEventId?: string;
+  /** The pieces of content an AI answer used (ARCHITECTURE §6): shown by the web chat later. */
+  sources?: { title: string; url?: string; page?: number }[];
 }
 
 /**
@@ -36,6 +38,7 @@ export async function queueReply(tx: TenantTx, input: QueueReplyInput): Promise<
         parse_mode: 'HTML',
         ...(input.buttons ? { buttons: input.buttons } : {}),
         ...(input.threadId !== undefined ? { thread_id: input.threadId } : {}),
+        ...(input.sources ? { sources: input.sources } : {}),
       },
       status: 'queued',
       sourceEventId: input.sourceEventId,

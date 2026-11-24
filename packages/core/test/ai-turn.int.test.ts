@@ -109,7 +109,7 @@ describe('an AI turn', () => {
     const [request] = h.llm.requests.slice(before);
     expect(request?.system).toContain('Kurta Corner');
     expect(request?.system).toContain('Delivery across India in 3-5 days.');
-    expect(request?.output.name).toBe('support_reply');
+    expect(request?.output.name).toBe('bot_reply');
 
     const [run] = await runsFor(shop, result.aiTurns[0]!.conversationId);
     expect(run).toMatchObject({ purpose: 'reply', provider: 'mock', outcome: 'replied' });

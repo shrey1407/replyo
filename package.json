@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:int": "vitest run --project integration",
+    "eval": "tsx --env-file-if-exists=.env eval/run.ts",
     "db:setup": "pnpm --filter @replyo/migrate run cli all",
     "replyo": "node scripts/replyo.mjs",
     "demo": "node scripts/demo-telegram.mjs",

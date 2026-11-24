@@ -219,7 +219,12 @@ describe('costs', () => {
 describe('circuit breaker', () => {
   let clock = 0;
   const down = () => Promise.reject(new LlmError('server', 'down'));
-  const outage: LlmProvider = { name: 'down', complete: down, embed: down };
+  const outage: LlmProvider = {
+    name: 'down',
+    complete: down,
+    embed: down,
+    embeddingModelId: (m) => m,
+  };
 
   it('opens after repeated outages, fails fast, then lets one trial call through', async () => {
     clock = 0;
@@ -235,6 +240,7 @@ describe('circuit breaker', () => {
         calls += 1;
         return healthy ? new MockLlmProvider().embed(req) : outage.embed(req);
       },
+      embeddingModelId: (m) => m,
     };
     const guarded = withCircuitBreaker(flaky, {
       failureThreshold: 3,
@@ -263,7 +269,12 @@ describe('circuit breaker', () => {
   it("doesn't count our own bad requests as outages", async () => {
     clock = 0;
     const bad = () => Promise.reject(new LlmError('bad_request', 'bad'));
-    const rejecting: LlmProvider = { name: 'strict', complete: bad, embed: bad };
+    const rejecting: LlmProvider = {
+      name: 'strict',
+      complete: bad,
+      embed: bad,
+      embeddingModelId: (m) => m,
+    };
     const guarded = withCircuitBreaker(rejecting, { failureThreshold: 2, now: () => clock });
     for (let i = 0; i < 5; i += 1) {
       expect((await failureOf(guarded.complete(request())))?.kind).toBe('bad_request');

@@ -103,6 +103,7 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
 
   return {
     name: 'openai',
+    embeddingModelId: (model: string) => model,
 
     async embed(request: EmbedRequest): Promise<EmbedResult> {
       const started = Date.now();

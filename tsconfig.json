@@ -6,6 +6,7 @@
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
     "test/**/*.ts",
+    "eval/**/*.ts",
     "vitest.config.ts"
   ],
   "exclude": ["apps/dashboard", "**/dist"]
