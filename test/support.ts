@@ -5,7 +5,9 @@
  * Passwords come from the same variables docker compose uses (see .env.example), so tests
  * and the local stack always agree. CI sets them explicitly.
  */
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const envFile = fileURLToPath(new URL('../.env', import.meta.url));
@@ -16,7 +18,26 @@ const host = env.TEST_DATABASE_HOST ?? '127.0.0.1';
 const port = env.POSTGRES_PORT ?? '55432';
 const secret = (name: string, fallback: string) => encodeURIComponent(env[name] ?? fallback);
 
-export const TEST_DATABASE = 'replyo_test';
+/**
+ * Every git worktree gets its own test database, so checkouts built in parallel (docs/TRACKS.md)
+ * never run their tests, or their migrations, against each other's. In a worktree `.git` is a
+ * file pointing at the main repository; the main checkout and CI keep `replyo_test`.
+ */
+function testDatabaseName(): string {
+  if (env.TEST_DATABASE) return env.TEST_DATABASE;
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const git = path.join(root, '.git');
+  if (!existsSync(git) || !statSync(git).isFile()) return 'replyo_test';
+  const folder = path
+    .basename(root)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .slice(0, 30);
+  const hash = createHash('sha256').update(root).digest('hex').slice(0, 6);
+  return `replyo_test_${folder}_${hash}`;
+}
+
+export const TEST_DATABASE = testDatabaseName();
 
 export const testUrls = {
   admin: `postgres://postgres:${secret('POSTGRES_ADMIN_PASSWORD', 'postgres_dev_only')}@${host}:${port}/postgres`,

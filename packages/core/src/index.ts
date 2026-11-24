@@ -10,6 +10,12 @@ export {
 } from './ai/turn.js';
 export { redactSensitive, REDACTED } from './ai/redact.js';
 export {
+  verifiedIdentityOf,
+  WEB_USER_PREFIX,
+  WEB_VISITOR_PREFIX,
+  type VerifiedIdentity,
+} from './identity.js';
+export {
   composeAnswer,
   keepAllowedLinks,
   type AnswerDependencies,

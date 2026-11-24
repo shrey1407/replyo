@@ -5,6 +5,9 @@ coverage/
 *.log
 .DS_Store
 
+# Worktrees for parallel tracks (docs/TRACKS.md) live inside the repository
+.claude/worktrees/
+
 # Local configuration and secrets never go into git (D-024)
 .env
 .env.*

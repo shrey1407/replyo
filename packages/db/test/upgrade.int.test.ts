@@ -8,10 +8,10 @@ import path from 'node:path';
 import { uuidv7 } from '@replyo/shared';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { quietLog, testUrls } from '../../../test/support.js';
+import { quietLog, TEST_DATABASE, testUrls } from '../../../test/support.js';
 import { bootstrap, credentialsFromUrl, defaultMigrationsDir, migrate } from '../src/index.js';
 
-const DATABASE = 'replyo_upgrade_test';
+const DATABASE = `${TEST_DATABASE}_upgrade`;
 const inDatabase = (url: string) => url.replace(/\/[^/]+$/, `/${DATABASE}`);
 const migratorUrl = inDatabase(testUrls.migrator);
 

@@ -181,6 +181,8 @@ export const contacts = pgTable('contacts', {
   phoneE164: text('phone_e164'),
   phoneHash: bytea('phone_hash'),
   phoneVerifiedAt: timestamp('phone_verified_at', { withTimezone: true }),
+  email: text('email'),
+  emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
   optedOutAt: timestamp('opted_out_at', { withTimezone: true }),
   blockedAt: timestamp('blocked_at', { withTimezone: true }),
   aiConsentAt: timestamp('ai_consent_at', { withTimezone: true }),

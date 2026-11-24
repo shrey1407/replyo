@@ -1227,3 +1227,23 @@ D-030.*
   content limit is a few cents.
 - **Say it like this:** "The budget guards what strangers can trigger — conversations — while
   what the owner uploads is capped by content limits."
+
+### D-058 · Phases 3 and 5 are built in parallel, with written contracts
+**Phases 3–5 · Accepted** · *24 Nov 2026, your choice of two tracks.*
+
+- **Problem:** Phases 3, 4 and 5 one after another take long, but they aren't independent:
+  Phase 4's dashboard is built on Phase 3's kit and keys, and Phase 5's inbox lives in Phase 4's
+  dashboard.
+- **Options:** (a) one phase at a time; (b) all three at once; (c) two tracks now — Phase 3,
+  and Phase 5's engine without its screens — with Phase 4 starting once Phase 3's API settles.
+- **Decision:** (c), on two branches in their own worktrees, under the rules in
+  [TRACKS.md](TRACKS.md): who owns which files, a block of numbers per track, four shared
+  contracts (who a customer is, one AI path for every channel, reply messages, the answer
+  pipeline's entry point), and a fixed merge order. Prepared first: migration 0010 (a verified
+  email on contacts), `verifiedIdentityOf`, and a separate test database per worktree.
+- **Why:** the two tracks touch different parts of the code and meet in one place — who a
+  customer is — which is settled before either starts.
+- **Trade-off:** merging takes work (track B's migrations are renumbered), and there are two
+  phases to follow at once instead of one.
+- **Say it like this:** "We split the work along the dependency graph, agreed the one interface
+  the tracks share before starting, and merged in a fixed order."

@@ -2,7 +2,8 @@
 
 > **Every question, answered.**
 > Plan v1.3 · 24 Nov 2026 · Status: **Phase 2 built (24 Nov 2026), waiting for its real-AI eval
-> run — next: Phase 3, developer kit and web**
+> run. Phases 3 and 5 (its engine) are being built in parallel tracks — see [TRACKS.md](TRACKS.md)
+> (D-058); Phase 4 follows Phase 3's API.**
 > v1.1: Telegram is now a second channel, and all live testing happens on Telegram (your
 > addition of 24 Nov 2026 — see the addendum in [BRIEF.md](BRIEF.md)).
 > v1.2: Replyo is open source under the MIT license — a personal project for your resume, with
