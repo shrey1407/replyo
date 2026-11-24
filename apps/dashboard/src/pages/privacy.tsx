@@ -2,9 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ApiError, get, post } from '../api';
-import { when } from '../format';
+import { channelLabel, when } from '../format';
 import { useCan } from '../session';
-import type { ConversationDetail } from '../types';
+import type { ChannelType, ConversationDetail } from '../types';
 import { ConfirmDialog, ErrorNotice, Loading } from '../ui';
 
 /**
@@ -111,7 +111,7 @@ interface Facts {
   contact: string | null;
   handoff: boolean;
   healthTopics: boolean;
-  channels: ('telegram' | 'whatsapp')[];
+  channels: ChannelType[];
   retentionMonths: number;
   updatedAt: string;
 }
@@ -139,7 +139,9 @@ export function PrivacyPage() {
     );
   }
   const f = facts.data;
-  const apps = f.channels.map((c) => (c === 'telegram' ? 'Telegram' : 'WhatsApp'));
+  const apps = f.channels.filter((c) => c !== 'web').map(channelLabel);
+  // A chat on a website (Phase 3): no app in between, and the browser keeps a little.
+  const web = f.channels.includes('web');
   return (
     <main className="page" style={{ maxWidth: 760 }}>
       <article className="card stack">
@@ -175,6 +177,13 @@ export function PrivacyPage() {
               Your phone number on WhatsApp (it is your WhatsApp ID); on Telegram, only if you
               choose to share it.
             </li>
+            {web ? (
+              <li>
+                In a website's chat: a random visitor ID and a session kept in your browser and, if
+                you are logged in to that website, the name, email or phone number it vouches for.
+                Your IP address is kept only as a scrambled code, for at most a day, to stop abuse.
+              </li>
+            ) : null}
             <li>When you agreed to AI answers, and whether you turned them off.</li>
           </ul>
           <p>
@@ -188,8 +197,9 @@ export function PrivacyPage() {
           <p>
             {f.business} decides how your data is used; Replyo, the service behind this assistant,
             stores and processes it for them. Your messages pass through the app you chose (Telegram
-            or WhatsApp). To write an answer, the text of your messages is sent to an AI provider,
-            which may process it outside India; it is not used to train their models.
+            or WhatsApp){web ? '; a chat on a website comes straight to Replyo' : ''}. To write an
+            answer, the text of your messages is sent to an AI provider, which may process it
+            outside India; it is not used to train their models.
           </p>
         </section>
 
@@ -205,13 +215,13 @@ export function PrivacyPage() {
           <h2>Your choices</h2>
           <ul>
             <li>
-              <strong>Stop automated replies:</strong> send /stop on Telegram, or STOP on WhatsApp.
-              Send /start or START to turn them back on.
+              <strong>Stop automated replies:</strong> send /stop on Telegram, or STOP on WhatsApp
+              {web ? ' or in a website’s chat' : ''}. Send /start or START to turn them back on.
             </li>
             <li>
               <strong>Delete your data:</strong> send /delete_my_data on Telegram, or “delete my
-              data” on WhatsApp, and confirm. Everything is deleted within minutes (at most 72
-              hours).
+              data” on WhatsApp{web ? ' or in a website’s chat' : ''}, and confirm. Everything is
+              deleted within minutes (at most 72 hours).
             </li>
             <li>
               <strong>See your data, or correct it:</strong>{' '}

@@ -2,13 +2,11 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { get } from '../api';
-import { plainText, when } from '../format';
+import { channelLabel, plainText, when } from '../format';
 import type { ConversationDetail, ConversationItem, Message, Page } from '../types';
 import { Badge, Empty, ErrorNotice, Loading, SafeLink } from '../ui';
 import { useBots } from './bots';
 import { ContactPrivacy } from './privacy';
-
-const CHANNEL_LABEL = { telegram: 'Telegram', whatsapp: 'WhatsApp' } as const;
 
 /** Every chat of every bot, across channels, newest first, searchable (ARCHITECTURE §11). */
 export function Conversations() {
@@ -77,7 +75,7 @@ export function Conversations() {
                   <span className="small muted">{when(c.lastMessageAt)}</span>
                 </span>
                 <span className="small muted">
-                  {c.botName} · {CHANNEL_LABEL[c.channelType]}
+                  {c.botName} · {channelLabel(c.channelType)}
                   {c.contact.optedOut ? ' · opted out' : ''}
                   {c.contact.blocked ? ' · blocked the bot' : ''}
                 </span>
@@ -152,7 +150,7 @@ function ConversationView(props: { id: string }) {
           <div>
             <h2 style={{ margin: 0 }}>{name}</h2>
             <span className="muted small">
-              {c.botName} · {CHANNEL_LABEL[c.channelType]}
+              {c.botName} · {channelLabel(c.channelType)}
               {c.contact.username ? ` · @${c.contact.username}` : ''}
               {c.contact.phone ? ` · ${c.contact.phone}` : ''}
             </span>

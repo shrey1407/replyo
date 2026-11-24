@@ -2,6 +2,7 @@
 
 export type Role = 'owner' | 'admin' | 'agent';
 export type Template = 'qa' | 'support' | 'leads' | 'custom';
+export type ChannelType = 'telegram' | 'whatsapp' | 'web';
 
 export interface Me {
   user: { id: string; name: string; email: string };
@@ -45,7 +46,7 @@ export interface Bot {
 
 export interface BotSummary extends Bot {
   sources: { total: number; ready: number; failed: number; reading: number };
-  channels: { type: 'telegram' | 'whatsapp'; status: string; displayName: string }[];
+  channels: { type: ChannelType; status: string; displayName: string }[];
 }
 
 export interface Source {
@@ -77,7 +78,7 @@ export interface Gap {
 
 export interface Channel {
   id: string;
-  type: 'telegram' | 'whatsapp';
+  type: ChannelType;
   status: 'active' | 'paused' | 'error' | 'disconnected';
   displayName: string;
   connectedAt: string | null;
@@ -89,7 +90,7 @@ export interface ConversationItem {
   id: string;
   botId: string;
   botName: string;
-  channelType: 'telegram' | 'whatsapp';
+  channelType: ChannelType;
   mode: 'ai' | 'human';
   status: 'open' | 'resolved';
   lastMessageAt: string;
@@ -107,7 +108,7 @@ export interface ConversationDetail {
   id: string;
   botId: string;
   botName: string;
-  channelType: 'telegram' | 'whatsapp';
+  channelType: ChannelType;
   channelStatus: string;
   mode: 'ai' | 'human';
   status: 'open' | 'resolved';

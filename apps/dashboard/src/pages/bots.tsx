@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { get, post } from '../api';
-import { TEMPLATES, templateLabel } from '../format';
+import { channelName, TEMPLATES, templateLabel } from '../format';
 import { useCan } from '../session';
 import type { Bot, BotSummary, Template } from '../types';
 import { Badge, BotAvatar, Empty, ErrorNotice, Field, Loading } from '../ui';
@@ -56,11 +56,7 @@ export function Bots() {
             <p className="muted small" style={{ margin: 0 }}>
               {bot.channels.length === 0
                 ? 'Not connected yet'
-                : bot.channels
-                    .map(
-                      (c) => `${c.type === 'telegram' ? 'Telegram' : 'WhatsApp'} ${c.displayName}`,
-                    )
-                    .join(' · ')}
+                : bot.channels.map(channelName).join(' · ')}
             </p>
           </Link>
         ))}

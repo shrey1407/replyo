@@ -1,4 +1,4 @@
-import type { Source, Template } from './types';
+import type { ChannelType, Source, Template } from './types';
 
 export const TEMPLATES: { value: Template; label: string; description: string }[] = [
   {
@@ -24,6 +24,16 @@ export const TEMPLATES: { value: Template; label: string; description: string }[
 ];
 
 export const templateLabel = (t: Template) => TEMPLATES.find((x) => x.value === t)?.label ?? t;
+
+const CHANNEL_LABELS: Record<ChannelType, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  web: 'Web chat',
+};
+export const channelLabel = (type: ChannelType) => CHANNEL_LABELS[type];
+/** "Telegram @shop_bot", "WhatsApp +91…"; the web chat has no name of its own. */
+export const channelName = (c: { type: ChannelType; displayName: string }) =>
+  c.type === 'web' ? CHANNEL_LABELS.web : `${CHANNEL_LABELS[c.type]} ${c.displayName}`;
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export const when = (iso: string | null | undefined) =>
