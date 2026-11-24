@@ -1358,3 +1358,24 @@ a minute for one bot switches on Turnstile for its new chats for 30 minutes.
 **From the command line** until the dashboard (`apps/migrate/src/web.ts`): `keys`, `keys:create
 --type publishable|secret`, `keys:revoke`, `identity:rotate [--now]`, `web:origins --add/--remove`,
 `web:on`, `web:off`.
+
+#### As built: the developer kit (Phase 3, milestone 2)
+
+**`@replyo/client`** (`packages/client`, D-066) is a store: `getState()`, `subscribe()`,
+`start()`, `stop()`, `send()`, `retry()`, `loadOlder()`, `identify()`, `solveBotCheck()`. It
+starts a session (or resumes the anonymous one kept in `localStorage`), loads the history with
+its `lastEventId`, then reads `GET /v1/events` with `fetch`, reconnecting with exponential
+backoff and `Last-Event-ID`. A `reset` makes it reload the history first. Messages it sends show
+at once with a random client ID and are retried with that ID until the API accepts them; the
+saved copy (from the live echo or the history) replaces the local one. `@replyo/client/server`
+has `signIdentityToken()` (Web Crypto) for developers' servers.
+
+**`@replyo/react`** (`packages/react`, D-067): `ReplyoProvider` makes one client per provider and
+starts it in an effect; `useReplyoChat()` reads it with `useSyncExternalStore`; `<ChatPanel />`
+and `<ChatBubble />` share one panel (header, a `role="log"` live region, typing, the notice
+with the privacy link before the first message, the bot check, the composer). Styles are one
+scoped stylesheet in a hoisted `<style>`; themes are `--replyo-*` variables.
+
+**Builds:** `pnpm build:kit` bundles each package's ESM with esbuild (React and the client stay
+imports; `@replyo/react` starts with `"use client"`) and writes type declarations with tsc. In the
+workspace, tests and type checks read the kit's source directly.

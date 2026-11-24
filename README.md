@@ -233,6 +233,30 @@ curl -s localhost:3000/v1/messages -H "authorization: Bearer $SES"
 Live replies: `curl -N localhost:3000/v1/events -H "authorization: Bearer $SES"`. Every call,
 its errors and limits are in [ARCHITECTURE §18.10](docs/ARCHITECTURE.md).
 
+## Put the chat in your React app
+
+The developer kit is two packages: `@replyo/client` (no framework: sessions, sending with retries,
+live events, an offline queue) and `@replyo/react` (a provider, `<ChatBubble />`,
+`<ChatPanel />`, the `useReplyoChat()` hook and themes, in English and Hindi). In your app:
+
+```bash
+npm install @replyo/react
+```
+
+```tsx
+import { ChatBubble, ReplyoProvider } from '@replyo/react';
+
+<ReplyoProvider apiUrl="http://localhost:3000" publishableKey="pk_…">
+  <App />
+  <ChatBubble />
+</ReplyoProvider>;
+```
+
+Add your app's address to the bot's allowed origins first (`pnpm replyo web:origins demo-store
+--add http://localhost:5173`). Themes, logged-in users, your own design and Hindi are in
+[packages/react/README.md](packages/react/README.md). Until the packages are on npm, build them
+here with `pnpm build:kit`.
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).
@@ -283,6 +307,8 @@ packages/
   core/           The pipeline: record updates, process events, consent and STOP, send replies;
                   the web chat's keys, identity tokens and sessions (core/src/web)
   live/           Live events for web chats: Redis Streams of IDs, read by the api's SSE
+  client/         @replyo/client: the framework-free chat client (published to npm)
+  react/          @replyo/react: ReplyoProvider, ChatBubble, ChatPanel, useReplyoChat, themes
   crypto/         Envelope encryption for bot tokens; keyed hashes of customer identities
   queue/          BullMQ queues, job options and retry backoff
   shared/         IDs, graceful shutdown, health checks

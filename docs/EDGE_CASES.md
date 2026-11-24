@@ -33,8 +33,8 @@
 | O. Both apps (multi-channel) | 10 |
 | P. Web chat: the bubble and link pages | 13 |
 | Q. Bots and bot types | 10 |
-| R. Chat API and developer kit | 20 |
-| **Total** | **289** |
+| R. Chat API and developer kit | 24 |
+| **Total** | **293** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -421,4 +421,8 @@ The public chat API, `@replyo/client` and `@replyo/react` (D-052, ARCHITECTURE Â
 | EC-R65 | The owner switches the web chat off | New chats and new messages are refused with `web_chat_off`; the history stays (`pnpm replyo web:off`, the dashboard in Phase 4) | 3 | Auto |
 | EC-R66 | A bot is flooded with new chats from many addresses | The bot check (Turnstile) is required for new chats for 30 minutes; chats already open carry on (D-065) | 3 | Auto |
 | EC-R67 | An identity token arrives for a bot that has no identity secret yet | The person chats anonymously; the session response says `no_identity_secret`, so the developer knows what to set up | 3 | Auto |
+| EC-R68 | A network packet ends between the `\r` and `\n` of a line break in the live-event stream | The client's parser waits for the next packet before ending the line, so no event is cut or merged | 3 | Auto |
+| EC-R69 | A logged-in user's token is refreshed (same user) | The chat carries on; only a different user, or a logout, starts a new chat and clears the screen | 3 | Auto |
+| EC-R70 | A message is refused for good (too long, the web chat switched off) | It stays on screen as "Not sent", with Retry; other messages keep going | 3 | Auto |
+| EC-R71 | An app passes a theme value containing CSS (`#000;} body{display:none`) | `;`, braces and angle brackets are removed: a theme can't add CSS rules | 3 | Auto |
 

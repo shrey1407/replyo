@@ -133,6 +133,18 @@ describe('identity tokens', () => {
   });
 });
 
+describe('the kit and the server agree', () => {
+  it("accepts a token from @replyo/client's signIdentityToken (what developers' servers use)", async () => {
+    const { signIdentityToken: signWithWebCrypto } = await import('../../client/src/server.js');
+    const token = await signWithWebCrypto({ id: 'user-9', email: 'Neha@Example.com' }, SECRET);
+    expect(verifyIdentityToken(token, [SECRET], { audience })).toEqual({
+      ok: true,
+      user: { id: 'user-9', email: 'neha@example.com' },
+    });
+    await expect(signWithWebCrypto({ id: 'u' }, 'not-a-secret')).rejects.toThrow(/idsec_/);
+  });
+});
+
 describe('allowed origins', () => {
   it('normalises what owners type into bare origins', () => {
     expect(normalizeOrigin('HTTPS://Shop.Example/')).toBe('https://shop.example');

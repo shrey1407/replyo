@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "pnpm --parallel --filter \"./apps/*\" --filter \"!@replyo/migrate\" dev",
     "build": "pnpm --recursive --filter \"./apps/*\" build",
-    "typecheck": "tsc -p tsconfig.json && pnpm --filter @replyo/dashboard typecheck",
+    "build:kit": "pnpm --filter @replyo/client --filter @replyo/react build",
+    "typecheck": "tsc -p tsconfig.json && pnpm --filter @replyo/dashboard --filter @replyo/client --filter @replyo/react typecheck",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -30,6 +31,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.15.0",
     "globals": "^17.14.0",
+    "jsdom": "31.0.1",
     "prettier": "^3.10.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",

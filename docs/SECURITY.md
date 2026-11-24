@@ -96,6 +96,7 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-63 | Forged, replayed or long-lived identity tokens; algorithm tricks (`alg: none`, a token choosing its own algorithm) | HS256 only, chosen by us; constant-time signature check; `exp` required and at most an hour ahead; one secret per bot, envelope-encrypted, rotated with a 10-minute overlap; each token replaces the verified phone and email, so stale details stop counting (D-062) | 3 | Auto |
 | T-64 | Visitors' IP addresses or message text kept in Redis | Rate-limit keys hold keyed hashes of IPs (`IDENTITY_HASH_PEPPER`) and expire with their window; live events hold message IDs only, and the text is read from PostgreSQL through RLS (D-064, D-065) | 3 | Auto |
 | T-65 | The chat API used by a page on any site (CORS) to act with someone else's session | No cookies anywhere: keys and sessions travel in the `Authorization` header, so a page can only use tokens it already holds; credentials are never allowed in CORS; sessions are bound to their origin (T-61) | 3 | Auto |
+| T-66 | Links or styles in the kit used as a way in: a `javascript:` link in a message or a source, or CSS injected through a theme | Only `http(s)` addresses become links, opened with `rel="noopener noreferrer nofollow"`; message text is rendered by React as text; theme values lose `;`, braces and angle brackets (D-067) | 3 | Auto |
 
 ## 5. Controls by layer (checklist)
 

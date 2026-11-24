@@ -541,6 +541,13 @@ chat page, so no website is needed.
   Events that resume exactly (D-064), and limits per visitor, IP, key and bot with a bot check
   that switches on under attack (D-065). Keys, identity secrets, allowed origins and the web
   chat on/off are set with `pnpm replyo` until the dashboard.
+- **Milestone 2 — the developer kit: built 24 Nov 2026.** `@replyo/client` is a small,
+  framework-free store over the chat API: sessions, sending with retries and an offline queue,
+  history, live events that resume, identity changes and the bot check (D-066).
+  `@replyo/react` renders it: `ReplyoProvider`, `<ChatBubble />`, `<ChatPanel />`,
+  `useReplyoChat()`, light, dark and auto themes, English and Hindi, keyboard and screen-reader
+  support, sources under answers, scoped styles (D-067). Tested with Testing Library; both
+  packages build and pack for npm.
 
 **We build**
 - **Chat API v1 (D-052):**
@@ -590,7 +597,7 @@ size budget in CI.
 **Interview takeaway:** designing a public API and SDK, layered libraries (a framework-free core
 under a React layer, like RainbowKit on wagmi), publishable vs secret keys, Server-Sent Events,
 CSS isolation, embedding safely in someone else's page, semver and package publishing.
-**Decisions:** D-047, D-052, D-060 – D-065.
+**Decisions:** D-047, D-052, D-060 – D-067.
 
 ### Phase 4 — Builder dashboard
 

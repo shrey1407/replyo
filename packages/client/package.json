@@ -1,0 +1,43 @@
+{
+  "name": "@replyo/client",
+  "version": "0.1.0",
+  "description": "Framework-free client for Replyo chatbots: sessions, sending with retries, history, live events with resume, an offline queue",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "chatbot",
+    "chat",
+    "sse",
+    "replyo"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-kit.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

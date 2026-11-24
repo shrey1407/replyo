@@ -31,6 +31,11 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.browser } },
   },
   {
+    // The developer kit runs in browsers (and React Native): no Node globals.
+    files: ['packages/client/**/*.{ts,tsx}', 'packages/react/**/*.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.browser } },
+  },
+  {
     // Command-line tools talk to people through the terminal.
     files: ['scripts/**', 'eval/**'],
     rules: { 'no-console': 'off' },

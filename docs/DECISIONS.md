@@ -73,6 +73,8 @@
 | [D-063](#d-063--web-sessions-short-lived-hashed-and-tied-to-where-they-started) | Web sessions: short-lived, hashed, tied to where they started | 3 |
 | [D-064](#d-064--live-events-server-sent-events-over-a-redis-stream-of-ids) | Live events: SSE over a Redis stream of IDs | 3 |
 | [D-065](#d-065--abuse-limits-in-redis-and-a-bot-check-that-switches-on-by-itself) | Abuse limits, and a bot check that switches on by itself | 3 |
+| [D-066](#d-066--the-client-is-a-small-store-the-react-kit-renders-it) | The client is a small store; the React kit renders it | 3 |
+| [D-067](#d-067--the-kits-styles-scoped-classes-css-variables-and-a-style-element) | The kit's styles: scoped classes, CSS variables, a style element | 3 |
 
 ---
 
@@ -1387,4 +1389,59 @@ D-030.*
 - **Trade-off:** the thresholds are guesses until there's real traffic; they're one setting.
 - **Say it like this:** "Limits at four levels, IPs only as keyed hashes, and a Turnstile
   check that only appears when a bot is actually under attack."
+
+### D-066 · The client is a small store; the React kit renders it
+**Phase 3 · Accepted** · *24 Nov 2026, Phase 3 milestone 2.*
+
+- **Problem:** `@replyo/client` must work without a framework (Vue, Svelte, plain JavaScript,
+  React Native), and `@replyo/react` must not do the chat logic twice. React apps also render on
+  servers (Next.js), where nothing chat-related may run.
+- **Options:** (a) React hooks hold the logic, other frameworks get nothing; (b) an
+  event-emitter client, and each framework rebuilds the state; (c) the client is a small store —
+  `getState()` plus `subscribe()` — holding the whole chat state, and React reads it with
+  `useSyncExternalStore`.
+- **Decision:** (c).
+  - The store holds `status`, `connection`, `messages`, `isTyping`, `bot`, `identity`,
+    `hasMore`, `error` and `botCheck`; nothing starts until `start()`, so creating a client on
+    a server is harmless, and `ReplyoProvider` starts it in an effect (browser only).
+  - Sending: each message gets a random client ID and shows at once; the client retries with
+    the same ID (network errors, 5xx, 429 with `Retry-After`, an expired session) and gives up
+    visibly only when the server refuses it. Offline, messages wait and go out on `online`.
+  - Live events are read with `fetch` (the session goes in a header, which `EventSource` can't
+    do), resumed with `Last-Event-ID`; where a response can't be streamed (some React Native
+    setups) it checks the history every few seconds.
+  - Who is chatting: an anonymous session is kept in `localStorage` and resumed; a logged-in
+    user's session never is — it starts from their token. A refreshed token for the same user
+    (same `sub`, read but not trusted) keeps the chat; another user, or a logout, starts a new
+    one and clears the screen (EC-P12).
+  - Each provider owns its client: two bots on one page never share state (EC-R07).
+- **Why:** one tested chat engine for every UI, and the React layer stays thin — the same
+  layering as wagmi under RainbowKit.
+- **Trade-off:** a store re-renders every subscriber on each change; a chat changes a few
+  times a second at most.
+- **Say it like this:** "The client is a framework-free store with getState and subscribe; React
+  reads it through useSyncExternalStore, and so can anything else."
+
+### D-067 · The kit's styles: scoped classes, CSS variables, a style element
+**Phase 3 · Accepted** · *24 Nov 2026, milestone 2.*
+
+- **Problem:** The kit renders inside other people's apps. Their CSS (a reset, `* {}`, Tailwind's
+  preflight) must not break the chat, our CSS must not touch their page, and installing must
+  need no CSS setup.
+- **Options:** (a) a stylesheet developers import; (b) Shadow DOM; (c) CSS-in-JS with a runtime;
+  (d) one static stylesheet, scoped by `replyo-` classes, injected as a `<style>` element, with
+  themes as `--replyo-*` variables.
+- **Decision:** (d). Every rule starts at `.replyo-root` and resets what host CSS commonly
+  changes, so element selectors from the host lose to our class selectors. React 19 hoists the
+  `<style href precedence>` into `<head>` once, also when rendered on a server. Themes
+  (`lightTheme`, `darkTheme`, `autoTheme`) are variables on the kit's own elements; values are
+  stripped of `;`, braces and angle brackets, so a theme can't inject CSS. A `nonce` prop serves
+  sites with a strict CSP.
+- **Why:** zero setup (like RainbowKit), no runtime cost, server rendering without a flash, and
+  theming through variables the developer can also set from their own CSS.
+- **Trade-off:** a host rule with an ID selector can still win; Shadow DOM would stop that, but
+  it breaks server rendering, fonts and the app's own styling hooks. The script-tag bubble uses
+  an iframe, where nothing leaks either way (D-047).
+- **Say it like this:** "Scoped classes plus CSS variables in a hoisted style tag: no CSS
+  import, no runtime, safe under the host's resets, and themeable from outside."
 
