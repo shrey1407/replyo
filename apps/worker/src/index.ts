@@ -15,6 +15,7 @@ import {
   requiredSchemaVersion,
   schema,
 } from '@replyo/db';
+import { createLivePublisher } from '@replyo/live';
 import { createLogger, flushErrorReports, initSentry, reportError } from '@replyo/observability';
 import { createQueues, createWorkerConnection, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck, runReadinessChecks } from '@replyo/shared';
@@ -81,6 +82,8 @@ const core = {
   pepper: config.IDENTITY_HASH_PEPPER,
   privacyUrl: config.PRIVACY_POLICY_URL,
   pacer: createRedisPacer(redis),
+  // Web chats: replies, echoes and "typing…" reach open connections as live events (D-064).
+  live: createLivePublisher(redis),
   whatsapp: { graphBaseUrl: config.META_GRAPH_BASE_URL, apiVersion: config.META_GRAPH_API_VERSION },
   llm,
   ai: {

@@ -189,6 +189,50 @@ and reports pass rates by category, language and bot. It needs `docker compose u
 and uses the test database. With the mock AI it mostly checks search; with a real key
 (see "Real AI replies"), it's the real score, and costs a few US cents.
 
+## Chat on the web: the chat API
+
+Any website, app or server can chat with a bot through the chat API (`/v1`, on the api at
+http://localhost:3000). Messages take the same path as Telegram's: saved, queued, and answered
+by the same AI, with replies arriving live over Server-Sent Events. First give the bot a key and
+say which websites may use it:
+
+```bash
+pnpm replyo keys:create demo-store --type publishable
+```
+
+```bash
+pnpm replyo web:origins demo-store --add http://localhost:3100
+```
+
+- A **publishable key** (`pk_…`) is public: it goes in web pages and apps, can only start chats
+  with its bot, and browsers may use it only on the allowed origins.
+- A **secret key** (`sk_…`, `--type secret`) is for your servers. It is shown once; a request that
+  carries one from a browser is refused, and the key is flagged as leaked.
+- **Logged-in users:** `pnpm replyo identity:rotate demo-store` prints an identity secret (once).
+  Your server signs a short JWT with it — `{ sub: user.id, email, phone, exp }`, HS256, at most an
+  hour — and the chat knows the user on every device, with their email and phone as verified.
+- `pnpm replyo keys demo-store` lists keys and secrets; `keys:revoke`, `web:off` and `web:on` do
+  what they say.
+
+Try it with curl (the publishable key from above in `PK`):
+
+```bash
+curl -s localhost:3000/v1/sessions -H "authorization: Bearer $PK" -H 'content-type: application/json' -d '{}'
+```
+
+That returns a session token (`ses_…`, in `SES` below). Send a message, then read the history:
+
+```bash
+curl -s localhost:3000/v1/messages -H "authorization: Bearer $SES" -H 'content-type: application/json' -d '{"text":"Do you ship to Pune?","clientMessageId":"msg-0001"}'
+```
+
+```bash
+curl -s localhost:3000/v1/messages -H "authorization: Bearer $SES"
+```
+
+Live replies: `curl -N localhost:3000/v1/events -H "authorization: Bearer $SES"`. Every call,
+its errors and limits are in [ARCHITECTURE §18.10](docs/ARCHITECTURE.md).
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).
@@ -225,7 +269,7 @@ request, plus a full-history secret scan, a dependency audit and a Docker image 
 
 ```text
 apps/
-  api/            Express: health, readiness and the Telegram webhook
+  api/            Express: health, readiness, the webhooks and the chat API (/v1)
   worker/         Background jobs: events, AI replies, sends, the reconciler; polls Telegram locally
   migrate/        Database CLI: bootstrap | migrate | seed | status | all | connect-telegram | connect-whatsapp
   mock-channels/  Fake WhatsApp Cloud API + fake Telegram Bot API, with a control API
@@ -236,7 +280,9 @@ packages/
   db/             SQL migrations, Row-Level Security, withTenant(), schema
   channels/       Channel adapters for Telegram and WhatsApp: parsing, formatting, API clients
   llm/            The AI behind an interface: OpenAI (or any compatible API), a mock, costs
-  core/           The pipeline: record updates, process events, consent and STOP, send replies
+  core/           The pipeline: record updates, process events, consent and STOP, send replies;
+                  the web chat's keys, identity tokens and sessions (core/src/web)
+  live/           Live events for web chats: Redis Streams of IDs, read by the api's SSE
   crypto/         Envelope encryption for bot tokens; keyed hashes of customer identities
   queue/          BullMQ queues, job options and retry backoff
   shared/         IDs, graceful shutdown, health checks

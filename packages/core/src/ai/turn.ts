@@ -299,9 +299,12 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   };
 }
 
-/** Our reply, in the channel's format. Telegram replies are HTML, so model text is escaped. */
+/**
+ * Our reply, in the channel's format. Telegram replies are HTML, so model text is escaped; web
+ * replies are stored the same way and shown as plain text (ARCHITECTURE §18.10).
+ */
 function formatForChannel(channel: ChannelType, text: string): string {
-  return channel === 'telegram' ? telegram.escapeHtml(text) : text;
+  return channel === 'telegram' || channel === 'web' ? telegram.escapeHtml(text) : text;
 }
 
 export async function runAiTurn(
@@ -331,6 +334,7 @@ export async function runAiTurn(
       chatId: p.chatId,
       threadId,
       replyingTo: p.pending.at(-1)!.providerMessageId ?? undefined,
+      conversationId,
     });
     try {
       answer = await composeAnswer(deps, {

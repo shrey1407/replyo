@@ -56,6 +56,9 @@ importers:
       '@replyo/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@replyo/live':
+        specifier: workspace:*
+        version: link:../../packages/live
       '@replyo/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -77,6 +80,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/express':
         specifier: ^5.0.6
@@ -195,6 +201,9 @@ importers:
       '@replyo/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@replyo/live':
+        specifier: workspace:*
+        version: link:../../packages/live
       '@replyo/llm':
         specifier: workspace:*
         version: link:../../packages/llm
@@ -308,6 +317,18 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+
+  packages/live:
+    dependencies:
+      '@replyo/channels':
+        specifier: workspace:*
+        version: link:../channels
+      '@replyo/shared':
+        specifier: workspace:*
+        version: link:../shared
+      ioredis:
+        specifier: ^6.1.0
+        version: 6.1.0
 
   packages/llm:
     dependencies:

@@ -1,4 +1,4 @@
-import { telegram, whatsapp, type InboundEvent, type InboundMessage } from '@replyo/channels';
+import { telegram, web, whatsapp, type InboundEvent, type InboundMessage } from '@replyo/channels';
 import { identityHash, randomToken, type Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
@@ -27,7 +27,7 @@ interface Logger {
   error?(obj: object, msg?: string): void;
 }
 
-type ChannelType = 'telegram' | 'whatsapp';
+type ChannelType = 'telegram' | 'whatsapp' | 'web';
 /** Everything either app can send us. */
 type AnyEvent = InboundEvent | whatsapp.WhatsAppStatusUpdate | whatsapp.WhatsAppAccountErrors;
 
@@ -39,6 +39,8 @@ export interface ProcessEventDependencies {
   pepper: string;
   privacyUrl: string;
   logger: Logger;
+  /** Web chats: the visitor's message appears in their other open tabs (EC-P06). */
+  live?: web.WebLivePublisher;
 }
 
 /** An AI turn to schedule after commit (debounced: ARCHITECTURE §4.3). */
@@ -81,6 +83,8 @@ interface Context {
   aiTurns: AiTurnRequest[];
   /** Best-effort Telegram calls made after commit (button acknowledgements, leaving groups). */
   afterCommit: ((api: telegram.TelegramApi) => Promise<void>)[];
+  /** Web messages saved by this event, announced to the conversation's live connections. */
+  webEchoes: { conversationId: string; messageId: string }[];
 }
 
 /**
@@ -94,6 +98,7 @@ export async function processEvent(
 ): Promise<ProcessEventResult> {
   const { tenantId, eventId } = job;
   let afterCommit: Context['afterCommit'] = [];
+  let webEchoes: Context['webEchoes'] = [];
   let channelId = '';
   let channelType: ChannelType = 'telegram';
 
@@ -155,11 +160,15 @@ export async function processEvent(
       sends: [],
       aiTurns: [],
       afterCommit: [],
+      webEchoes: [],
     };
 
     let inbound: AnyEvent[];
     if (channel.type === 'telegram') {
       inbound = telegram.parseTelegramUpdate(event.payload);
+    } else if (channel.type === 'web') {
+      // Saved by the chat API after it checked the session (ARCHITECTURE §18.10).
+      inbound = web.parseWebEvent(event.payload);
     } else {
       // Only this channel's number: a Meta app can send several numbers to one URL (EC-A09).
       inbound = whatsapp.parseWhatsAppWebhook(event.payload).flatMap((item) => {
@@ -181,11 +190,21 @@ export async function processEvent(
       .set({ status: handled ? 'processed' : 'ignored', processedAt: new Date() })
       .where(eq(webhookEvents.id, eventId));
     afterCommit = ctx.afterCommit;
+    webEchoes = ctx.webEchoes;
     return { status: handled ? 'processed' : 'ignored', sends: ctx.sends, aiTurns: ctx.aiTurns };
   });
 
   if (afterCommit.length > 0 && channelType === 'telegram') {
     await runAfterCommit(deps, tenantId, channelId, afterCommit);
+  }
+  for (const echo of webEchoes) {
+    // Best effort: the message is saved, and a client that missed this reloads the history.
+    await deps.live
+      ?.publish(
+        { tenantId, conversationId: echo.conversationId },
+        { type: 'message', messageId: echo.messageId },
+      )
+      .catch((err: unknown) => deps.logger.warn({ err }, 'web live event failed'));
   }
   return result;
 }
@@ -316,6 +335,9 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
     })
     .returning({ id: messages.id });
   if (!stored) return true; // the same message twice: stored once, answered once
+  if (ctx.channelType === 'web') {
+    ctx.webEchoes.push({ conversationId: conversation.id, messageId: stored.id });
+  }
 
   const lang = texts.languageOf(contact.languageCode);
   const reply = (
@@ -346,8 +368,8 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       }
       const wasOptedOut = contact.optedOutAt !== null;
       if (wasOptedOut) await optIn(ctx, contact, deps);
-      if (ctx.channelType === 'whatsapp') {
-        // WhatsApp's START keyword: replies are back on (no consent tap on WhatsApp).
+      if (ctx.channelType !== 'telegram') {
+        // The START keyword (WhatsApp, the web): replies are back on (no consent tap there).
         await reply(texts.welcomeBack(lang, ctx.business), 'compliance');
       } else if (hasConsent(contact) && !wasOptedOut) {
         await reply(texts.welcomeBack(lang, ctx.business), 'command');
@@ -358,7 +380,15 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
     }
     case 'stop':
       await optOut(ctx, contact, deps);
-      await reply(texts.stoppedText(lang, ctx.business, ctx.channelType), 'compliance');
+      // Only Telegram has /start; on WhatsApp and the web, START is a keyword.
+      await reply(
+        texts.stoppedText(
+          lang,
+          ctx.business,
+          ctx.channelType === 'telegram' ? 'telegram' : 'whatsapp',
+        ),
+        'compliance',
+      );
       return true;
     case 'help':
       await reply(texts.helpText(lang, ctx.business, ctx.handoff), 'command');
@@ -404,8 +434,9 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
         'notice',
       );
     }
-  } else if (!hasConsent(contact)) {
+  } else if (ctx.channelType === 'telegram' && !hasConsent(contact)) {
     // Nothing reaches the AI before "Agree" (D-037); the notice repeats at most daily (EC-N12).
+    // (The web shows its notice above the chat's input instead, ARCHITECTURE §18.10.)
     const lastPrompt = contact.consentPromptedAt?.getTime() ?? 0;
     if (Date.now() - lastPrompt > CONSENT_PROMPT_EVERY_MS)
       await sendNotice(ctx, contact, lang, reply);

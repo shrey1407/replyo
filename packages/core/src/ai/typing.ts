@@ -1,4 +1,4 @@
-import { telegram, whatsapp } from '@replyo/channels';
+import { telegram, whatsapp, type web } from '@replyo/channels';
 import type { Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { eq } from 'drizzle-orm';
@@ -12,6 +12,8 @@ export interface TypingDependencies {
   keyring: Keyring;
   telegramBaseUrl: string;
   whatsapp?: { graphBaseUrl: string; apiVersion: string };
+  /** Web chats: "typing…" is a live event to the conversation's open connections. */
+  live?: web.WebLivePublisher;
 }
 
 export interface TypingTarget {
@@ -21,6 +23,8 @@ export interface TypingTarget {
   threadId?: number;
   /** WhatsApp: the customer's latest message, which the indicator is attached to. */
   replyingTo?: string;
+  /** Web: whose live connections hear it. */
+  conversationId?: string;
 }
 
 const NOOP = () => undefined;
@@ -74,6 +78,17 @@ export async function startTyping(
         .catch(NOOP);
       return NOOP;
     }
+    if (
+      channel?.type === 'web' &&
+      channel.status === 'active' &&
+      deps.live &&
+      target.conversationId
+    ) {
+      return webTyping(deps.live, {
+        tenantId: target.tenantId,
+        conversationId: target.conversationId,
+      });
+    }
     if (channel?.type === 'telegram' && channel.status === 'active' && channel.token) {
       api = telegram.createTelegramClient({
         baseUrl: deps.telegramBaseUrl,
@@ -91,4 +106,14 @@ export async function startTyping(
   const timer = setInterval(tick, 4_000);
   timer.unref();
   return () => clearInterval(timer);
+}
+
+/** On and off as two live events; the kit also hides it by itself after a while. */
+async function webTyping(live: web.WebLivePublisher, target: web.WebLiveTarget) {
+  try {
+    await live.publish(target, { type: 'typing', typing: true });
+  } catch {
+    return NOOP;
+  }
+  return () => void live.publish(target, { type: 'typing', typing: false }).catch(NOOP);
 }

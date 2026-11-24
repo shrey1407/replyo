@@ -1,4 +1,4 @@
-import { telegram, whatsapp } from '@replyo/channels';
+import { telegram, web, whatsapp } from '@replyo/channels';
 import type { Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -45,6 +45,8 @@ export interface SendDependencies {
   /** WhatsApp Cloud API: Meta's Graph API, or the fake one locally. */
   whatsapp?: { graphBaseUrl: string; apiVersion: string };
   pacer?: Pacer;
+  /** Web chats: delivering a reply is publishing it to the conversation's live connections. */
+  live?: web.WebLivePublisher;
   logger: { warn(obj: object, msg?: string): void };
 }
 
@@ -54,14 +56,15 @@ export interface SendOutcome {
 }
 
 interface Snapshot {
-  channelType: 'telegram' | 'whatsapp';
+  channelType: 'telegram' | 'whatsapp' | 'web';
   chatId: string;
   text: string;
   payload: Record<string, unknown>;
   channelId: string;
   conversationId: string;
   contactId: string;
-  token: Buffer;
+  /** The app's token (Telegram, WhatsApp); the web needs none. */
+  token: Buffer | null;
   phoneNumberId?: string;
 }
 
@@ -134,7 +137,9 @@ export async function sendOutboundMessage(
         return stop('cancelled', 'human_took_over');
       }
       if (channel.status === 'disconnected') return stop('cancelled', 'channel_disconnected');
-      if (channel.status !== 'active' || !token) return stop('failed', 'channel_paused');
+      if (channel.status !== 'active' || (!token && channel.type !== 'web')) {
+        return stop('failed', 'channel_paused');
+      }
       // WhatsApp: free-form replies only within 24 h of the customer's last message (§18.2);
       // after that only approved templates, which arrive with the inbox (Phase 3).
       if (
@@ -163,12 +168,15 @@ export async function sendOutboundMessage(
   const s = loaded.snapshot;
 
   // 2. Pace: ≥ 1 s between messages to one chat; nothing while the bot is in flood control.
+  // The web has no app in between to flood.
   const waitMs =
-    (await deps.pacer?.acquire({
-      tenantId,
-      channelId: s.channelId,
-      conversationId: s.conversationId,
-    })) ?? 0;
+    s.channelType === 'web'
+      ? 0
+      : ((await deps.pacer?.acquire({
+          tenantId,
+          channelId: s.channelId,
+          conversationId: s.conversationId,
+        })) ?? 0);
   if (waitMs > 0) throw new SendPacedError(waitMs);
 
   // 3. Mark sending, then call the app.
@@ -184,7 +192,9 @@ export async function sendOutboundMessage(
     sent =
       s.channelType === 'telegram'
         ? await sendTelegram(s, deps, messageId)
-        : await sendWhatsApp(s, deps);
+        : s.channelType === 'whatsapp'
+          ? await sendWhatsApp(s, deps)
+          : await sendWeb(s, deps, tenantId, messageId);
   } catch (err) {
     failure = err;
   }
@@ -203,7 +213,9 @@ export async function sendOutboundMessage(
   const decision =
     s.channelType === 'telegram'
       ? telegram.classifyTelegramError(failure)
-      : whatsapp.classifyWhatsAppError(failure);
+      : s.channelType === 'whatsapp'
+        ? whatsapp.classifyWhatsAppError(failure)
+        : web.classifyWebError(failure);
   switch (decision.action) {
     case 'retry':
     case 'retry_after': {
@@ -255,7 +267,7 @@ async function sendTelegram(
 ): Promise<Accepted> {
   const api = telegram.createTelegramClient({
     baseUrl: deps.telegramBaseUrl,
-    token: deps.keyring.open(s.token, telegramTokenContext(s.channelId)),
+    token: deps.keyring.open(s.token!, telegramTokenContext(s.channelId)),
   });
   const html = s.payload.parse_mode === 'HTML';
   const send = (text: string, parseMode?: 'HTML') =>
@@ -293,7 +305,7 @@ async function sendWhatsApp(s: Snapshot, deps: SendDependencies): Promise<Accept
     baseUrl: deps.whatsapp.graphBaseUrl,
     apiVersion: deps.whatsapp.apiVersion,
     phoneNumberId: s.phoneNumberId,
-    accessToken: deps.keyring.open(s.token, whatsAppTokenContext(s.channelId)),
+    accessToken: deps.keyring.open(s.token!, whatsAppTokenContext(s.channelId)),
   });
   const text = s.payload.parse_mode === 'HTML' ? htmlToWhatsApp(s.text) : s.text;
   const parts = whatsapp
@@ -306,4 +318,24 @@ async function sendWhatsApp(s: Snapshot, deps: SendDependencies): Promise<Accept
   }
   // Receipts for the first part move the message along; a second part is rare.
   return { providerMessageId: first!, sentAt: new Date() };
+}
+
+/**
+ * The web (ARCHITECTURE §18.10): the reply is already saved, so delivering it means telling the
+ * conversation's open connections (live events, IDs only). Without a live-event store the reply
+ * is still delivered: clients read it from the history.
+ */
+async function sendWeb(
+  s: Snapshot,
+  deps: SendDependencies,
+  tenantId: string,
+  messageId: string,
+): Promise<Accepted> {
+  if (!deps.live) return { providerMessageId: `history:${messageId}`, sentAt: new Date() };
+  const eventId = await deps.live.publish(
+    { tenantId, conversationId: s.conversationId },
+    { type: 'message', messageId },
+  );
+  // Where in the conversation's live stream it went out (unique per conversation).
+  return { providerMessageId: `${s.conversationId}:${eventId}`, sentAt: new Date() };
 }

@@ -90,6 +90,12 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-43 | A malicious release of the developer kit on npm (a stolen account, a poisoned build) | npm 2FA; publishing only from CI with provenance and no long-lived token; no install scripts; a reviewed lockfile; releases built from tagged commits (D-042, D-052) | 3 | Review |
 | T-44 | A general-purpose bot connected to WhatsApp (breaks Meta's ban, which could get numbers blocked) | WhatsApp can only be connected to Q&A, customer-care and lead bots, whose prompts stay on the owner's content (D-050) | 2/4 | Auto |
 | T-45 | Lead details collected without consent, or kept forever (DPDP) | A consent line with a stated purpose before anything is saved; the consent text's version stored with the lead; leads deleted on erasure and by retention | 5 | Auto |
+| T-60 | A bot's allowed origins used to inject into a response header (an origin like `https://a.example; script-src *` lands in the bubble's `frame-ancestors`) | Origins are normalised and matched against a strict pattern in code, and the database refuses anything else (`web_origins_valid`, migration 0011); the header is built only from values that pass the pattern again | 3 | Auto |
+| T-61 | A web session token copied from one site's page and used on another site, or after the key was revoked | Sessions are random, stored only as hashes, short-lived (12 h), tied to the Origin they started from (a request with another Origin is refused), and end with the key that started them (D-063) | 3 | Auto |
+| T-62 | Guessing an anonymous visitor's ID to read their chat | Visitor IDs are at least 22 random URL-safe characters (the server makes one when the client doesn't send one); never logged | 3 | Auto |
+| T-63 | Forged, replayed or long-lived identity tokens; algorithm tricks (`alg: none`, a token choosing its own algorithm) | HS256 only, chosen by us; constant-time signature check; `exp` required and at most an hour ahead; one secret per bot, envelope-encrypted, rotated with a 10-minute overlap; each token replaces the verified phone and email, so stale details stop counting (D-062) | 3 | Auto |
+| T-64 | Visitors' IP addresses or message text kept in Redis | Rate-limit keys hold keyed hashes of IPs (`IDENTITY_HASH_PEPPER`) and expire with their window; live events hold message IDs only, and the text is read from PostgreSQL through RLS (D-064, D-065) | 3 | Auto |
+| T-65 | The chat API used by a page on any site (CORS) to act with someone else's session | No cookies anywhere: keys and sessions travel in the `Authorization` header, so a page can only use tokens it already holds; credentials are never allowed in CORS; sessions are bound to their origin (T-61) | 3 | Auto |
 
 ## 5. Controls by layer (checklist)
 
@@ -187,6 +193,20 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 - [ ] CloudTrail on; root account MFA; budget and anomaly alerts
 - [ ] Containers run as non-root from minimal, scanned images
 - [ ] Encrypted backups; restore tested
+
+**Web chat and chat API** (Phase 3, D-060 – D-065)
+- [x] Publishable keys only start chats, only with their bot, and from browsers only on the
+      bot's allowed origins; secret keys are stored as SHA-256 hashes and shown once
+- [x] A secret key sent with an `Origin` header is refused and flagged as leaked
+- [x] Identity tokens: HS256 only, constant-time check, `exp` at most an hour ahead, per-bot
+      secrets envelope-encrypted and rotated with a 10-minute overlap
+- [x] Session tokens stored as hashes, 12-hour lifetime, bound to their origin and their key
+- [x] Allowed origins validated in code and by a database constraint before they reach a CSP
+      header
+- [x] Limits per visitor, IP (keyed hash), key and bot; Turnstile under attack; production
+      refuses Turnstile's public test keys
+- [x] Live events carry IDs only; messages are read from PostgreSQL through RLS
+- [x] Web messages are returned as plain text; replies stored as HTML are stripped to text
 
 **Supply chain and CI** (D-042)
 - [x] Lockfile in the repo; pnpm blocks dependency install scripts unless allowlisted

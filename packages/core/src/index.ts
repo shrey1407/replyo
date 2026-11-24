@@ -173,3 +173,5 @@ export {
   recordGap,
   type KnowledgeGap,
 } from './knowledge/gaps.js';
+// The web chat (Phase 3, ARCHITECTURE §18.10): keys, identity, sessions and messages.
+export * as webChat from './web/index.js';

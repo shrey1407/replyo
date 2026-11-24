@@ -33,8 +33,8 @@
 | O. Both apps (multi-channel) | 10 |
 | P. Web chat: the bubble and link pages | 13 |
 | Q. Bots and bot types | 10 |
-| R. Chat API and developer kit | 12 |
-| **Total** | **281** |
+| R. Chat API and developer kit | 20 |
+| **Total** | **289** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -413,4 +413,12 @@ The public chat API, `@replyo/client` and `@replyo/react` (D-052, ARCHITECTURE Â
 | EC-R10 | A logged-in user's identity token expires mid-chat | The kit asks the app's `getIdentityToken()` for a fresh one; meanwhile the chat continues and the history is kept | 3 | Auto |
 | EC-R11 | A server-to-server call waits for a reply that takes too long | `wait` gives up after 30 s with a `202` and the message ID; the reply can be fetched later | 3 | Auto |
 | EC-R12 | Reduced motion, a screen reader, or keyboard-only use | No animations with `prefers-reduced-motion`; new messages announced in an ARIA live region; everything reachable by keyboard | 3 | Manual |
+| EC-R60 | A logged-in user removes their phone number from their account | Their next identity token has no phone, so the phone saved earlier stops being verified: order tools never use a stale number (D-062) | 3 | Auto |
+| EC-R61 | A new bot's first chats arrive at the same moment | One web channel is created; the others find it (a unique index plus insert-or-read) | 3 | Auto |
+| EC-R62 | The live-event stream was trimmed, expired, or lost with Redis while a client was away | The server answers `reset`; the client reloads the history from PostgreSQL and reconnects from there | 3 | Auto |
+| EC-R63 | Redis is down when a visitor sends a message | The message is saved and gets `202`; the reconciler queues it once Redis is back; limits let requests through meanwhile; live events fall back to reloading the history | 3 | Auto |
+| EC-R64 | A session token is used from another website's page | Refused: a session only works from the origin that started it (D-063) | 3 | Auto |
+| EC-R65 | The owner switches the web chat off | New chats and new messages are refused with `web_chat_off`; the history stays (`pnpm replyo web:off`, the dashboard in Phase 4) | 3 | Auto |
+| EC-R66 | A bot is flooded with new chats from many addresses | The bot check (Turnstile) is required for new chats for 30 minutes; chats already open carry on (D-065) | 3 | Auto |
+| EC-R67 | An identity token arrives for a bot that has no identity secret yet | The person chats anonymously; the session response says `no_identity_secret`, so the developer knows what to set up | 3 | Auto |
 
