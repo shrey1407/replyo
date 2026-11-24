@@ -29,6 +29,26 @@ describe('uuidv7', () => {
     expect(ids.size).toBe(10_000);
   });
 
+  it('keeps the order of IDs made in the same millisecond, even past 4,096 of them', () => {
+    // A frozen clock just ahead of any ID made so far.
+    const at = Date.now() + 1_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+    try {
+      const ids = Array.from({ length: 10_000 }, () => uuidv7());
+      expect(new Set(ids).size).toBe(10_000);
+      expect([...ids].sort()).toEqual(ids);
+      // The first ones carry the clock's millisecond.
+      expect(parseInt(ids[0]!.replace(/-/g, '').slice(0, 12), 16)).toBe(at);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('keeps an explicit time exactly', () => {
+    const at = Date.UTC(2025, 0, 1);
+    expect(parseInt(uuidv7(at).replace(/-/g, '').slice(0, 12), 16)).toBe(at);
+  });
+
   it('rejects malformed IDs', () => {
     expect(isUuid('not-a-uuid')).toBe(false);
     expect(isUuid("'; drop table tenants; --")).toBe(false);
