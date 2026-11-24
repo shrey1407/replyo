@@ -57,6 +57,7 @@ beforeAll(async () => {
     keyring,
     telegramBaseUrl: telegram.baseUrl,
     tenantId,
+    botId: tenantId,
     token: fakeBotToken(botId),
     transport: 'polling',
     privacyUrl: 'https://replyo.example/privacy',

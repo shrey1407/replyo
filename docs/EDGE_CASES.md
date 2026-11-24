@@ -81,7 +81,7 @@
 | EC-B15 | Same text sent twice on purpose (two message IDs) | Two messages, merged by the debounce into one reply | 1 | Auto |
 | EC-B16 | Group messages | Out of scope; ignored safely (Telegram: the bot leaves the group — EC-N17) | 1 | Auto |
 | EC-B17 | Mixed scripts, emoji, right-to-left characters | Stored as UTF-8; displayed safely | 1 | Auto |
-| EC-B18 | A WhatsApp customer is known only by a username-based ID (BSUID) because Meta hid the number, and the number appears later | Today: the BSUID is the contact's ID, no phone is recorded, and order lookups fail safe. Phase 2 decides whether to key contacts on the BSUID, as Meta recommends | 2 | Manual |
+| EC-B18 | A WhatsApp customer is known only by a username-based ID (BSUID) because Meta hid the number, and the number appears later | Today: the BSUID is the contact's ID, no phone is recorded, and order lookups fail safe. Phase 5 (customer care, where identity unlocks orders) decides whether to key contacts on the BSUID, as Meta recommends | 5 | Manual |
 
 ## C. Conversation flow and timing
 

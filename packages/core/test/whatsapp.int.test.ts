@@ -115,6 +115,7 @@ describe('connecting a WhatsApp number (D-029)', () => {
         graphBaseUrl: h.telegram.graphBaseUrl,
         apiVersion: 'v27.0',
         tenantId,
+        botId: tenantId,
         phoneNumberId,
         wabaId: '812345678',
         accessToken: `fake-${'t'.repeat(30)}`,

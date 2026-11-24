@@ -9,6 +9,7 @@ import { telegramTokenContext } from '../telegram/connect.js';
 import * as texts from '../texts.js';
 
 const {
+  bots,
   channels,
   contacts,
   conversations,
@@ -69,7 +70,11 @@ interface Context {
   channelId: string;
   channelType: ChannelType;
   eventId: string;
+  /** The bot this channel belongs to (D-051): its name speaks, its skills decide. */
   business: string;
+  botId: string;
+  handoff: boolean;
+  fallbackContact: string | null;
   retentionMonths: number;
   privacyUrl: string;
   sends: string[];
@@ -116,12 +121,20 @@ export async function processEvent(
       return { status: 'already_done', sends: queued.map((m) => m.id), aiTurns: waiting };
     }
 
-    const [tenant] = await tx
-      .select({ name: tenants.name, settings: tenants.settings })
-      .from(tenants);
+    const [tenant] = await tx.select({ settings: tenants.settings }).from(tenants);
     const [channel] = await tx
-      .select({ type: channels.type, phoneNumberId: whatsappAccounts.phoneNumberId })
+      .select({
+        type: channels.type,
+        phoneNumberId: whatsappAccounts.phoneNumberId,
+        bot: {
+          id: bots.id,
+          name: bots.name,
+          skills: bots.skills,
+          fallbackContact: bots.fallbackContact,
+        },
+      })
       .from(channels)
+      .innerJoin(bots, eq(bots.id, channels.botId))
       .leftJoin(whatsappAccounts, eq(whatsappAccounts.channelId, channels.id))
       .where(eq(channels.id, event.channelId));
     if (!channel) return { status: 'not_found', sends: [], aiTurns: [] };
@@ -133,7 +146,10 @@ export async function processEvent(
       channelId: event.channelId,
       channelType: channel.type,
       eventId,
-      business: tenant?.name ?? 'this business',
+      business: channel.bot.name,
+      botId: channel.bot.id,
+      handoff: channel.bot.skills.handoff === true,
+      fallbackContact: channel.bot.fallbackContact,
       retentionMonths: Number.isInteger(retention) && retention > 0 ? retention : 12,
       privacyUrl: deps.privacyUrl,
       sends: [],
@@ -255,6 +271,7 @@ async function upsertConversation(
     .values({
       tenantId: ctx.tenantId,
       channelId: ctx.channelId,
+      botId: ctx.botId,
       contactId: contact.id,
       externalChatId: event.chat.externalId,
       lastInboundAt: now,
@@ -344,9 +361,14 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       await reply(texts.stoppedText(lang, ctx.business, ctx.channelType), 'compliance');
       return true;
     case 'help':
-      await reply(texts.helpText(lang, ctx.business), 'command');
+      await reply(texts.helpText(lang, ctx.business, ctx.handoff), 'command');
       return true;
     case 'human':
+      if (!ctx.handoff) {
+        // A bot without handoff can't promise a person: it shares the owner's contact (EC-Q03).
+        await reply(texts.noHandoffText(lang, ctx.business, ctx.fallbackContact), 'command');
+        return true;
+      }
       await ctx.tx
         .update(conversations)
         .set({ mode: 'human' })
@@ -358,7 +380,7 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       return true;
     default:
       if (event.command) {
-        await reply(texts.helpText(lang, ctx.business), 'command'); // unknown command
+        await reply(texts.helpText(lang, ctx.business, ctx.handoff), 'command'); // unknown command
         return true;
       }
   }
@@ -375,6 +397,7 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       await reply(
         texts.whatsappNotice(lang, {
           business: ctx.business,
+          handoff: ctx.handoff,
           privacyUrl: ctx.privacyUrl,
           retentionMonths: ctx.retentionMonths,
         }),
@@ -410,7 +433,18 @@ async function sendNotice(
   const person = randomToken(16);
   await ctx.tx.insert(pendingActions).values([
     { tenantId: ctx.tenantId, contactId: contact.id, action: 'consent', nonce: agree, expiresAt },
-    { tenantId: ctx.tenantId, contactId: contact.id, action: 'handoff', nonce: person, expiresAt },
+    // "Talk to a person" only exists for bots with handoff (D-050).
+    ...(ctx.handoff
+      ? [
+          {
+            tenantId: ctx.tenantId,
+            contactId: contact.id,
+            action: 'handoff' as const,
+            nonce: person,
+            expiresAt,
+          },
+        ]
+      : []),
   ]);
   await ctx.tx
     .update(contacts)
@@ -422,11 +456,12 @@ async function sendNotice(
       business: ctx.business,
       privacyUrl: ctx.privacyUrl,
       retentionMonths: ctx.retentionMonths,
+      handoff: ctx.handoff,
     }),
     'notice',
     [
       [{ text: labels.agree, callback_data: `v1:consent:${agree}` }],
-      [{ text: labels.person, callback_data: `v1:handoff:${person}` }],
+      ...(ctx.handoff ? [[{ text: labels.person, callback_data: `v1:handoff:${person}` }]] : []),
     ],
   );
 }
@@ -528,6 +563,9 @@ async function handleButton(ctx: Context, event: Extract<InboundEvent, { type: '
         .where(eq(contacts.id, contact.id));
       await reply(texts.consentThanks(lang, ctx.business));
     }
+  } else if (!ctx.handoff) {
+    // A button from before the bot lost its handoff skill.
+    await reply(texts.noHandoffText(lang, ctx.business, ctx.fallbackContact));
   } else {
     await ctx.tx
       .update(conversations)

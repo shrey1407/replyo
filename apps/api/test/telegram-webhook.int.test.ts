@@ -67,6 +67,7 @@ beforeAll(async () => {
     keyring: createLocalKeyring(new Map([[1, randomBytes(32)]])),
     telegramBaseUrl: telegram.baseUrl,
     tenantId,
+    botId: tenantId,
     token: fakeBotToken(botId),
     transport: 'webhook',
     webhookBaseUrl: apiUrl,

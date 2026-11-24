@@ -139,6 +139,7 @@ describe('the webhook drift check (EC-N31)', () => {
     const { channelId } = await connectTelegramBot({
       ...h.deps,
       tenantId,
+      botId: tenantId,
       token: fakeBotToken(botId),
       transport: 'webhook',
       webhookBaseUrl: 'https://replyo.test',

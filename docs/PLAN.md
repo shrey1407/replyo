@@ -448,6 +448,16 @@ question, Replyo finds the most relevant pieces and the AI answers only from the
 the answer came from — or says it doesn't know and shares the owner's contact. Until the
 dashboard (Phase 4), bots are created and fed from the command line and a small admin API.
 
+**Progress, in three milestones**
+- **Milestone 1 — bots: built 24 Nov 2026.** Accounts have many bots; each has a type, settings
+  and its own channels. Migration 0007 upgraded the Phase 1 data in place (tested on a database
+  holding Phase 1 data, and on your local one). Telegram's notice, help and command menu follow
+  the bot's skills, and the AI's prompt is built from the bot. Demo Store is now a customer-care
+  bot and Demo Clinic a Q&A bot with health rules.
+- **Milestone 2 — content:** text, Q&A pairs, files and websites turned into searchable pieces.
+- **Milestone 3 — answers:** search, the new AI turn with sources, the gap list, the budget and
+  the test-question set.
+
 **We build**
 - **Bots (D-051):**
   - accounts with many bots; each channel belongs to one bot;

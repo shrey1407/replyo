@@ -1,8 +1,11 @@
 import { parseArgs } from 'node:util';
+import type pg from 'pg';
 import { loadMigrateConfig, loadOrExit, TELEGRAM_TOKEN_PATTERN } from '@replyo/config';
 import {
+  BotError,
   connectTelegramBot,
   connectWhatsAppNumber,
+  resolveBotHandle,
   TelegramConnectError,
   WhatsAppConnectError,
 } from '@replyo/core';
@@ -13,6 +16,7 @@ import {
   createDb,
   createPool,
   credentialsFromUrl,
+  DEMO_BOTS,
   DEMO_TENANTS,
   getSchemaVersion,
   defaultMigrationsDir,
@@ -68,7 +72,7 @@ const isRealMeta = (baseUrl: string) => new URL(baseUrl).hostname === 'graph.fac
 /** The demo store's number on the fake WhatsApp (mock-channels). */
 const FAKE_WHATSAPP = { phoneNumberId: '700000000001', wabaId: '800000000001' };
 
-async function withAppDb<T>(work: (db: Db) => Promise<T>): Promise<T> {
+async function withAppDb<T>(work: (db: Db, pool: pg.Pool) => Promise<T>): Promise<T> {
   if (!config.DATABASE_URL) throw new Error(`${command} needs DATABASE_URL (the app role)`);
   const pool = createPool(config.DATABASE_URL, {
     applicationName: `replyo-${command}`,
@@ -76,10 +80,17 @@ async function withAppDb<T>(work: (db: Db) => Promise<T>): Promise<T> {
     onError: (err) => logger.error({ err }, 'database pool error'),
   });
   try {
-    return await work(createDb(pool));
+    return await work(createDb(pool), pool);
   } finally {
     await pool.end();
   }
+}
+
+/** A bot by its public handle (the demo bots: demo-store, demo-clinic). */
+async function botByHandle(pool: pg.Pool, handle: string | undefined) {
+  const bot = handle ? await resolveBotHandle(pool, handle) : undefined;
+  if (!bot) throw new Error(`no bot with the handle "${handle ?? ''}"`);
+  return bot;
 }
 
 function botSettings() {
@@ -147,21 +158,22 @@ async function runSeed(): Promise<void> {
       logger.info('no dev bots: set DEV_TELEGRAM_BOT_TOKENS to talk to your bots on Telegram');
       return;
     }
-    if (tokens.length > DEMO_TENANTS.length) {
-      throw new Error(`DEV_TELEGRAM_BOT_TOKENS has more than ${DEMO_TENANTS.length} tokens`);
+    if (tokens.length > DEMO_BOTS.length) {
+      throw new Error(`DEV_TELEGRAM_BOT_TOKENS has more than ${DEMO_BOTS.length} tokens`);
     }
     const settings = botSettings();
     for (const [i, token] of tokens.entries()) {
-      const tenant = DEMO_TENANTS[i]!;
+      const demo = DEMO_BOTS[i]!;
       const bot = await connectTelegramBot({
         ...settings,
         db,
-        tenantId: tenant.id,
+        tenantId: demo.tenantId,
+        botId: demo.id,
         token,
         transport: 'polling',
       });
       logger.info(
-        { business: tenant.name, bot: `@${bot.username}`, bot_id: bot.botUserId, fake },
+        { bot: demo.handle, telegram: `@${bot.username}`, bot_id: bot.botUserId, fake },
         'dev bot connected',
       );
     }
@@ -185,7 +197,8 @@ async function seedFakeWhatsApp(db: Db): Promise<void> {
     db,
     graphBaseUrl: config.META_GRAPH_BASE_URL,
     apiVersion: config.META_GRAPH_API_VERSION,
-    tenantId: DEMO_TENANTS[0].id,
+    tenantId: DEMO_BOTS[0].tenantId,
+    botId: DEMO_BOTS[0].id,
     ...FAKE_WHATSAPP,
     accessToken: `fake-${randomToken(24)}`,
     appSecret,
@@ -207,7 +220,7 @@ async function seedFakeWhatsApp(db: Db): Promise<void> {
   });
   if (!res.ok) throw new Error(`the fake WhatsApp refused the webhook (HTTP ${res.status})`);
   logger.info(
-    { business: DEMO_TENANTS[0].name, phone: connected.displayPhone, fake: true },
+    { bot: DEMO_BOTS[0].handle, phone: connected.displayPhone, fake: true },
     'dev WhatsApp number connected',
   );
 }
@@ -220,7 +233,7 @@ async function runConnectWhatsApp(): Promise<void> {
   const { values } = parseArgs({
     args: process.argv.slice(3),
     options: {
-      tenant: { type: 'string' },
+      bot: { type: 'string' },
       'phone-number-id': { type: 'string' },
       'waba-id': { type: 'string' },
     },
@@ -229,18 +242,20 @@ async function runConnectWhatsApp(): Promise<void> {
   const appSecret = process.env.WHATSAPP_APP_SECRET ?? '';
   delete process.env.WHATSAPP_ACCESS_TOKEN;
   delete process.env.WHATSAPP_APP_SECRET;
-  if (!values.tenant || !values['phone-number-id'] || !values['waba-id']) {
+  if (!values.bot || !values['phone-number-id'] || !values['waba-id']) {
     throw new Error(
-      'usage: WHATSAPP_ACCESS_TOKEN=… WHATSAPP_APP_SECRET=… migrate connect-whatsapp --tenant <id> --phone-number-id <id> --waba-id <id>',
+      'usage: WHATSAPP_ACCESS_TOKEN=… WHATSAPP_APP_SECRET=… migrate connect-whatsapp --bot <handle> --phone-number-id <id> --waba-id <id>',
     );
   }
-  await withAppDb(async (db) => {
+  await withAppDb(async (db, pool) => {
+    const bot = await botByHandle(pool, values.bot);
     const connected = await connectWhatsAppNumber({
       ...botSettings(),
       db,
       graphBaseUrl: config.META_GRAPH_BASE_URL,
       apiVersion: config.META_GRAPH_API_VERSION,
-      tenantId: values.tenant!,
+      tenantId: bot.tenantId,
+      botId: bot.botId,
       phoneNumberId: values['phone-number-id']!,
       wabaId: values['waba-id']!,
       accessToken,
@@ -259,14 +274,14 @@ async function runConnectWhatsApp(): Promise<void> {
 async function runConnectTelegram(): Promise<void> {
   const { values } = parseArgs({
     args: process.argv.slice(3),
-    options: { tenant: { type: 'string' }, transport: { type: 'string' } },
+    options: { bot: { type: 'string' }, transport: { type: 'string' } },
   });
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   delete process.env.TELEGRAM_BOT_TOKEN;
   const transport = values.transport ?? config.TELEGRAM_TRANSPORT;
-  if (!values.tenant || (transport !== 'webhook' && transport !== 'polling')) {
+  if (!values.bot || (transport !== 'webhook' && transport !== 'polling')) {
     throw new Error(
-      'usage: TELEGRAM_BOT_TOKEN=… migrate connect-telegram --tenant <id> [--transport webhook|polling]',
+      'usage: TELEGRAM_BOT_TOKEN=… migrate connect-telegram --bot <handle> [--transport webhook|polling]',
     );
   }
   if (!TELEGRAM_TOKEN_PATTERN.test(token)) {
@@ -275,11 +290,13 @@ async function runConnectTelegram(): Promise<void> {
   if (transport === 'webhook' && !config.APP_BASE_URL) {
     throw new Error('webhook mode needs APP_BASE_URL (the public address of the api)');
   }
-  await withAppDb(async (db) => {
+  await withAppDb(async (db, pool) => {
+    const target = await botByHandle(pool, values.bot);
     const bot = await connectTelegramBot({
       ...botSettings(),
       db,
-      tenantId: values.tenant!,
+      tenantId: target.tenantId,
+      botId: target.botId,
       token,
       transport,
       webhookBaseUrl: config.APP_BASE_URL,
@@ -331,7 +348,11 @@ try {
       break;
   }
 } catch (err) {
-  if (err instanceof TelegramConnectError || err instanceof WhatsAppConnectError) {
+  if (
+    err instanceof TelegramConnectError ||
+    err instanceof WhatsAppConnectError ||
+    err instanceof BotError
+  ) {
     logger.error({ code: err.code }, err.message);
   } else {
     logger.error({ err }, `${command} failed`);

@@ -9,6 +9,25 @@ export {
   type AiTurnRun,
 } from './ai/turn.js';
 export { redactSensitive, REDACTED } from './ai/redact.js';
+export {
+  assertChannelAllowed,
+  BOT_TEMPLATES,
+  BotError,
+  createBot,
+  CreateBotInput,
+  getBot,
+  HANDLE_PATTERN,
+  listBots,
+  resolveBotHandle,
+  suggestHandle,
+  TEMPLATE_PRESETS,
+  updateBot,
+  UpdateBotInput,
+  type Bot,
+  type BotErrorCode,
+  type BotSkills,
+  type BotTemplate,
+} from './bots.js';
 export { complianceIntent } from './compliance.js';
 export { hasConsent } from './consent.js';
 export {

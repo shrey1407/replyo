@@ -30,14 +30,14 @@ import {
   REPLY_OUTPUT,
   ReplyDecision,
   systemPrompt,
-  type BusinessType,
+  type BotProfile,
   type ChannelType,
   type PromptMessage,
 } from './prompt.js';
 import { redactSensitive } from './redact.js';
 import { startTyping, type TypingDependencies } from './typing.js';
 
-const { channels, contacts, conversations, llmRuns, messages, tenants } = schema;
+const { bots, channels, contacts, conversations, llmRuns, messages } = schema;
 
 /**
  * One AI turn per conversation (ARCHITECTURE §4.3 and §6, D-007):
@@ -127,7 +127,8 @@ interface Prepared {
   channelId: string;
   chatId: string;
   lang: texts.Lang;
-  business: { name: string; type: BusinessType; settings: Record<string, unknown> };
+  botId: string;
+  bot: BotProfile;
 }
 
 type Preparation = { kind: 'ready'; prepared: Prepared } | { kind: 'done'; result: AiTurnResult };
@@ -195,10 +196,10 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   if (!leased) throw new AiTurnBusyError();
 
   const [row] = await tx
-    .select({ contact: contacts, channel: channels, tenant: tenants })
+    .select({ contact: contacts, channel: channels, bot: bots })
     .from(contacts)
     .innerJoin(channels, eq(channels.id, leased.channelId))
-    .innerJoin(tenants, eq(tenants.id, leased.tenantId))
+    .innerJoin(bots, eq(bots.id, channels.botId))
     .where(eq(contacts.id, leased.contactId));
   const ids = pending.map((m) => m.id);
   const skip = async (reason: string) => {
@@ -207,8 +208,10 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
     return done('skipped', reason);
   };
   if (!row) return skip('missing');
-  const { contact, channel, tenant } = row;
+  const { contact, channel, bot } = row;
   if (leased.mode !== 'ai') return skip('human_mode');
+  // A paused or draft bot keeps saving messages but doesn't answer (EC-Q07).
+  if (bot.status !== 'live') return skip('bot_not_live');
   if (contact.optedOutAt) return skip('opted_out');
   if (contact.blockedAt) return skip('blocked');
   if (channel.status !== 'active') return skip('channel_not_active');
@@ -276,15 +279,22 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
       channelId: channel.id,
       chatId: leased.externalChatId,
       lang: texts.languageOf(contact.languageCode),
-      business: { name: tenant.name, type: tenant.businessType, settings: tenant.settings },
+      botId: bot.id,
+      bot: {
+        name: bot.name,
+        template: bot.template,
+        description: bot.description,
+        instructions: bot.instructions,
+        tone: bot.tone,
+        language: bot.language,
+        grounded: bot.grounded,
+        healthTopics: bot.healthTopics,
+        handoff: bot.skills.handoff === true,
+        fallbackContact: bot.fallbackContact,
+      },
     },
   };
 }
-
-const setting = (settings: Record<string, unknown>, key: string) => {
-  const value = settings[key];
-  return typeof value === 'string' ? value : undefined;
-};
 
 /** Our reply, in the channel's format. Telegram replies are HTML, so model text is escaped. */
 function formatForChannel(channel: ChannelType, text: string): string {
@@ -315,6 +325,7 @@ export async function runAiTurn(
     const model = extra.model ?? deps.ai.model;
     return tx.insert(llmRuns).values({
       tenantId,
+      botId: p.botId,
       conversationId,
       purpose: 'reply',
       provider: deps.llm.name,
@@ -337,16 +348,7 @@ export async function runAiTurn(
     maxOutputTokens: deps.ai.maxOutputTokens,
     timeoutMs: deps.ai.timeoutMs,
     output: REPLY_OUTPUT,
-    system: systemPrompt(
-      {
-        name: p.business.name,
-        type: p.business.type,
-        description: setting(p.business.settings, 'description'),
-        tone: setting(p.business.settings, 'tone'),
-        instructions: setting(p.business.settings, 'aiInstructions'),
-      },
-      p.channelType,
-    ),
+    system: systemPrompt(p.bot, p.channelType),
     messages: conversationTurns(
       p.history.map((m) => ({ ...m, text: m.text && redactSensitive(m.text) })),
       p.pending.map((m) => ({
@@ -443,20 +445,26 @@ export async function runAiTurn(
     if (llmFailure || !llmDecision) {
       // The provider is down, or its answer was unusable: say so politely (§4.8).
       await record(tx, 'error', { ...usage, errorCode: llmFailure?.kind ?? 'invalid_output' });
+      const id = await reply(texts.aiUnavailable(p.lang, p.bot.name), 'system', 'conversation');
+      await settle(tx, pendingIds, 'failed');
+      result = { status: 'fallback', reason: llmFailure?.kind, sends: [id] };
+    } else if (llmDecision.needs_human && !p.bot.handoff) {
+      // No person behind this bot (D-050): say so, and share the owner's contact (EC-Q03).
+      await record(tx, 'replied', usage);
       const id = await reply(
-        texts.aiUnavailable(p.lang, p.business.name),
+        texts.noHandoffText(p.lang, p.bot.name, p.bot.fallbackContact ?? null),
         'system',
         'conversation',
       );
-      await settle(tx, pendingIds, 'failed');
-      result = { status: 'fallback', reason: llmFailure?.kind, sends: [id] };
+      await settle(tx, pendingIds, 'answered');
+      result = { status: 'replied', reason: 'no_handoff', sends: [id] };
     } else if (llmDecision.needs_human) {
       await tx
         .update(conversations)
         .set({ mode: 'human' })
         .where(eq(conversations.id, conversationId));
       await record(tx, 'handoff', usage);
-      const id = await reply(texts.handoffText(p.lang, p.business.name), 'system', 'command');
+      const id = await reply(texts.handoffText(p.lang, p.bot.name), 'system', 'command');
       await settle(tx, pendingIds, 'answered');
       result = { status: 'handoff', sends: [id] };
     } else if (llmDecision.no_reply) {

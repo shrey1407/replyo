@@ -3,9 +3,10 @@ import { randomToken, sha256, type Keyring } from '@replyo/crypto';
 import { isUniqueViolation, schema, withTenant, type Db } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
 import { and, eq, inArray, ne } from 'drizzle-orm';
-import { BOT_COMMANDS, botDescription } from '../texts.js';
+import { getBot } from '../bots.js';
+import { botCommands, botDescription } from '../texts.js';
 
-const { channels, telegramBots, tenants } = schema;
+const { channels, conversations, telegramBots } = schema;
 
 export type TelegramConnectErrorCode =
   | 'invalid_token'
@@ -13,7 +14,7 @@ export type TelegramConnectErrorCode =
   | 'already_connected'
   | 'webhook_in_use'
   | 'telegram_setup_failed'
-  | 'unknown_business';
+  | 'unknown_bot';
 
 /** A connect problem the owner can act on. Messages are safe to show: no tokens in them. */
 export class TelegramConnectError extends Error {
@@ -31,6 +32,8 @@ export interface ConnectTelegramOptions {
   keyring: Keyring;
   telegramBaseUrl: string;
   tenantId: string;
+  /** The Replyo bot that answers on this Telegram bot (D-051). */
+  botId: string;
   token: string;
   /** polling: local development only (ARCHITECTURE §18.4). webhook: everywhere else. */
   transport: 'polling' | 'webhook';
@@ -72,7 +75,7 @@ function asConnectError(err: unknown): Error {
  * receives messages.
  */
 export async function connectTelegramBot(options: ConnectTelegramOptions): Promise<ConnectedBot> {
-  const { db, keyring, tenantId, token, transport, privacyUrl } = options;
+  const { db, keyring, tenantId, botId, token, transport, privacyUrl } = options;
   if (!telegram.TELEGRAM_TOKEN_PATTERN.test(token)) {
     throw new TelegramConnectError(
       'invalid_token',
@@ -106,25 +109,31 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
   const secret = transport === 'webhook' ? randomToken(32) : null;
 
   // 1. Save the bot, paused.
-  let saved: { channelId: string; business: string };
+  let saved: { channelId: string; business: string; handoff: boolean };
   try {
     saved = await withTenant(db, tenantId, async (tx) => {
-      const [tenant] = await tx.select({ name: tenants.name }).from(tenants);
-      if (!tenant) throw new TelegramConnectError('unknown_business', 'No such business.');
+      const bot = await getBot(tx, botId);
+      if (!bot) throw new TelegramConnectError('unknown_bot', 'No such bot.');
 
       const [existing] = await tx
-        .select({ channelId: telegramBots.channelId, secretHash: telegramBots.secretHash })
+        .select({
+          channelId: telegramBots.channelId,
+          secretHash: telegramBots.secretHash,
+          botId: channels.botId,
+        })
         .from(telegramBots)
+        .innerJoin(channels, eq(channels.id, telegramBots.channelId))
         .where(eq(telegramBots.botUserId, me.id));
       const channelId = existing?.channelId ?? uuidv7();
 
-      // One live Telegram bot per business: connecting a bot retires any other — a new
-      // bot, or an older one coming back. If the insert below fails, this rolls back too.
+      // One live Telegram bot per Replyo bot: connecting one retires any other — a new bot,
+      // or an older one coming back. If the insert below fails, this rolls back too.
       const retired = await tx
         .update(channels)
         .set({ status: 'disconnected', webhookKey: null })
         .where(
           and(
+            eq(channels.botId, botId),
             eq(channels.type, 'telegram'),
             ne(channels.status, 'disconnected'),
             ne(channels.id, channelId),
@@ -146,12 +155,20 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
       if (existing) {
         await tx
           .update(channels)
-          .set({ status: 'paused', displayName: `@${username}`, webhookKey })
+          .set({ botId, status: 'paused', displayName: `@${username}`, webhookKey })
           .where(eq(channels.id, channelId));
+        if (existing.botId !== botId) {
+          // The Telegram bot moved to another of the account's bots: its history moves with it.
+          await tx
+            .update(conversations)
+            .set({ botId })
+            .where(eq(conversations.channelId, channelId));
+        }
       } else {
         await tx.insert(channels).values({
           id: channelId,
           tenantId,
+          botId,
           type: 'telegram',
           status: 'paused',
           displayName: `@${username}`,
@@ -175,7 +192,7 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
       } else {
         await tx.insert(telegramBots).values({ ...fields, tenantId, channelId, botUserId: me.id });
       }
-      return { channelId, business: tenant.name };
+      return { channelId, business: bot.name, handoff: bot.skills.handoff === true };
     });
   } catch (err) {
     if (isUniqueViolation(err, 'telegram_bots_bot_user_id_key')) {
@@ -205,9 +222,9 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
         );
       }
     }
-    await client.setMyCommands(BOT_COMMANDS.en);
-    await client.setMyCommands(BOT_COMMANDS.hi, 'hi');
-    const description = botDescription(saved.business, privacyUrl);
+    await client.setMyCommands(botCommands('en', saved.handoff));
+    await client.setMyCommands(botCommands('hi', saved.handoff), 'hi');
+    const description = botDescription(saved.business, privacyUrl, saved.handoff);
     await client.setMyDescription(description.long);
     await client.setMyShortDescription(description.short);
   } catch (err) {

@@ -30,7 +30,7 @@ import {
   type FakeTelegramServer,
 } from './fake-telegram.js';
 import { testUrls } from './support.js';
-import { createTestTenant } from './tenants.js';
+import { createTestTenant, type TestBotOptions } from './tenants.js';
 
 export const quietLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
@@ -42,14 +42,19 @@ export interface Harness {
   /** The mock AI: inspect what reached it, or make it fail. */
   llm: MockLlmProvider;
   deps: HarnessDependencies;
-  business(name?: string): Promise<TestBusiness>;
+  business(name?: string, bot?: TestBotOptions): Promise<TestBusiness>;
+  /** A new fake Telegram bot for an existing Replyo bot — e.g. a second bot in one account. */
+  telegramBot(tenantId: string, replyoBotId: string): Promise<TestBusiness>;
   /** A business with a WhatsApp number on the fake WhatsApp. */
-  whatsappBusiness(name?: string): Promise<WhatsAppTestBusiness>;
+  whatsappBusiness(name?: string, bot?: TestBotOptions): Promise<WhatsAppTestBusiness>;
   close(): Promise<void>;
 }
 
 export interface TestBusiness {
   tenantId: string;
+  /** The Replyo bot (D-051); its ID is the account's ID. */
+  replyoBotId: string;
+  /** The fake Telegram bot's user ID. */
   botId: number;
   channelId: string;
   /** Saves and processes one update, runs its AI turn, and by default delivers the replies. */
@@ -107,18 +112,25 @@ export async function createHarness(): Promise<Harness> {
     logger: quietLogger,
   };
 
-  async function business(name = 'Test Shop'): Promise<TestBusiness> {
-    const tenantId = await createTestTenant(db, name);
+  async function business(name = 'Test Shop', bot: TestBotOptions = {}): Promise<TestBusiness> {
+    const tenantId = await createTestTenant(db, name, bot);
+    return telegramBot(tenantId, tenantId);
+  }
+
+  /** Connects a new fake Telegram bot to an existing Replyo bot (any bot of any account). */
+  async function telegramBot(tenantId: string, replyoBotId: string): Promise<TestBusiness> {
     const botId = newBotId();
     const { channelId } = await connectTelegramBot({
       ...deps,
       tenantId,
+      botId: replyoBotId,
       token: fakeBotToken(botId),
       transport: 'polling',
     });
     let nextUpdateId = 1;
     return {
       tenantId,
+      replyoBotId,
       botId,
       channelId,
       async receive(update, { deliver = true, ai = true } = {}) {
@@ -156,8 +168,11 @@ export async function createHarness(): Promise<Harness> {
     };
   }
 
-  async function whatsappBusiness(name = 'Test WhatsApp Shop'): Promise<WhatsAppTestBusiness> {
-    const tenantId = await createTestTenant(db, name);
+  async function whatsappBusiness(
+    name = 'Test WhatsApp Shop',
+    bot: TestBotOptions = {},
+  ): Promise<WhatsAppTestBusiness> {
+    const tenantId = await createTestTenant(db, name, bot);
     const phoneNumberId = newPhoneNumberId();
     const appSecret = randomBytes(16).toString('hex');
     const connected = await connectWhatsAppNumber({
@@ -165,6 +180,7 @@ export async function createHarness(): Promise<Harness> {
       graphBaseUrl: telegram.graphBaseUrl,
       apiVersion: 'v27.0',
       tenantId,
+      botId: tenantId,
       phoneNumberId,
       wabaId: `8${phoneNumberId}`,
       accessToken: `fake-${randomToken(24)}`,
@@ -231,6 +247,7 @@ export async function createHarness(): Promise<Harness> {
     llm,
     deps,
     business,
+    telegramBot,
     whatsappBusiness,
     close: async () => {
       await telegram.close();

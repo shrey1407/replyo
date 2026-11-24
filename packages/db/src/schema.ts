@@ -5,6 +5,7 @@
 import { uuidv7 } from '@replyo/shared';
 import {
   bigint,
+  boolean,
   customType,
   integer,
   jsonb,
@@ -26,10 +27,10 @@ const timestamps = {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 };
 
+/** An account: a business, a creator or a team. It can have many bots (D-051). */
 export const tenants = pgTable('tenants', {
   id: id(),
   name: text('name').notNull(),
-  businessType: text('business_type', { enum: ['d2c', 'clinic', 'coaching', 'retail'] }).notNull(),
   timezone: text('timezone').notNull().default('Asia/Kolkata'),
   settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default({}),
   status: text('status', { enum: ['active', 'suspended', 'deleted'] })
@@ -38,9 +39,63 @@ export const tenants = pgTable('tenants', {
   ...timestamps,
 });
 
+export const BOT_TEMPLATES = ['qa', 'support', 'leads', 'custom'] as const;
+export type BotTemplate = (typeof BOT_TEMPLATES)[number];
+
+/** What a bot can do beyond answering (D-050). Missing means off. */
+export interface BotSkills {
+  handoff?: boolean;
+  tickets?: boolean;
+  orders?: boolean;
+  leads?: boolean;
+}
+
+/**
+ * What each bot type starts with (D-050): a type is only a preset, and owners can change the
+ * skills later. Only start-from-scratch bots may answer from general knowledge.
+ */
+export const TEMPLATE_PRESETS: Record<BotTemplate, { grounded: boolean; skills: BotSkills }> = {
+  qa: { grounded: true, skills: {} },
+  support: { grounded: true, skills: { handoff: true, tickets: true, orders: true } },
+  leads: { grounded: true, skills: { leads: true } },
+  custom: { grounded: false, skills: {} },
+};
+
+/** One chatbot inside an account (D-051): its type, settings and, through channels, where it lives. */
+export const bots = pgTable('bots', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  name: text('name').notNull(),
+  handle: text('handle').notNull(),
+  template: text('template', { enum: BOT_TEMPLATES }).notNull(),
+  description: text('description'),
+  instructions: text('instructions'),
+  tone: text('tone'),
+  language: text('language', { enum: ['auto', 'en', 'hi'] })
+    .notNull()
+    .default('auto'),
+  greeting: text('greeting'),
+  fallbackContact: text('fallback_contact'),
+  grounded: boolean('grounded').notNull().default(true),
+  skills: jsonb('skills').$type<BotSkills>().notNull().default({}),
+  healthTopics: boolean('health_topics').notNull().default(false),
+  appearance: jsonb('appearance').$type<Record<string, unknown>>().notNull().default({}),
+  allowedOrigins: text('allowed_origins').array().notNull().default([]),
+  identitySecretCiphertext: bytea('identity_secret_ciphertext'),
+  keyVersion: integer('key_version'),
+  dailyBudgetMicroUsd: bigint('daily_budget_micro_usd', { mode: 'number' })
+    .notNull()
+    .default(2_000_000),
+  status: text('status', { enum: ['draft', 'live', 'paused'] })
+    .notNull()
+    .default('live'),
+  ...timestamps,
+});
+
 export const channels = pgTable('channels', {
   id: id(),
   tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
   type: text('type', { enum: ['whatsapp', 'telegram'] }).notNull(),
   status: text('status', { enum: ['active', 'paused', 'error', 'disconnected'] })
     .notNull()
@@ -130,6 +185,7 @@ export const conversations = pgTable('conversations', {
   id: id(),
   tenantId: uuid('tenant_id').notNull(),
   channelId: uuid('channel_id').notNull(),
+  botId: uuid('bot_id').notNull(),
   contactId: uuid('contact_id').notNull(),
   externalChatId: text('external_chat_id').notNull(),
   source: text('source'),
@@ -206,6 +262,7 @@ export const optOuts = pgTable('opt_outs', {
 export const llmRuns = pgTable('llm_runs', {
   id: id(),
   tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id'),
   conversationId: uuid('conversation_id'),
   purpose: text('purpose', { enum: ['reply'] }).notNull(),
   provider: text('provider').notNull(),
@@ -226,6 +283,7 @@ export const llmRuns = pgTable('llm_runs', {
 /** Every table that belongs to a tenant. */
 export const tenantTables = {
   tenants,
+  bots,
   channels,
   whatsappAccounts,
   telegramBots,

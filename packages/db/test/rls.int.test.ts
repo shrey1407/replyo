@@ -17,7 +17,7 @@ import {
   withTenant,
 } from '../src/index.js';
 
-const { channels, telegramBots, tenants } = schema;
+const { bots, channels, telegramBots, tenants } = schema;
 
 /** Tables with no tenant (ARCHITECTURE §9 "Global tables"). Everything else must have RLS. */
 const GLOBAL_TABLES = ['schema_migrations'];
@@ -62,16 +62,29 @@ beforeAll(async () => {
     [tenantB, channelB, 'Tenant B'],
   ] as const) {
     await withTenant(db, tenantId, async (tx) => {
-      await tx.insert(tenants).values({ id: tenantId, name, businessType: 'd2c' });
-      await tx
-        .insert(channels)
-        .values({ id: channelId, tenantId, type: 'telegram', displayName: `@${name}_bot` });
+      await tx.insert(tenants).values({ id: tenantId, name });
+      // Each account's first bot has the account's ID (as migration 0007 sets them up).
+      await tx.insert(bots).values({
+        id: tenantId,
+        tenantId,
+        name,
+        handle: `rls-${tenantId.replaceAll('-', '').slice(-12)}`,
+        template: 'qa',
+      });
+      await tx.insert(channels).values({
+        id: channelId,
+        tenantId,
+        botId: tenantId,
+        type: 'telegram',
+        displayName: `@${name}_bot`,
+      });
     });
   }
   await withTenant(db, tenantA, async (tx) => {
     await tx.insert(channels).values({
       id: whatsappChannelA,
       tenantId: tenantA,
+      botId: tenantA,
       type: 'whatsapp',
       displayName: '+91 demo',
     });
@@ -173,7 +186,9 @@ describe('tenant isolation (RLS)', () => {
   it('refuses to insert a row for another tenant', async () => {
     const code = await errorCode(
       withTenant(db, tenantA, (tx) =>
-        tx.insert(channels).values({ tenantId: tenantB, type: 'telegram', displayName: 'x' }),
+        tx
+          .insert(channels)
+          .values({ tenantId: tenantB, botId: tenantB, type: 'telegram', displayName: 'x' }),
       ),
     );
     expect(code).toBe('42501'); // new row violates row-level security policy

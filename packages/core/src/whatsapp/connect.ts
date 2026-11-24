@@ -3,15 +3,17 @@ import { randomToken, sha256, type Keyring } from '@replyo/crypto';
 import { isUniqueViolation, schema, withTenant, type Db } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
 import { and, eq, inArray, ne } from 'drizzle-orm';
+import { assertChannelAllowed, BotError, getBot } from '../bots.js';
 
-const { channels, tenants, whatsappAccounts } = schema;
+const { channels, conversations, whatsappAccounts } = schema;
 
 export type WhatsAppConnectErrorCode =
   | 'invalid_input'
   | 'invalid_credentials'
   | 'already_connected'
   | 'meta_unreachable'
-  | 'unknown_business';
+  | 'bot_type_not_allowed'
+  | 'unknown_bot';
 
 /** A connect problem the owner can act on. Messages are safe to show: no secrets in them. */
 export class WhatsAppConnectError extends Error {
@@ -30,6 +32,8 @@ export interface ConnectWhatsAppOptions {
   graphBaseUrl: string;
   apiVersion: string;
   tenantId: string;
+  /** The Replyo bot that answers on this number (D-051). Never a start-from-scratch bot. */
+  botId: string;
   phoneNumberId: string;
   wabaId: string;
   accessToken: string;
@@ -66,7 +70,7 @@ const APP_SECRET = /^[A-Za-z0-9]{16,128}$/;
 export async function connectWhatsAppNumber(
   options: ConnectWhatsAppOptions,
 ): Promise<ConnectedWhatsApp> {
-  const { db, keyring, tenantId, phoneNumberId } = options;
+  const { db, keyring, tenantId, botId, phoneNumberId } = options;
   if (!PHONE_NUMBER_ID.test(phoneNumberId) || !PHONE_NUMBER_ID.test(options.wabaId)) {
     throw new WhatsAppConnectError(
       'invalid_input',
@@ -104,21 +108,30 @@ export async function connectWhatsAppNumber(
   let channelId: string;
   try {
     channelId = await withTenant(db, tenantId, async (tx) => {
-      const [tenant] = await tx.select({ id: tenants.id }).from(tenants);
-      if (!tenant) throw new WhatsAppConnectError('unknown_business', 'No such business.');
+      const bot = await getBot(tx, botId);
+      if (!bot) throw new WhatsAppConnectError('unknown_bot', 'No such bot.');
+      try {
+        assertChannelAllowed(bot, 'whatsapp');
+      } catch (err) {
+        if (err instanceof BotError)
+          throw new WhatsAppConnectError('bot_type_not_allowed', err.message);
+        throw err;
+      }
 
       const [existing] = await tx
-        .select({ channelId: whatsappAccounts.channelId })
+        .select({ channelId: whatsappAccounts.channelId, botId: channels.botId })
         .from(whatsappAccounts)
+        .innerJoin(channels, eq(channels.id, whatsappAccounts.channelId))
         .where(eq(whatsappAccounts.phoneNumberId, phoneNumberId));
       const id = existing?.channelId ?? uuidv7();
 
-      // One live WhatsApp number per business: connecting one retires any other.
+      // One live WhatsApp number per Replyo bot: connecting one retires any other.
       const retired = await tx
         .update(channels)
         .set({ status: 'disconnected', webhookKey: null })
         .where(
           and(
+            eq(channels.botId, botId),
             eq(channels.type, 'whatsapp'),
             ne(channels.status, 'disconnected'),
             ne(channels.id, id),
@@ -148,13 +161,17 @@ export async function connectWhatsAppNumber(
       if (existing) {
         await tx
           .update(channels)
-          .set({ status: 'paused', displayName: info.displayPhoneNumber, webhookKey })
+          .set({ botId, status: 'paused', displayName: info.displayPhoneNumber, webhookKey })
           .where(eq(channels.id, id));
+        if (existing.botId !== botId) {
+          await tx.update(conversations).set({ botId }).where(eq(conversations.channelId, id));
+        }
         await tx.update(whatsappAccounts).set(secrets).where(eq(whatsappAccounts.channelId, id));
       } else {
         await tx.insert(channels).values({
           id,
           tenantId,
+          botId,
           type: 'whatsapp',
           status: 'paused',
           displayName: info.displayPhoneNumber,

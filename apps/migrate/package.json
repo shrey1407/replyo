@@ -15,6 +15,10 @@
     "@replyo/crypto": "workspace:*",
     "@replyo/db": "workspace:*",
     "@replyo/observability": "workspace:*",
-    "@replyo/shared": "workspace:*"
+    "@replyo/shared": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

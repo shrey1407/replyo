@@ -20,20 +20,34 @@ interface NoticeFacts {
   business: string;
   privacyUrl: string;
   retentionMonths: number;
+  /** Only bots with the handoff skill promise a person (D-050). */
+  handoff: boolean;
+}
+
+/** The notice's second paragraph: what answers, and whether a person can step in. */
+function whoAnswers(lang: Lang, f: NoticeFacts): string {
+  if (lang === 'hi') {
+    return f.handoff
+      ? html`मैं आपके सवालों के जवाब देने के लिए AI का इस्तेमाल करता हूँ, और ${f.business} की टीम का कोई व्यक्ति कभी भी बातचीत संभाल सकता है।`
+      : html`मैं ${f.business} की जानकारी से आपके सवालों के जवाब देने के लिए AI का इस्तेमाल करता हूँ।`;
+  }
+  return f.handoff
+    ? html`I use AI to answer your questions, and a person from ${f.business} can take over at any time.`
+    : html`I use AI to answer your questions from ${f.business}'s own information.`;
 }
 
 export function consentNotice(lang: Lang, f: NoticeFacts): string {
   if (lang === 'hi') {
     return [
       html`<b>नमस्ते! मैं ${f.business} का सहायक हूँ।</b>`,
-      html`मैं आपके सवालों के जवाब देने के लिए AI का इस्तेमाल करता हूँ, और ${f.business} की टीम का कोई व्यक्ति कभी भी बातचीत संभाल सकता है।`,
+      whoAnswers(lang, f),
       html`आपकी मदद के लिए यह चैट ${f.retentionMonths} महीने तक रखी जाती है। गोपनीयता सूचना: ${f.privacyUrl}`,
       'सहायक से बात करने के लिए <b>सहमत हूँ</b> दबाएँ। स्वचालित जवाब बंद करने के लिए कभी भी /stop भेजें।',
     ].join('\n\n');
   }
   return [
     html`<b>Hi! I'm the assistant for ${f.business}.</b>`,
-    html`I use AI to answer your questions, and a person from ${f.business} can take over at any time.`,
+    whoAnswers(lang, f),
     html`This chat is kept for up to ${f.retentionMonths} months to help you. Privacy notice: ${f.privacyUrl}`,
     'Tap <b>Agree &amp; continue</b> to chat with the assistant. Send /stop at any time to turn off automated replies.',
   ].join('\n\n');
@@ -55,20 +69,33 @@ export const consentThanks: Template = (lang, business) =>
 export const welcomeBack: Template = (lang) =>
   lang === 'hi' ? 'फिर से स्वागत है! मैं आपकी क्या मदद करूँ?' : 'Welcome back! How can I help?';
 
-export const helpText: Template = (lang, business) =>
-  lang === 'hi'
+export const helpText = (lang: Lang, business: string, handoff: boolean) =>
+  (lang === 'hi'
     ? [
         html`मैं ${business} का सहायक हूँ। अपना सवाल लिखें, या:`,
-        '/human — किसी व्यक्ति से बात करें',
+        handoff ? '/human — किसी व्यक्ति से बात करें' : '',
         '/privacy — गोपनीयता सूचना',
         '/stop — स्वचालित जवाब बंद करें',
-      ].join('\n')
+      ]
     : [
         html`I'm the assistant for ${business}. Ask me a question, or use:`,
-        '/human — talk to a person',
+        handoff ? '/human — talk to a person' : '',
         '/privacy — privacy notice',
         '/stop — turn off automated replies',
-      ].join('\n');
+      ]
+  )
+    .filter(Boolean)
+    .join('\n');
+
+/** Asked for a person, but the bot has no handoff skill: say so, and share the owner's contact. */
+export const noHandoffText = (lang: Lang, business: string, contact: string | null) => {
+  if (lang === 'hi') {
+    const base = 'मैं एक स्वचालित सहायक हूँ, इसलिए यहाँ आपको किसी व्यक्ति से नहीं जोड़ सकता।';
+    return contact ? `${base} ${html`${business} से संपर्क करें: ${contact}`}` : base;
+  }
+  const base = "I'm an automated assistant, so I can't connect you to a person here.";
+  return contact ? `${base} ${html`You can reach ${business} at ${contact}.`}` : base;
+};
 
 export const handoffText: Template = (lang, business) =>
   lang === 'hi'
@@ -97,14 +124,14 @@ export function whatsappNotice(lang: Lang, f: NoticeFacts): string {
   if (lang === 'hi') {
     return [
       html`<b>नमस्ते! मैं ${f.business} का सहायक हूँ।</b>`,
-      html`मैं आपके सवालों के जवाब देने के लिए AI का इस्तेमाल करता हूँ, और ${f.business} की टीम का कोई व्यक्ति कभी भी बातचीत संभाल सकता है।`,
+      whoAnswers(lang, f),
       html`आपकी मदद के लिए यह चैट ${f.retentionMonths} महीने तक रखी जाती है। गोपनीयता सूचना: ${f.privacyUrl}`,
       'स्वचालित जवाब बंद करने के लिए कभी भी STOP भेजें।',
     ].join('\n\n');
   }
   return [
     html`<b>Hi! I'm the assistant for ${f.business}.</b>`,
-    html`I use AI to answer your questions, and a person from ${f.business} can take over at any time.`,
+    whoAnswers(lang, f),
     html`This chat is kept for up to ${f.retentionMonths} months to help you. Privacy notice: ${f.privacyUrl}`,
     'Send STOP at any time to turn off automated replies.',
   ].join('\n\n');
@@ -127,6 +154,10 @@ export const privateChatsOnly = (botUsername: string) =>
 
 export const BUTTON_EXPIRED = 'This button has expired.';
 
+/** Bot menu commands (setMyCommands), per language; `/human` only for bots with handoff. */
+export const botCommands = (lang: Lang, handoff: boolean) =>
+  BOT_COMMANDS[lang].filter((c) => handoff || c.command !== 'human');
+
 /** Bot menu commands (setMyCommands), per language (ARCHITECTURE §18.5). */
 export const BOT_COMMANDS: Record<Lang, { command: string; description: string }[]> = {
   en: [
@@ -146,10 +177,13 @@ export const BOT_COMMANDS: Record<Lang, { command: string; description: string }
 };
 
 /** The bot's profile text (plain text, not HTML). */
-export const botDescription = (business: string, privacyUrl: string) => ({
-  long: `AI assistant for ${business}. A person from the team can take over at any time. Privacy: ${privacyUrl}`.slice(
-    0,
-    512,
-  ),
-  short: `AI assistant for ${business} — a person can take over.`.slice(0, 120),
+export const botDescription = (business: string, privacyUrl: string, handoff = true) => ({
+  long: (handoff
+    ? `AI assistant for ${business}. A person from the team can take over at any time. Privacy: ${privacyUrl}`
+    : `AI assistant for ${business}. Privacy: ${privacyUrl}`
+  ).slice(0, 512),
+  short: (handoff
+    ? `AI assistant for ${business} — a person can take over.`
+    : `AI assistant for ${business}.`
+  ).slice(0, 120),
 });

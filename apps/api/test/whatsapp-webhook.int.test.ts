@@ -68,6 +68,7 @@ beforeAll(async () => {
     graphBaseUrl: fakes.graphBaseUrl,
     apiVersion: 'v27.0',
     tenantId,
+    botId: tenantId,
     phoneNumberId,
     wabaId: '8123456789',
     accessToken: `fake-${randomToken(24)}`,

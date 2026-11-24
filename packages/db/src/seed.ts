@@ -1,47 +1,70 @@
-import type { Db } from './pool.js';
 import { sql } from 'drizzle-orm';
-import { tenants } from './schema.js';
+import type { Db } from './pool.js';
+import { bots, TEMPLATE_PRESETS, tenants } from './schema.js';
 import { withTenant } from './tenant.js';
 
 /**
- * Demo businesses for local development. Fixed IDs, so they are easy to find and the
- * seed is safe to run again. Their Telegram bots are connected in Phase 1.
+ * Demo accounts for local development, each with one demo bot. Fixed IDs (a demo bot's ID is
+ * its account's ID, as migration 0007 gives every Phase 1 business), so they're easy to find
+ * and the seed is safe to run again.
  */
 export const DEMO_TENANTS = [
+  { id: '0193a8b0-0000-7000-8000-000000000001', name: 'Demo Store' },
+  { id: '0193a8b0-0000-7000-8000-000000000002', name: 'Demo Clinic' },
+] as const;
+
+export const DEMO_BOTS = [
   {
-    id: '0193a8b0-0000-7000-8000-000000000001',
+    id: DEMO_TENANTS[0].id,
+    tenantId: DEMO_TENANTS[0].id,
     name: 'Demo Store',
-    businessType: 'd2c',
-    settings: {
-      description:
-        'Demo Store sells cotton kurtas, t-shirts and accessories online. Delivery across India in 3-5 working days. Cash on delivery on orders under Rs 5,000. Returns within 7 days of delivery.',
-      tone: 'friendly',
-    },
+    handle: 'demo-store',
+    template: 'support',
+    description:
+      'Demo Store sells cotton kurtas, t-shirts and accessories online. Delivery across India in 3-5 working days. Cash on delivery on orders under Rs 5,000. Returns within 7 days of delivery.',
+    tone: 'friendly',
+    fallbackContact: 'help@demostore.example or +91 80 4000 1234 (10 am to 7 pm)',
+    healthTopics: false,
   },
   {
-    id: '0193a8b0-0000-7000-8000-000000000002',
+    id: DEMO_TENANTS[1].id,
+    tenantId: DEMO_TENANTS[1].id,
     name: 'Demo Clinic',
-    businessType: 'clinic',
-    settings: {
-      description:
-        'Demo Clinic is a family clinic in Bengaluru, open Monday to Saturday, 9 am to 7 pm. Appointments by phone or at the front desk; walk-ins are welcome before 5 pm.',
-      tone: 'calm and reassuring',
-    },
+    handle: 'demo-clinic',
+    template: 'qa',
+    description:
+      'Demo Clinic is a family clinic in Bengaluru, open Monday to Saturday, 9 am to 7 pm. Appointments by phone or at the front desk; walk-ins are welcome before 5 pm.',
+    tone: 'calm and reassuring',
+    fallbackContact: 'the front desk on +91 80 4000 5678',
+    healthTopics: true,
   },
 ] as const;
 
 /** Runs as the app role, through withTenant — the seed obeys the same RLS rules as the app. */
 export async function seedDemoData(db: Db): Promise<void> {
   for (const tenant of DEMO_TENANTS) {
-    await withTenant(db, tenant.id, async (tx) => {
-      // Fills in demo settings that are missing; anything already set is kept.
-      await tx
-        .insert(tenants)
-        .values(tenant)
+    await withTenant(db, tenant.id, (tx) =>
+      tx.insert(tenants).values(tenant).onConflictDoNothing(),
+    );
+  }
+  for (const bot of DEMO_BOTS) {
+    const preset = TEMPLATE_PRESETS[bot.template];
+    await withTenant(db, bot.tenantId, (tx) =>
+      tx
+        .insert(bots)
+        .values({ ...bot, grounded: preset.grounded, skills: preset.skills })
         .onConflictDoUpdate({
-          target: tenants.id,
-          set: { settings: sql`excluded.settings || ${tenants.settings}` },
-        });
-    });
+          target: bots.id,
+          // Fills in what's missing; anything already set (say, from the CLI) is kept. Migration
+          // 0007 named an existing demo bot after its business plus a random suffix: give it
+          // its demo handle.
+          set: {
+            handle: sql`CASE WHEN ${bots.handle} LIKE ${`${bot.handle}-%`} THEN excluded.handle ELSE ${bots.handle} END`,
+            description: sql`coalesce(${bots.description}, excluded.description)`,
+            tone: sql`coalesce(${bots.tone}, excluded.tone)`,
+            fallbackContact: sql`coalesce(${bots.fallbackContact}, excluded.fallback_contact)`,
+          },
+        }),
+    );
   }
 }

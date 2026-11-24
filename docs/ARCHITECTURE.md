@@ -596,6 +596,12 @@ Isolation between accounts is layered:
 
 ## 9. Data model
 
+**As built (Phase 2, milestone 1):** migration 0007 turned every Phase 1 business into an account
+with one bot whose ID is the account's own ID, so the upgrade is deterministic; a test runs it on
+a database holding Phase 1 data. Channels are unique per bot and type (it was per account), and a
+Telegram bot or WhatsApp number moved to another of the account's bots takes its conversations
+along.
+
 All IDs are UUIDv7 (D-027). Money is stored as integers (paise; micro-dollars for AI costs).
 Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 
@@ -605,7 +611,7 @@ Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 |---|---|---|
 | `tenants` | One row per account: a business, a creator or a team | `name`, `timezone`, `settings` (hours, holidays, retention), `status`. Phase 1's `business_type` moves to the account's bots (D-051) |
 | `memberships` | Who works where | `user_id`, `tenant_id`, `role` (owner / admin / agent). Users, sessions and invitations live in the auth library's tables |
-| `bots` | One chatbot (D-051) | `name`, `handle` (its shareable link), `template` (qa / support / leads / custom), `instructions`, `tone`, `language`, `greeting`, `fallback_contact`, `grounded` (answer only from content), `skills` (handoff, tickets, orders, leads), `health_topics`, `appearance` (colours, avatar, position), `allowed_origins`, `identity_secret_ciphertext` + `key_version` (signs logged-in users, D-052), `status` (draft / live / paused) |
+| `bots` | One chatbot (D-051) | `name`, `handle` (its shareable link; found before the account is known through the narrow `resolve_bot_handle()`), `template` (qa / support / leads / custom), `description`, `instructions`, `tone`, `language`, `greeting`, `fallback_contact`, `grounded` (answer only from content), `skills` (handoff, tickets, orders, leads), `health_topics`, `appearance` (colours, avatar, position), `allowed_origins`, `identity_secret_ciphertext` + `key_version` (signs logged-in users, D-052), `status` (draft / live / paused) |
 | `api_keys` | Keys for the chat API (D-052) | `bot_id`, `kind` (publishable / secret), `prefix` (shown in the dashboard); a publishable key is stored as is (it isn't a secret), a secret key only as a SHA-256 `hash`; `last_used_at`, `revoked_at`, `created_by` |
 | `channels` | Each place a bot lives: a WhatsApp number, a Telegram bot, or the web | `bot_id` (each channel belongs to one bot), `type` (whatsapp / telegram / web — one web channel per bot), `status` (active / paused / error / disconnected), `display_name` (number or @username), `webhook_key` (random, unique — Telegram and bring-your-own WhatsApp), `connected_at`; at most one live channel of each type per business |
 | `whatsapp_accounts` | WhatsApp details of a channel | `channel_id`, `phone_number_id` (globally unique), `waba_id`, `display_phone`, `token_ciphertext`, `app_secret_ciphertext` (checks webhook signatures), `verify_token_hash` (Meta's handshake), `key_version` |
@@ -880,7 +886,7 @@ Telegram".
   then.
 - Telegram webhook mode on your laptop: `docker compose --profile tunnel up`, put the token in
   `.env` as `TELEGRAM_BOT_TOKEN` (never on the command line, where shell history keeps it), then
-  `pnpm --filter @replyo/migrate run cli connect-telegram --tenant <id> --transport webhook`
+  `pnpm --filter @replyo/migrate run cli connect-telegram --bot <handle> --transport webhook`
   (Telegram only calls HTTPS URLs on ports 443, 80, 88 or 8443; the tunnel provides one).
 - The fake Telegram's control API (`/_control/telegram/<bot id>/…`) plays the customer,
   shows what the bot sent and injects failures (flood control, outages). `pnpm demo` and all

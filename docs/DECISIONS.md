@@ -1069,6 +1069,13 @@ D-030.*
   isolation boundary is simpler to prove than two.
 - **Trade-off:** a bug could mix up two bots *of the same account* (never two accounts), so tests
   check that a bot only ever searches its own content.
+- **As built (Phase 2, milestone 1):**
+  - The migrated bot takes its account's own ID, so the upgrade needs no lookup table and the
+    seed can find it; a test runs the migration on a database holding Phase 1 data.
+  - Type presets live next to the schema (`TEMPLATE_PRESETS`); changing a bot's type re-applies
+    its preset, while its handle, channels and history stay.
+  - A bot without handoff never shows "Talk to a person" or `/human`, in the notice, the help or
+    Telegram's command menu, and the AI's "needs a person" becomes the owner's contact.
 - **Say it like this:** "Accounts are the security boundary and bots are the product unit: RLS
   keeps accounts apart, and tests keep one account's bots apart."
 

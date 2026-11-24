@@ -28,6 +28,7 @@ const connect = (tenantId: string, token: string, transport: 'polling' | 'webhoo
     keyring,
     telegramBaseUrl: telegram.baseUrl,
     tenantId,
+    botId: tenantId,
     token,
     transport,
     webhookBaseUrl: 'https://api.replyo.example',

@@ -7,10 +7,20 @@ const business = 'Asha & Sons <Clinic> "24x7"';
 const url = 'https://replyo.example/privacy?a=1&b=2';
 
 const rendered = (lang: texts.Lang): [string, string][] => [
-  ['consentNotice', texts.consentNotice(lang, { business, privacyUrl: url, retentionMonths: 12 })],
+  [
+    'consentNotice',
+    texts.consentNotice(lang, { business, privacyUrl: url, retentionMonths: 12, handoff: true }),
+  ],
+  [
+    'consentNotice without handoff',
+    texts.consentNotice(lang, { business, privacyUrl: url, retentionMonths: 12, handoff: false }),
+  ],
   ['consentThanks', texts.consentThanks(lang, business)],
   ['welcomeBack', texts.welcomeBack(lang, business)],
-  ['helpText', texts.helpText(lang, business)],
+  ['helpText', texts.helpText(lang, business, true)],
+  ['helpText without handoff', texts.helpText(lang, business, false)],
+  ['noHandoffText', texts.noHandoffText(lang, business, 'help@shop.example & +91 80 4000 1234')],
+  ['noHandoffText without a contact', texts.noHandoffText(lang, business, null)],
   ['handoffText', texts.handoffText(lang, business)],
   ['privacyText', texts.privacyText(lang, business, url)],
   ['stoppedText', texts.stoppedText(lang, business)],
@@ -47,7 +57,12 @@ describe('the consent notice', () => {
   it.each(['en', 'hi'] as const)(
     '(%s) names the business, the AI, the retention and the privacy link',
     (lang) => {
-      const notice = texts.consentNotice(lang, { business, privacyUrl: url, retentionMonths: 12 });
+      const notice = texts.consentNotice(lang, {
+        business,
+        privacyUrl: url,
+        retentionMonths: 12,
+        handoff: true,
+      });
       expect(notice).toContain(telegram.escapeHtml(business));
       expect(notice).toContain('AI');
       expect(notice).toContain('12');
@@ -55,4 +70,20 @@ describe('the consent notice', () => {
       expect(notice).toContain('/stop');
     },
   );
+});
+
+describe('bots without handoff (D-050)', () => {
+  it.each(['en', 'hi'] as const)('(%s) never promise a person, or list /human', (lang) => {
+    const facts = { business, privacyUrl: url, retentionMonths: 12, handoff: false };
+    const person = lang === 'hi' ? 'व्यक्ति' : 'person';
+    expect(texts.consentNotice(lang, facts)).not.toContain(person);
+    expect(texts.whatsappNotice(lang, facts)).not.toContain(person);
+    expect(texts.helpText(lang, business, false)).not.toContain('/human');
+    expect(texts.botCommands(lang, false).map((c) => c.command)).not.toContain('human');
+    expect(texts.botCommands(lang, true).map((c) => c.command)).toContain('human');
+  });
+
+  it('shares the contact, escaped', () => {
+    expect(texts.noHandoffText('en', business, 'a & b')).toContain('a &amp; b');
+  });
 });

@@ -28,12 +28,13 @@ beforeAll(async () => {
   h = await createHarness();
   shop = await h.business('Kurta Corner');
   await shop.query((tx) =>
-    tx.update(schema.tenants).set({
-      settings: {
+    tx
+      .update(schema.bots)
+      .set({
         description: 'Cotton kurtas for men and women. Delivery across India in 3-5 days.',
         tone: 'warm',
-      },
-    }),
+      })
+      .where(eq(schema.bots.id, shop.replyoBotId)),
   );
 });
 afterAll(async () => {
@@ -350,14 +351,8 @@ describe('what never reaches the AI', () => {
     expect(sentTo(shop, zara).at(-1)?.text).toBe(texts.mediaFallback('en', 'Kurta Corner'));
   });
 
-  it('clinic rules are added for clinics', async () => {
-    const clinic = await h.business('Sunrise Clinic');
-    await clinic.query((tx) =>
-      tx
-        .update(schema.tenants)
-        .set({ businessType: 'clinic' })
-        .where(eq(schema.tenants.id, clinic.tenantId)),
-    );
+  it('health-topics rules are added when the bot has them switched on', async () => {
+    const clinic = await h.business('Sunrise Clinic', { template: 'qa', healthTopics: true });
     const before = h.llm.requests.length;
     await clinic.receive(
       textUpdate('I have a fever, what should I take?', await consented(clinic)),
