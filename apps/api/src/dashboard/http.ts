@@ -1,0 +1,91 @@
+import {
+  AccountError,
+  BotError,
+  SourceError,
+  TelegramConnectError,
+  WhatsAppConnectError,
+} from '@replyo/core';
+import { PasswordRuleError } from '@replyo/auth';
+import type { ErrorRequestHandler, Request } from 'express';
+
+/**
+ * Errors the dashboard shows people: a stable code for the browser, and a message written for
+ * a person. Anything else is a bug and becomes the app's generic 500 (details only in the
+ * masked logs).
+ */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
+const NOT_FOUND = new Set(['not_found', 'unknown_bot']);
+
+/** The status for each kind of "no" the core can give. */
+function statusOf(code: string): number {
+  if (NOT_FOUND.has(code)) return 404;
+  if (code === 'forbidden') return 403;
+  if (['handle_taken', 'already_member', 'already_connected', 'last_owner'].includes(code)) {
+    return 409;
+  }
+  if (code === 'meta_unreachable' || code === 'telegram_setup_failed') return 502;
+  return 400;
+}
+
+export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  let mapped: HttpError | undefined;
+  if (err instanceof HttpError) mapped = err;
+  else if (
+    err instanceof BotError ||
+    err instanceof SourceError ||
+    err instanceof AccountError ||
+    err instanceof TelegramConnectError ||
+    err instanceof WhatsAppConnectError
+  ) {
+    mapped = new HttpError(statusOf(err.code), err.code, err.message);
+  } else if (err instanceof PasswordRuleError) {
+    mapped = new HttpError(400, 'weak_password', err.message);
+  } else {
+    // Body parsers: a malformed or oversized body. Never echo it (it may hold a token).
+    const type = (err as { type?: unknown }).type;
+    if (type === 'entity.parse.failed') {
+      mapped = new HttpError(400, 'invalid_json', 'The request body is not valid JSON.');
+    } else if (type === 'entity.too.large') {
+      mapped = new HttpError(413, 'too_large', 'That is too big.');
+    }
+  }
+  if (!mapped) return next(err);
+  if (mapped.retryAfterSeconds) res.setHeader('retry-after', String(mapped.retryAfterSeconds));
+  if (mapped.status >= 500) res.locals.log?.warn({ code: mapped.code }, 'dashboard request failed');
+  res.status(mapped.status).json({
+    error: mapped.code,
+    message: mapped.message,
+    request_id: res.locals.requestId,
+  });
+};
+
+export const notFound = (what = 'That') =>
+  new HttpError(404, 'not_found', `${what} was not found.`);
+
+/** Express request headers as Web Headers, for the sign-in library. */
+export function webHeaders(req: Request): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) value.forEach((v) => headers.append(key, v));
+    else headers.set(key, value);
+  }
+  return headers;
+}
+
+/** A string from a query parameter (Express gives arrays for repeated keys). */
+export function queryString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}

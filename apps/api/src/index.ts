@@ -14,6 +14,7 @@ import { createLogger, flushErrorReports, initSentry, reportError } from '@reply
 import { createProducerConnection, createQueues, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck } from '@replyo/shared';
 import { createApp } from './app.js';
+import { createDashboard } from './dashboard/index.js';
 import { telegramWebhookRouter } from './telegram-webhook.js';
 import { whatsappWebhookRouter } from './whatsapp-webhook.js';
 
@@ -55,6 +56,8 @@ redis.on('error', (err) => logger.warn({ err }, 'redis connection error'));
 shutdown.register({ name: 'redis', close: async () => void (await redis.quit()) });
 const queues = createQueues(redis);
 shutdown.register({ name: 'queues', close: () => queues.close() });
+// The dashboard's API under /api, and its live updates (Phase 4, docs/TRACKS.md track C).
+const dashboard = createDashboard({ pool, db: createDb(pool), redis, queues, logger });
 
 let shuttingDown = false;
 const app = createApp({
@@ -75,6 +78,7 @@ const app = createApp({
       enqueueEvent: (job) => enqueueEvent(queues, job),
       logger,
     }),
+    dashboard.router,
   ],
   isShuttingDown: () => shuttingDown,
   onError: (err) => reportError(err),
@@ -88,6 +92,9 @@ server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
 shutdown.register({ name: 'http server', close: () => closeServer(server) });
+dashboard.attach(server);
+// Closes before the HTTP server, so open WebSockets don't hold it up.
+shutdown.register({ name: 'dashboard', close: () => dashboard.close() });
 shutdown.register({ name: 'readiness', close: () => void (shuttingDown = true) });
 
 /** Stops accepting connections and waits for in-flight requests to finish. */

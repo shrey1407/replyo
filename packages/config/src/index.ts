@@ -18,3 +18,10 @@ export {
   NODE_ENVS,
   TELEGRAM_TOKEN_PATTERN,
 } from './schema.js';
+export {
+  loadDashboardConfig,
+  loadMailConfig,
+  type DashboardConfig,
+  type MailConfig,
+} from './dashboard.js';
+export { DEV_AUTH_SECRET } from './schema.js';

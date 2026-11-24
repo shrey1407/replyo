@@ -173,3 +173,81 @@ export {
   recordGap,
   type KnowledgeGap,
 } from './knowledge/gaps.js';
+// ---- Phase 4: the dashboard (accounts, roles, the builder's views) ----
+export {
+  AccountError,
+  accountsOfUser,
+  addMember,
+  changeRole,
+  createAccount,
+  getAccountSettings,
+  listMembers,
+  ownerCount,
+  removeMember,
+  RETENTION_CHOICES,
+  roleIn,
+  ROLES,
+  updateAccountSettings,
+  type AccountErrorCode,
+  type AccountSettings,
+  type Member,
+  type Role,
+  type UserAccount,
+} from './accounts/members.js';
+export {
+  acceptInvitation,
+  createInvitation,
+  findInvitation,
+  INVITATION_LIFETIME_MS,
+  listOpenInvitations,
+  normalizeEmail,
+  revokeInvitation,
+  type FoundInvitation,
+  type Invitation,
+} from './accounts/invitations.js';
+export {
+  auditIn,
+  listAudit,
+  recordAudit,
+  type AuditAction,
+  type AuditDetails,
+  type AuditEntry,
+  type AuditView,
+} from './accounts/audit.js';
+export {
+  createMemoryMailer,
+  createSmtpMailer,
+  dashboardLinks,
+  invitationEmail,
+  passwordResetEmail,
+  type MailMessage,
+  type Mailer,
+} from './mail.js';
+export {
+  BotAppearance,
+  deleteBot,
+  getLiveBot,
+  listBotSummaries,
+  updateBotAppearance,
+  type BotSummary,
+} from './dashboard/bots.js';
+export {
+  disconnectChannel,
+  disconnectChannelsIn,
+  finishCleanup,
+  listBotChannels,
+  type ChannelView,
+  type CleanupDependencies,
+  type PendingCleanup,
+} from './dashboard/channels.js';
+export {
+  getConversation,
+  listConversations,
+  listMessages,
+  type ConversationDetail,
+  type ConversationItem,
+  type MessageView,
+} from './dashboard/conversations.js';
+export { costsByDay, type BotBudget, type CostDay } from './dashboard/costs.js';
+export { listFaqs, removeFaq, type Faq } from './dashboard/faqs.js';
+export { botPrivacyUrl } from './privacy/page.js';

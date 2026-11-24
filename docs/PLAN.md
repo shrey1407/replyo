@@ -590,6 +590,16 @@ it — copy the script tag or the link, connect Telegram or WhatsApp, or create 
 every conversation and what their bots couldn't answer. And when someone asks for their data to
 be deleted, it really happens.
 
+**Progress — track C of [TRACKS.md](TRACKS.md), in three milestones**
+- **Milestone 1 — sign-in and the dashboard API: built 24 Nov 2026.** Better Auth for who you
+  are, our own RLS tables for what you may do (D-070), called as a library behind six routes of
+  our own (D-071). Accounts by invitation (`pnpm replyo invite`, emails through Mailpit locally);
+  owner / admin / agent checked on every route, with a test that calls every route as every
+  role; CSRF tokens, Origin checks, rate limits with growing lockouts, an append-only audit log.
+  REST routes for bots, content, the gap list, conversations, costs and connecting Telegram and
+  WhatsApp, all through `withTenant`. Live updates over Socket.IO, fed by the job queues' own
+  events (D-073). Deleting a bot keeps its conversations until retention ends (D-074).
+
 **We build**
 - Auth (Better Auth library): login, secure sessions, roles (owner / admin / agent), invites,
   password reset, email verification, rate limits, CSRF protection, an audit log. Accounts are

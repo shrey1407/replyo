@@ -1,0 +1,50 @@
+import type { AuthService } from '@replyo/auth';
+import type { DashboardConfig } from '@replyo/config';
+import type { Mailer, Source } from '@replyo/core';
+import type { Keyring } from '@replyo/crypto';
+import type { Db } from '@replyo/db';
+import type { Logger } from '@replyo/observability';
+import type { Request, Response } from 'express';
+import type pg from 'pg';
+import type { Access, Permission } from './access.js';
+import type { Limit } from './rate-limit.js';
+
+/** Hints for the browser (D-020): "this changed, fetch it again". IDs only, never content. */
+export interface LiveEvents {
+  toAccount(tenantId: string, event: LiveEventName, data: Record<string, string>): void;
+  /** Ends live connections (a removed member, a signed-out or switched session). */
+  disconnect(room: { session: string } | { member: [tenantId: string, userId: string] }): void;
+}
+
+export type LiveEventName =
+  'source.updated' | 'bot.updated' | 'conversation.updated' | 'message.updated' | 'gap.updated';
+
+export interface DashboardContext {
+  db: Db;
+  pool: pg.Pool;
+  auth: AuthService;
+  access: Access;
+  config: DashboardConfig;
+  mailer: Mailer;
+  keyring: Keyring;
+  /** Queues a source's reading; false when Redis is down (the reconciler catches up). */
+  queueRead(source: Source): Promise<boolean>;
+  live: LiveEvents;
+  logger: Logger;
+}
+
+export interface RouteSpec {
+  method: 'get' | 'post' | 'patch' | 'delete';
+  path: string;
+  /**
+   * public: nobody is signed in yet (sign-in, invitations, privacy pages).
+   * session: signed in, whatever the account. A permission: a member of the session's account
+   * whose role allows it (ROLE_PERMISSIONS).
+   */
+  access: 'public' | 'session' | Permission;
+  /** How the body is read — after the access checks, so strangers' bodies are never parsed. */
+  body?: 'json' | 'large-json' | 'file';
+  /** An extra limit on top of the per-user one (sign-in, reset emails, invitations). */
+  limit?: { bucket: string; by: 'ip' | 'user'; rule: Limit };
+  handler(req: Request, res: Response): Promise<void>;
+}

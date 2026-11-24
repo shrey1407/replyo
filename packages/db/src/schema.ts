@@ -98,6 +98,8 @@ export const bots = pgTable('bots', {
     .notNull()
     .default('live'),
   ...timestamps,
+  /** Set when the owner deletes the bot: it stays, paused and hidden, until retention ends. */
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
 });
 
 export const channels = pgTable('channels', {
@@ -398,3 +400,97 @@ export const tenantTables = {
   kbChunks,
   knowledgeGaps,
 };
+
+// ---- Phase 4: the dashboard (sign-in, roles, audit log) ----
+
+/** Someone who can sign in to the dashboard (Better Auth's user, D-070). Global: no tenant. */
+export const authUsers = pgTable('auth_users', {
+  id: id(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  emailVerified: boolean('email_verified').notNull().default(false),
+  image: text('image'),
+  ...timestamps,
+});
+
+/** A signed-in browser. The account it works in is a pointer; membership is checked per request. */
+export const authSessions = pgTable('auth_sessions', {
+  id: id(),
+  userId: uuid('user_id').notNull(),
+  token: text('token').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  activeTenantId: uuid('active_tenant_id'),
+  ...timestamps,
+});
+
+/** How a user signs in; for email and password, a scrypt hash. */
+export const authAccounts = pgTable('auth_accounts', {
+  id: id(),
+  userId: uuid('user_id').notNull(),
+  accountId: text('account_id').notNull(),
+  providerId: text('provider_id').notNull(),
+  accessToken: text('access_token'),
+  refreshToken: text('refresh_token'),
+  idToken: text('id_token'),
+  accessTokenExpiresAt: timestamp('access_token_expires_at', { withTimezone: true }),
+  refreshTokenExpiresAt: timestamp('refresh_token_expires_at', { withTimezone: true }),
+  scope: text('scope'),
+  password: text('password'),
+  ...timestamps,
+});
+
+/** One-time tokens (password resets), stored hashed. */
+export const authVerifications = pgTable('auth_verifications', {
+  id: id(),
+  identifier: text('identifier').notNull(),
+  value: text('value').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  ...timestamps,
+});
+
+export const ROLES = ['owner', 'admin', 'agent'] as const;
+export type Role = (typeof ROLES)[number];
+
+/** Who works in which account, and as what (ARCHITECTURE §11). */
+export const memberships = pgTable('memberships', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  role: text('role', { enum: ROLES }).notNull(),
+  ...timestamps,
+});
+
+/** An invitation to an account; only a hash of the link's secret is kept. */
+export const invitations = pgTable('invitations', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  email: text('email').notNull(),
+  role: text('role', { enum: ROLES }).notNull(),
+  tokenHash: bytea('token_hash').notNull(),
+  invitedBy: uuid('invited_by'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  acceptedBy: uuid('accepted_by'),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Who did what in an account. Append-only for the app; details never hold content. */
+export const auditLogs = pgTable('audit_logs', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  actorUserId: uuid('actor_user_id'),
+  action: text('action').notNull(),
+  targetType: text('target_type'),
+  targetId: uuid('target_id'),
+  details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** The sign-in library's tables: global, outside Row-Level Security (ARCHITECTURE §9). */
+export const authTables = { authUsers, authSessions, authAccounts, authVerifications };
+
+/** The dashboard's tenant tables (checked column for column like `tenantTables`). */
+export const dashboardTables = { memberships, invitations, auditLogs };
