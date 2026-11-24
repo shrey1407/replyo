@@ -55,6 +55,33 @@ describe('sign-in', () => {
     expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0);
   });
 
+  it('counts each attempt before checking it, so a parallel burst gets no extra guesses', async () => {
+    const user = await h.newUser();
+    const replies = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => h.client().signIn(user.email, `burst-${i}`)),
+    );
+    const checked = replies.filter((r) => r.status === 401).length;
+    expect(checked).toBeLessThanOrEqual(6); // five free checks, and at most one after a lock
+    expect(replies.filter((r) => r.status === 429).length).toBeGreaterThanOrEqual(14);
+  });
+
+  it('treats guesses at the current password like sign-in guesses', async () => {
+    const tenantId = await h.newAccount();
+    const owner = await h.member(tenantId, 'owner');
+    for (let i = 0; i < 5; i += 1) {
+      const wrong = await owner.client.post('/api/password/change', {
+        currentPassword: `guess-${i}`,
+        newPassword: 'attacker password 1',
+      });
+      expect(wrong.body.error).toBe('wrong_password');
+    }
+    const locked = await owner.client.post('/api/password/change', {
+      currentPassword: owner.password,
+      newPassword: 'attacker password 1',
+    });
+    expect(locked.status).toBe(429);
+  });
+
   it('starts a new session on every sign-in (EC-I15)', async () => {
     const user = await h.newUser();
     const browser = h.client();

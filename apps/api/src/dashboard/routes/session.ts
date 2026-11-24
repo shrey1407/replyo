@@ -13,6 +13,14 @@ import { waitWords } from '../rate-limit.js';
  */
 
 const Token = z.string().regex(/^[A-Za-z0-9_-]{20,200}$/, 'is not a valid link');
+
+const lockedError = (seconds: number) =>
+  new HttpError(
+    429,
+    'locked',
+    `Too many failed attempts. Try again in ${waitWords(seconds)}.`,
+    seconds,
+  );
 const Password = z.string().min(1).max(1_000);
 
 export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): RouteSpec[] {
@@ -59,18 +67,11 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
           req,
           z.object({ email: Email, password: Password }).strict(),
         );
-        const locked = await limiter.lockedFor(email);
-        if (locked > 0) {
-          throw new HttpError(
-            429,
-            'locked',
-            `Too many failed attempts. Try again in ${waitWords(locked)}.`,
-            locked,
-          );
-        }
+        const attempt = await limiter.begin(email);
+        if (!attempt.allowed) throw lockedError(attempt.retryAfter);
         const result = await auth.signIn({ email, password, headers: webHeaders(req) });
         if (!result) {
-          await limiter.failed(email);
+          await limiter.failed(email, attempt.attempt);
           // One answer for every failure: no hint whether the address has an account.
           throw new HttpError(401, 'invalid_credentials', 'Invalid email or password.');
         }
@@ -166,14 +167,21 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
           z.object({ currentPassword: Password, newPassword: Password }).strict(),
         );
         const { user, session } = signedIn(res);
+        // Guessing the current password counts like guessing it at sign-in (a stolen session
+        // must not be able to try passwords freely, then lock the owner out).
+        const attempt = await limiter.begin(user.email);
+        if (!attempt.allowed) throw lockedError(attempt.retryAfter);
         const result = await auth.changePassword(webHeaders(req), input);
         if (!result.ok) {
+          await limiter.failed(user.email, attempt.attempt);
           throw new HttpError(400, 'wrong_password', 'Your current password is wrong.');
         }
+        await limiter.succeeded(user.email);
         for (const cookie of result.setCookies) res.append('set-cookie', cookie);
         // Every session ended and this browser got a new one: it keeps working in the same
-        // account, with a new CSRF token, and its live connection starts again.
-        ctx.live.disconnect({ session: session.id });
+        // account, with a new CSRF token. Every live connection of the user closes; this
+        // browser's reconnects with its new session.
+        ctx.live.disconnect({ user: user.id });
         if (!result.session) {
           res.json({ ok: true });
           return;
@@ -297,8 +305,9 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
 
 /** Sign-in lockouts and reset-email limits, keyed by (a hash of) the email address. */
 export interface SignInLimiter {
-  lockedFor(email: string): Promise<number>;
-  failed(email: string): Promise<void>;
+  /** Claims a password check before it happens (EC-I08); refused while the address is locked. */
+  begin(email: string): Promise<{ allowed: boolean; retryAfter: number; attempt: number }>;
+  failed(email: string, attempt: number): Promise<void>;
   succeeded(email: string): Promise<void>;
   allowResetEmail(email: string): Promise<boolean>;
 }

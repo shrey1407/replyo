@@ -36,8 +36,15 @@ export function normalizeEmail(email: string): string {
  */
 export async function createInvitation(
   db: Db,
-  input: { tenantId: string; email: string; role: Role; invitedBy: string | null },
-): Promise<{ invitation: Invitation; token: string }> {
+  input: {
+    tenantId: string;
+    email: string;
+    role: Role;
+    invitedBy: string | null;
+    /** The inviter's role: only owners may replace an open owner invitation. */
+    actorRole?: Role;
+  },
+): Promise<{ invitation: Invitation; token: string; replaced: string[] }> {
   const parsed = InviteInput.safeParse({ email: input.email, role: input.role });
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -55,16 +62,25 @@ export async function createInvitation(
       .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
       .where(eq(authUsers.email, email));
     if (member) throw new AccountError('already_member', 'That person is already in this account.');
-    await tx
-      .update(invitations)
-      .set({ revokedAt: new Date() })
-      .where(
-        and(
-          eq(invitations.email, email),
-          isNull(invitations.acceptedAt),
-          isNull(invitations.revokedAt),
-        ),
-      );
+    const open = and(
+      eq(invitations.email, email),
+      isNull(invitations.acceptedAt),
+      isNull(invitations.revokedAt),
+    );
+    const existing = await tx
+      .select({ id: invitations.id, role: invitations.role })
+      .from(invitations)
+      .where(open)
+      .for('update');
+    if (
+      input.actorRole &&
+      input.actorRole !== 'owner' &&
+      existing.some((i) => i.role === 'owner')
+    ) {
+      throw new AccountError('forbidden', 'Only an owner can change an owner invitation.');
+    }
+    // Inviting again replaces the open invitation: its link stops working.
+    await tx.update(invitations).set({ revokedAt: new Date() }).where(open);
     const [row] = await tx
       .insert(invitations)
       .values({
@@ -76,9 +92,9 @@ export async function createInvitation(
         expiresAt: new Date(Date.now() + INVITATION_LIFETIME_MS),
       })
       .returning();
-    return row!;
+    return { row: row!, replaced: existing.map((i) => i.id) };
   });
-  return { invitation, token };
+  return { invitation: invitation.row, token, replaced: invitation.replaced };
 }
 
 /** Open invitations, newest first: not accepted, not revoked, not expired. */

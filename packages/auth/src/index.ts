@@ -96,6 +96,8 @@ export interface AuthServiceOptions {
   secureCookies: boolean;
   /** Sends the reset email; the link is built by the caller from the token. */
   sendPasswordReset(input: { user: AuthUser; token: string }): Promise<void>;
+  /** A password was reset (every session already ended): e.g. close live connections. */
+  onPasswordReset?(user: AuthUser): void;
   logger: {
     error(obj: object, msg?: string): void;
     warn(obj: object, msg?: string): void;
@@ -183,6 +185,10 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       maxPasswordLength: PASSWORD_RULES.maxLength,
       resetPasswordTokenExpiresIn: RESET_TOKEN_SECONDS,
       revokeSessionsOnPasswordReset: true,
+      onPasswordReset: ({ user }) => {
+        options.onPasswordReset?.({ id: user.id, name: user.name, email: user.email });
+        return Promise.resolve();
+      },
       sendResetPassword: async ({ user, token }) => {
         await options.sendPasswordReset({
           user: { id: user.id, name: user.name, email: user.email },

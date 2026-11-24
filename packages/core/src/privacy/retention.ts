@@ -17,7 +17,8 @@ const { tenants } = schema;
  * | used or expired buttons       | 1 day after use or expiry                            |
  * | AI cost records (no text)     | 12 months                                            |
  * | knowledge-gap questions       | the account's retention                              |
- * | deleted bots                  | until their last conversation is gone                |
+ * | deleted bots' channels        | until their last conversation is gone (the bot's row  |
+ * |                              | stays, so its handle is never reused)                 |
  *
  * Erasure requests and the opt-out list stay while the account exists (keyed hashes only);
  * the audit log is append-only and kept.
@@ -89,13 +90,16 @@ export async function purgeAccount(
                  CASE WHEN b.health_topics THEN ${healthMonths}::int ELSE ${months}::int END)
          LIMIT ${BATCH})`,
   );
-  // People with no conversation left, quiet for as long.
+  // People with no conversation left, quiet for as long — by the same rule as their bot's chats.
   counts.contacts = await repeat(
     () => sql`
       DELETE FROM contacts WHERE id IN (
         SELECT ct.id FROM contacts ct
+          JOIN channels ch ON ch.id = ct.channel_id
+          JOIN bots b ON b.id = ch.bot_id
          WHERE NOT EXISTS (SELECT 1 FROM conversations c WHERE c.contact_id = ct.id)
-           AND ct.updated_at < ${at}::timestamptz - make_interval(months => ${months}::int)
+           AND ct.updated_at < ${at}::timestamptz - make_interval(months =>
+                 CASE WHEN b.health_topics THEN ${healthMonths}::int ELSE ${months}::int END)
          LIMIT ${BATCH})`,
   );
   counts.events = await repeat(
@@ -126,17 +130,18 @@ export async function purgeAccount(
          WHERE last_asked_at < ${at}::timestamptz - make_interval(months => ${months}::int)
          LIMIT ${BATCH})`,
   );
-  // A deleted bot goes once its last conversation has (D-074): channels first, then the bot.
+  // A deleted bot's channels go once its last conversation has (D-074). The bot's row stays,
+  // hidden and emptied, so its handle — in links people were sent — is never reused.
   counts.bots = await withTenant(db, tenantId, async (tx) => {
-    const gone = await tx.execute<{ id: string }>(sql`
+    const done = await tx.execute<{ id: string }>(sql`
       SELECT b.id FROM bots b
        WHERE b.deleted_at IS NOT NULL
+         AND EXISTS (SELECT 1 FROM channels ch WHERE ch.bot_id = b.id)
          AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.bot_id = b.id)`);
-    for (const { id } of gone.rows) {
+    for (const { id } of done.rows) {
       await tx.execute(sql`DELETE FROM channels WHERE bot_id = ${id}`);
-      await tx.execute(sql`DELETE FROM bots WHERE id = ${id}`);
     }
-    return gone.rows.length;
+    return done.rows.length;
   });
   return counts;
 }

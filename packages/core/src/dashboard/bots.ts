@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -110,10 +109,21 @@ export async function getLiveBot(db: Db, tenantId: string, botId: string): Promi
 }
 
 /**
+ * A bot's handle is in every link it has sent (its privacy page, its shareable link): once it
+ * has been connected anywhere, the handle can't change, and it is never given to another bot —
+ * not even after the bot is deleted (D-074).
+ */
+export async function handleIsLocked(db: Db, tenantId: string, botId: string): Promise<boolean> {
+  const [row] = await withTenant(db, tenantId, (tx) =>
+    tx.select({ id: channels.id }).from(channels).where(eq(channels.botId, botId)).limit(1),
+  );
+  return row !== undefined;
+}
+
+/**
  * Deletes a bot while people may be chatting with it (EC-Q06): its channels are disconnected,
- * its content and gap list removed, and it is paused so nothing more is answered. The row and
- * its conversations stay until retention ends; the nightly purge removes the bot after its
- * last conversation. Its handle is freed for someone else.
+ * its content and gap list removed, and it is paused so nothing more is answered. Its
+ * conversations stay until retention ends; the row stays for good, hidden, keeping its handle.
  */
 export async function deleteBot(
   deps: CleanupDependencies & { db: Db },
@@ -127,12 +137,18 @@ export async function deleteBot(
       .where(and(eq(bots.id, botId), isNull(bots.deletedAt)))
       .for('update');
     if (!bot) throw new BotError('not_found', 'No such bot.');
+    // The handle stays with the deleted bot, so links already sent never lead to someone else's
+    // bot (D-074). Its words go: only the name and handle remain.
     await tx
       .update(bots)
       .set({
         deletedAt: new Date(),
         status: 'paused',
-        handle: `deleted-${randomBytes(8).toString('hex')}`,
+        description: null,
+        instructions: null,
+        tone: null,
+        greeting: null,
+        fallbackContact: null,
       })
       .where(eq(bots.id, botId));
     const live = await tx

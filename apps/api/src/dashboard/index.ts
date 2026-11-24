@@ -89,6 +89,8 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
         .catch((err: unknown) => logger.warn({ err }, 'password reset email failed'));
       return Promise.resolve();
     },
+    // Every session already ended; their live connections end too.
+    onPasswordReset: (user) => live.events.disconnect({ user: user.id }),
     logger,
   });
 
@@ -155,9 +157,12 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
       }
     };
   const signInLimiter: SignInLimiter = {
-    lockedFor: (email) => quietly(0, () => limiter.lockedFor('sign-in', email))(),
-    failed: (email) =>
-      quietly(undefined, async () => void (await limiter.recordFailure('sign-in', email)))(),
+    begin: (email) =>
+      quietly({ allowed: true, retryAfter: 0, attempt: 0 }, () =>
+        limiter.beginAttempt('sign-in', email),
+      )(),
+    failed: (email, attempt) =>
+      quietly(undefined, () => limiter.failedAttempt('sign-in', email, attempt))(),
     succeeded: (email) => quietly(undefined, () => limiter.clearFailures('sign-in', email))(),
     allowResetEmail: (email) =>
       quietly(

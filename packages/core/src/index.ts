@@ -227,6 +227,7 @@ export {
   BotAppearance,
   deleteBot,
   getLiveBot,
+  handleIsLocked,
   listBotSummaries,
   updateBotAppearance,
   type BotSummary,

@@ -130,6 +130,23 @@ describe('the team', () => {
     expect(demote.status).toBe(403);
   });
 
+  it('does not let an admin replace or cancel an owner invitation', async () => {
+    const address = `future-owner-${h.unique()}@example.com`;
+    expect(
+      (await members.owner.client.post('/api/team/invitations', { email: address, role: 'owner' }))
+        .status,
+    ).toBe(201);
+    const replace = await members.admin.client.post('/api/team/invitations', {
+      email: address,
+      role: 'agent',
+    });
+    expect(replace.status).toBe(403);
+    const team = await members.owner.client.get<{ invitations: { email: string; role: string }[] }>(
+      '/api/team',
+    );
+    expect(team.body.invitations.find((i) => i.email === address)?.role).toBe('owner');
+  });
+
   it('always keeps one owner (EC-G15)', async () => {
     const shop = await h.newAccount('Solo Shop');
     const only = await h.member(shop, 'owner');

@@ -61,12 +61,23 @@ export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
         if (input.role === 'owner' && actorRole !== 'owner') {
           throw new HttpError(403, 'forbidden', 'Only an owner can invite owners.');
         }
-        const { invitation, token } = await createInvitation(db, {
+        const { invitation, token, replaced } = await createInvitation(db, {
           tenantId,
           email: input.email,
           role: input.role,
           invitedBy: user.id,
+          actorRole,
         });
+        for (const id of replaced) {
+          await recordAudit(db, {
+            tenantId,
+            actorUserId: user.id,
+            action: 'invitation.revoked',
+            targetType: 'invitation',
+            targetId: id,
+            details: { replaced: true },
+          });
+        }
         await recordAudit(db, {
           tenantId,
           actorUserId: user.id,

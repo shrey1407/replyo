@@ -1324,8 +1324,15 @@ they are revoked from `PUBLIC` explicitly.
 8. only then is the body read (JSON up to 100 KB, 2 MB for text and Q&A pairs, raw files up to
    20 MB) and checked against a strict schema.
 
-Sign-in failures are counted per email (as a keyed hash, never the address): from the fifth in an
-hour, the address is locked for 1, 2, 4 … 60 minutes. Reset emails: three an hour per address.
+Sign-in attempts are counted per email (as a keyed hash, never the address) before the password
+is checked, so parallel guesses get nothing extra: from the fifth failure in an hour the address
+is locked for 1, 2, 4 … 60 minutes, with one check allowed after each lock. Guessing the current
+password on "change password" counts the same. Reset emails: three an hour per address. A
+password change or reset ends every session and closes all the user's sockets (`user:<id>`);
+the browser that changed it gets a new session in the same account and a new CSRF token.
+
+A bot's handle is in every link it has sent, so it never changes once the bot has been connected
+anywhere, and a deleted bot keeps its row and handle for good (D-074).
 
 **Routes** (all under `/api`; `apps/api/src/dashboard/routes/`):
 
@@ -1356,7 +1363,8 @@ locally, nginx in Docker, the CDN in production. Webhooks still go to `APP_BASE_
 
 **Live updates (D-020, D-073).** Socket.IO on the api, WebSocket only, Redis adapter under
 `DASHBOARD_REDIS_PREFIX`. The handshake needs the session cookie and an allowed Origin; the
-server puts each socket in `tenant:<id>`, `session:<id>` and `member:<tenant>:<user>`. Hints
+server puts each socket in `tenant:<id>`, `user:<id>`, `session:<id>` and
+`member:<tenant>:<user>`. Hints
 carry IDs only. The api sends its own (`bot.updated`, `source.updated`, `gap.updated`) through
 the adapter; the worker's progress comes from BullMQ's event stream (`QueueEvents` on `ingest`,
 `events`, `ai`, `outbound` and `privacy`), which every api instance reads and passes to its own
@@ -1387,7 +1395,7 @@ and the Telegram bot's description.
 | `AUTH_SECRET` | *(secret)* | Signs session cookies and CSRF tokens; 32+ characters; the public dev value is refused in production |
 | `SMTP_URL`, `EMAIL_FROM` | `smtp://mailpit:1025` | Invitations and password resets; Mailpit locally |
 | `DASHBOARD_REDIS_PREFIX` | `replyo` | Rate-limit keys and Socket.IO channels |
-| `TRUSTED_PROXY_HOPS` | `1` in Docker | Proxies in front of the api; the client's address for rate limits is the `X-Forwarded-For` entry just before theirs |
+| `TRUSTED_PROXY_HOPS` | `1` in Docker | Proxies in front of the api; the client's address for rate limits is the `X-Forwarded-For` entry just before theirs. Only sound when the api can't be reached around them (in Docker its own port is on 127.0.0.1 only; in production, only the load balancer reaches it) |
 
 The api also reads `IDENTITY_HASH_PEPPER`, `PRIVACY_POLICY_URL` and the Telegram and Meta
 settings now, to connect bots and record erasures. The `migrate` container gets `SMTP_URL` and

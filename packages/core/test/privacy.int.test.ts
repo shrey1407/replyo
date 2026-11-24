@@ -3,7 +3,6 @@
  * WhatsApp, the erasure job, exports, the retention purge and each bot's privacy page.
  * Maps to EC-J04, EC-J05, EC-J07, EC-J14, EC-N34, EC-O03, EC-Q06 and T-23.
  */
-import { randomBytes } from 'node:crypto';
 import { identityHash } from '@replyo/crypto';
 import { createPool } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
@@ -28,6 +27,26 @@ const pool = createPool(testUrls.app, {
   max: 2,
   onError: () => {},
 });
+/** Superuser, only to backdate rows: the updated_at trigger would undo it for anyone else. */
+const admin = createPool(testUrls.adminInTestDb, {
+  applicationName: 'test-privacy-admin',
+  max: 1,
+  onError: () => {},
+});
+async function backdateContacts(ids: string[], interval: string) {
+  const client = await admin.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SET LOCAL session_replication_role = 'replica'");
+    await client.query(
+      `UPDATE contacts SET updated_at = now() - $2::interval WHERE id = ANY($1::uuid[])`,
+      [ids, interval],
+    );
+    await client.query('COMMIT');
+  } finally {
+    client.release();
+  }
+}
 let personCounter = 820_000_000 + Math.floor(Math.random() * 1_000_000);
 const newPerson = () => ({ userId: (personCounter += 1), languageCode: 'en' });
 
@@ -38,6 +57,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await h.close();
   await pool.end();
+  await admin.end();
 });
 
 const sentTo = (person: { userId: number }) =>
@@ -113,6 +133,8 @@ describe('delete my data on Telegram (EC-J04)', () => {
     // A second person, who must not be touched.
     const meera = newPerson();
     await consented(meera);
+    // Meera happens to type Ravi's number: her event must survive his erasure.
+    await shop.receive(textUpdate(String(ravi.userId), meera));
 
     await shop.receive(textUpdate('/delete_my_data', ravi));
     await shop.receive(buttonTap(buttonsOf(lastTo(ravi))[0]!, ravi));
@@ -155,12 +177,19 @@ describe('delete my data on Telegram (EC-J04)', () => {
         .where(eq(schema.conversations.contactId, contact.id)),
       events: await tx.execute<{ n: number }>(sql`
         SELECT count(*)::int AS n FROM webhook_events
-         WHERE payload::text LIKE ${`%${ravi.userId}%`}`),
+         WHERE payload::text LIKE ${`%"id": ${ravi.userId}%`}`),
     }));
     expect(leftovers.conversations).toHaveLength(0);
     expect(leftovers.events.rows[0]?.n).toBe(0);
-    // Meera is untouched, and the job is safe to run twice.
+    // Meera is untouched — her raw event with his number in its text too — and the job is safe
+    // to run twice.
     expect(await contactOf(meera)).toBeDefined();
+    const meeras = await shop.query((tx) =>
+      tx.execute<{ n: number }>(sql`
+        SELECT count(*)::int AS n FROM webhook_events
+         WHERE payload::text LIKE ${`%"text": "${ravi.userId}"%`}`),
+    );
+    expect(meeras.rows[0]?.n).toBe(1);
     expect(
       (await processErasure(h.db, { tenantId: shop.tenantId, requestId: request!.id })).status,
     ).toBe('gone');
@@ -371,17 +400,16 @@ describe('the retention purge (T-23)', () => {
         .set({ lastMessageAt: thirteenMonths, createdAt: thirteenMonths })
         .where(eq(schema.conversations.contactId, oldContact.id));
       await tx
-        .update(schema.contacts)
-        .set({ updatedAt: thirteenMonths })
-        .where(eq(schema.contacts.id, oldContact.id));
-      await tx
         .update(schema.webhookEvents)
         .set({ receivedAt: sql`now() - interval '15 days'` })
         .where(sql`${schema.webhookEvents.payload}::text LIKE ${`%${old.userId}%`}`);
     });
+    await backdateContacts([oldContact.id], '13 months');
     const counts = await purgeAccount(h.db, shop.tenantId);
     expect(counts.conversations).toBeGreaterThanOrEqual(1);
+    expect(counts.contacts).toBeGreaterThanOrEqual(1);
     expect(counts.events).toBeGreaterThanOrEqual(1);
+    expect(await contactOf(old)).toBeUndefined();
     const left = await shop.query((tx) =>
       tx
         .select()
@@ -392,30 +420,41 @@ describe('the retention purge (T-23)', () => {
     expect(await contactOf(recent)).toBeDefined();
   });
 
-  it('keeps health-topic chats 6 months at most, and removes a deleted bot after its last chat', async () => {
+  it('keeps health-topic chats 6 months at most, and clears a deleted bot after its last chat', async () => {
     const clinic = await h.business('Health Clinic', { template: 'qa', healthTopics: true });
     const p = { userId: (personCounter += 1), languageCode: 'en' };
     await clinic.receive(textUpdate('/start', p));
     await clinic.query(async (tx) => {
+      // Even when the account keeps chats for 24 months.
+      await tx.update(schema.tenants).set({ settings: { retentionMonths: 24 } });
       await tx
         .update(schema.conversations)
         .set({ lastMessageAt: sql`now() - interval '7 months'` });
       // The clinic deleted this bot (D-074).
-      await tx.update(schema.bots).set({
-        deletedAt: new Date(),
-        status: 'paused',
-        handle: `deleted-${randomBytes(6).toString('hex')}`,
-      });
+      await tx.update(schema.bots).set({ deletedAt: new Date(), status: 'paused' });
     });
+    const people = await clinic.query((tx) =>
+      tx.select({ id: schema.contacts.id }).from(schema.contacts),
+    );
+    await backdateContacts(
+      people.map((c) => c.id),
+      '7 months',
+    );
     const counts = await purgeAccount(h.db, clinic.tenantId);
     expect(counts.conversations).toBe(1);
+    // The person goes with their chat: health topics cap contacts at 6 months too.
+    expect(counts.contacts).toBe(1);
     expect(counts.bots).toBe(1);
-    const bots = await clinic.query((tx) =>
-      tx
+    const left = await clinic.query(async (tx) => ({
+      bots: await tx
         .select()
         .from(schema.bots)
         .where(and(eq(schema.bots.id, clinic.replyoBotId))),
-    );
-    expect(bots).toHaveLength(0);
+      channels: await tx.select().from(schema.channels),
+    }));
+    // The deleted bot's channels are gone; its row stays, keeping its handle (D-074).
+    expect(left.channels).toHaveLength(0);
+    expect(left.bots).toHaveLength(1);
+    expect((await purgeAccount(h.db, clinic.tenantId)).bots).toBe(0);
   });
 });

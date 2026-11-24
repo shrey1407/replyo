@@ -3,9 +3,9 @@ import { randomToken, sha256, type Keyring } from '@replyo/crypto';
 import { isUniqueViolation, schema, withTenant, type Db } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
 import { and, eq, inArray, ne } from 'drizzle-orm';
-import { assertChannelAllowed, BotError, getBot } from '../bots.js';
+import { assertChannelAllowed, BotError } from '../bots.js';
 
-const { channels, conversations, whatsappAccounts } = schema;
+const { bots, channels, conversations, whatsappAccounts } = schema;
 
 export type WhatsAppConnectErrorCode =
   | 'invalid_input'
@@ -108,8 +108,9 @@ export async function connectWhatsAppNumber(
   let channelId: string;
   try {
     channelId = await withTenant(db, tenantId, async (tx) => {
-      const bot = await getBot(tx, botId);
-      if (!bot) throw new WhatsAppConnectError('unknown_bot', 'No such bot.');
+      // Locked, so deleting the bot (dashboard/bots.ts) and connecting it can't interleave.
+      const [bot] = await tx.select().from(bots).where(eq(bots.id, botId)).for('update');
+      if (!bot || bot.deletedAt) throw new WhatsAppConnectError('unknown_bot', 'No such bot.');
       try {
         assertChannelAllowed(bot, 'whatsapp');
       } catch (err) {
