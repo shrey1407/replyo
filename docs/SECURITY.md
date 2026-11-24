@@ -468,7 +468,10 @@ has code and tests behind it):
 - *Erasure (§7.3):* as written, through one job (D-075). Redis never held anything personal
   (job data and keys are IDs), and no customer media is stored yet (Phase 5), so the database
   is the whole of it.
-- *Not done by track C:* the narrow lookups from migrations 0002–0009 are still executable by
-  `PUBLIC` (PostgreSQL's default for new functions, which `ALTER DEFAULT PRIVILEGES IN SCHEMA`
-  can't revoke). Track C's own functions revoke it explicitly; fixing the older ones is for the
-  merge.
+- *Found by track C, fixed at the merge (migration 0017):* the narrow lookups from migrations
+  0002–0009, 0011 and 0016 were executable by `PUBLIC` (PostgreSQL's default for new
+  functions, which `ALTER DEFAULT PRIVILEGES IN SCHEMA` can't revoke), so the ops role could
+  call them despite the `REVOKE … FROM replyo_ops` lines. 0017 takes `PUBLIC` away from every
+  function the migrator made and from the ones it makes later (a global default privilege).
+  `packages/db/test/grants.int.test.ts` checks the catalog: no function runs for `PUBLIC`, and
+  every lookup across accounts runs for the app role and is refused for ops.
