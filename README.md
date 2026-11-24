@@ -1,8 +1,14 @@
 # Replyo
 
-**Every customer, answered.** AI customer support on WhatsApp and Telegram for Indian businesses.
+**Every customer, answered.** AI customer support for Indian businesses: on WhatsApp, on
+Telegram, and — from Phase 3 — in a chat widget on their own website or app.
 
-> Status: **Phase 0 (foundations) done.** Phase 1 (chat in, AI reply out) is next.
+Replyo is open source under the MIT license (the `LICENSE` file arrives before the repo goes
+public; [D-046](docs/DECISIONS.md)).
+
+> Status: **Phase 1, milestone 1 done.** Telegram messages come in, are saved and
+> deduplicated, and get a reply through a send queue: a fixed acknowledgement until the AI
+> arrives in milestone 2.
 > The plan, architecture, security model and design decisions live in [docs/](docs/PLAN.md).
 
 ## Quick start
@@ -31,6 +37,58 @@ or Redis you may already have.
 
 Stop everything with `docker compose down` (add `-v` to also delete the local data).
 
+### See it work
+
+With the stack up, play a customer on the fake Telegram (needs Node.js 24):
+
+```bash
+pnpm demo
+```
+
+The demo:
+
+- sends `/start` and taps "Agree";
+- asks questions, and delivers one message 5 times;
+- triggers Telegram's flood control;
+- writes to the second business;
+- sends STOP;
+- forges a webhook.
+
+It prints every reply and checks each result. `pnpm demo --crash` also kills the worker in
+mid-chat, to show that nothing is lost. Without pnpm, run `node scripts/demo-telegram.mjs`.
+
+## Talk to your bot on real Telegram
+
+1. In Telegram, open **@BotFather**, send `/newbot` and follow the steps. Make a bot just for
+   development; never reuse a bot that a deployed Replyo uses.
+2. Put the token in `.env` (create the file if needed; it is git-ignored). Never paste a token
+   into a chat, a screenshot or a commit.
+
+   ```dotenv
+   DEV_TELEGRAM_BOT_TOKENS=<token from BotFather>
+   TELEGRAM_API_BASE_URL=https://api.telegram.org
+   ```
+
+   Or let `bash scripts/set-dev-bots.sh` write these lines: it asks for two tokens (Demo
+   Store's, then Demo Clinic's) without showing them on screen.
+
+   A second token, after a comma, becomes the second demo business's bot. With only one, Demo
+   Clinic keeps its fake bot, which real Telegram rejects: the worker pauses it (one
+   "Telegram rejected the bot token" log line naming `@mock_…_bot`), and it comes back when
+   you switch to the fake again.
+
+3. Restart the stack. The seed connects your bot to Demo Store, and the worker starts polling
+   it, so no public URL or tunnel is needed:
+
+   ```bash
+   docker compose up -d --build --wait
+   ```
+
+4. Message your bot from your phone: send `/start`, tap **Agree & continue**, then ask
+   anything. Until the AI arrives (milestone 2), it answers with a fixed acknowledgement.
+
+To go back to the fake Telegram, remove both lines from `.env` and run step 3 again.
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).
@@ -56,7 +114,7 @@ pnpm test
 
 - `pnpm test` runs both suites:
   - **unit:** pure logic, no services needed (`pnpm test:unit`);
-  - **integration:** against real PostgreSQL and Redis (`pnpm test:int`). This covers tenant isolation (Row-Level Security), migrations and readiness. Integration tests use their own `replyo_test` database.
+  - **integration:** against real PostgreSQL and Redis (`pnpm test:int`). This covers tenant isolation (Row-Level Security), migrations, readiness, the Telegram webhook and poller, the send queue and the whole pipeline on the fake Telegram. Integration tests use their own `replyo_test` database.
 - `pnpm lint`, `pnpm typecheck` and `pnpm format:check` cover code quality.
 - `pnpm secrets:scan` scans the working tree for secrets with gitleaks.
 
@@ -67,17 +125,21 @@ request, plus a full-history secret scan, a dependency audit and a Docker image 
 
 ```text
 apps/
-  api/            Express: health and readiness now; webhooks and REST API from Phase 1
-  worker/         Background jobs (queues arrive in Phase 1)
-  migrate/        Database CLI: bootstrap | migrate | seed | status | all
-  mock-channels/  Fake WhatsApp Cloud API + fake Telegram Bot API
+  api/            Express: health, readiness and the Telegram webhook
+  worker/         Background jobs: process events, send replies; polls Telegram locally
+  migrate/        Database CLI: bootstrap | migrate | seed | status | all | connect-telegram
+  mock-channels/  Fake WhatsApp Cloud API + fake Telegram Bot API, with a control API
   dashboard/      React + Vite
 packages/
   config/         Environment variables, validated at startup
   observability/  Logger that masks secrets and personal data; Sentry with scrubbing
   db/             SQL migrations, Row-Level Security, withTenant(), schema
-  channels/       The channel-adapter contract (WhatsApp and Telegram, from Phase 1)
+  channels/       Channel adapters: Telegram parsing, formatting and API client
+  core/           The pipeline: record updates, process events, consent and STOP, send replies
+  crypto/         Envelope encryption for bot tokens; keyed hashes of customer identities
+  queue/          BullMQ queues, job options and retry backoff
   shared/         IDs, graceful shutdown, health checks
+scripts/          Build script and the Telegram demo
 docs/             Plan, architecture, security, edge cases, decisions
 ```
 
@@ -90,6 +152,8 @@ non-root Node image with no `node_modules` and no shell.
   process refuses to start with a missing or invalid value.
 - **Logs never contain message text, tokens or full phone numbers.** They are masked before
   anything is written.
+- **Bot tokens are encrypted in the database** with a key per token, and each one only
+  decrypts in its own row (docs/DECISIONS.md, D-044).
 - **The database keeps businesses apart (Row-Level Security).** The api and worker refuse to
   start with a database role that could bypass it.
 - **Dependencies get a one-day waiting period after release, and install scripts are blocked**
@@ -104,3 +168,11 @@ The full threat model is in [docs/SECURITY.md](docs/SECURITY.md).
 - **Integration tests can't connect:** start the databases with `docker compose up -d postgres
 redis`. If you changed the passwords in `.env`, tests read the same variables.
 - **Colima users:** run `colima start` before `docker compose up`.
+- **The bot doesn't answer:** check `docker compose logs worker`. "this bot has a webhook or
+  another poller" means the bot is connected somewhere else, such as a deployed Replyo: use a
+  separate dev bot.
+- **The seed fails with "DEV_TELEGRAM_BOT_TOKENS is set, so also set
+  TELEGRAM_API_BASE_URL=https://api.telegram.org":** add that line to `.env`.
+- **Disk full, or Docker says "input/output error":** images and build cache grow with every
+  rebuild, so run `docker builder prune -f` now and then. If the disk fills up completely,
+  Docker can't even clean up: free some space first, then run `colima restart`.

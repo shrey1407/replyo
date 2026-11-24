@@ -96,3 +96,28 @@ Added after the first plan (your words, verbatim):
 
 How the plan handles it: [PLAN.md](PLAN.md) §4 (changes 11–13) and D-031 to D-038 in
 [DECISIONS.md](DECISIONS.md).
+
+## Addendum 2 — 24 Nov 2026
+
+Added while building Phase 1 (your words, verbatim):
+
+> Since our code will be opensource, i think the ones which will have to integrate in their app
+> can simply fork and add apis and tools accordingly.
+>
+> So okay now I have new thing in mind, Lets build it in such a way that we provide ready mate
+> chatbots to users for their platforms, which they will be able to integrate in thier ui as
+> well. Also as telegram or whatsapp bot. Also this could be used as Customer care for shopify
+> and csv one. So lets go ahead with this in mind. If you have any suggestions, please tell me
+
+Your answers to the follow-up questions: open source **and** a hosted Replyo; AGPL-3.0 for the
+core and MIT for the chat widget and SDKs; the widget arrives in Phase 3, with the inbox.
+
+Then, the same day:
+
+> Are bro i am making it as a personal project for my resume.
+
+So the license is MIT for everything, and "hosted" means a live demo for your resume, not a
+business (D-046, revised).
+
+How the plan handles it: [PLAN.md](PLAN.md) §4 (changes 14–17) and D-046 to D-048 in
+[DECISIONS.md](DECISIONS.md).

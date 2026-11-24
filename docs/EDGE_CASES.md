@@ -5,7 +5,8 @@
 > **Manual** = checked by hand or covered by a runbook · **—** = nothing to test.
 >
 > When a phase starts, its rows become that phase's test checklist. Telegram-only behaviour is in
-> section N; cases that involve both apps are in section O. Live tests run on Telegram (D-034), so
+> section N; cases that involve both apps are in section O; the website and app chat widget
+(D-047) is section P. Live tests run on Telegram (D-034), so
 > WhatsApp-only rows are proven with the fake Meta API and recorded payloads.
 > How things work: [ARCHITECTURE.md](ARCHITECTURE.md) · Threats: [SECURITY.md](SECURITY.md).
 
@@ -24,9 +25,10 @@
 | K. Analytics and cost | 10 |
 | L. Infrastructure failures | 15 |
 | M. Onboarding and billing | 11 |
-| N. Telegram | 36 |
+| N. Telegram | 39 |
 | O. Both apps (multi-channel) | 10 |
-| **Total** | **238** |
+| P. Website and app chat widget | 13 |
+| **Total** | **254** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -320,11 +322,14 @@
 | EC-N29 | Flood control (`429` with `retry_after`) | Wait exactly that long; the bot's other sends pause too | 1 | Auto |
 | EC-N30 | Token revoked in @BotFather (`401`) | Channel paused; owner emailed to reconnect; messages kept and shown | 1 | Auto |
 | EC-N31 | Someone else sets a webhook for, or polls, the business's bot (token leaked) | Drift check (every 15 min) spots it → owner told to revoke the token and reconnect; alert | 1/6 | Auto |
-| EC-N32 | The same bot token pasted into two Replyo businesses | The second is refused: one bot ID, one business | 5 | Auto |
+| EC-N32 | The same bot token pasted into two Replyo businesses | The second is refused: one bot ID, one business | 1 | Auto |
 | EC-N33 | Customer sends a file over 20 MB | Bots can't download it → the inbox says "file too big"; the customer is asked for a smaller file | 3 | Auto |
 | EC-N34 | Forged, replayed or old button tap | Button data is a random single-use nonce with an expiry, checked in the database; otherwise ignored ("this button has expired") | 1/3 | Auto |
 | EC-N35 | Any button tap | Acknowledged at once (`answerCallbackQuery`), so the app never shows an endless spinner | 1 | Auto |
 | EC-N36 | Telegram ships new update types or fields (Bot API 10.5 came out on 22 Nov 2026) | Only `allowed_updates` requested; unknown fields ignored; anything unexpected stored, skipped and counted | 1 | Auto |
+| EC-N37 | Update IDs jump, even backwards: after a week with no updates Telegram picks the next ID at random | The poller keeps no offset of its own (D-045): after an empty poll or a restart it asks Telegram without one, so nothing is skipped | 1 | Auto |
+| EC-N38 | An owner reconnects an older bot while a newer one is live | The older bot gets its channel back; the newer one is retired and its token wiped: one live bot per business | 1 | Auto |
+| EC-N39 | Dev bot tokens set, but Telegram still points at the fake (local setup) | The seed refuses with "also set TELEGRAM_API_BASE_URL=https://api.telegram.org", instead of connecting the real bot to the fake | 1 | Manual |
 
 ## O. Both apps (multi-channel)
 
@@ -340,3 +345,23 @@
 | EC-O08 | A channel is disconnected while chats are open | History kept; the composer is disabled with a "reconnect" prompt; other channels unaffected | 3/5 | Auto |
 | EC-O09 | One reply, two formats | The same reply tree rendered per channel; eval answers checked in both renderings | 1/2 | Auto |
 | EC-O10 | A third app is added later | It must pass the shared adapter contract suite before it can be switched on | 1 | Auto |
+
+## P. Website and app chat widget
+
+The chat bubble on businesses' own websites and apps (D-047, ARCHITECTURE §18.10).
+
+| ID | Situation | What Replyo does | Phase | Test |
+|---|---|---|---|---|
+| EC-P01 | The snippet is pasted on a site that isn't on the business's allowed list | Browsers refuse to show the widget there (`frame-ancestors`); the dashboard shows a warning | 3 | Auto |
+| EC-P02 | A visitor edits the page's JavaScript to claim another customer's user ID | Identity comes only from a token signed by the business's server; anything unsigned or forged is treated as anonymous | 3 | Auto |
+| EC-P03 | An anonymous visitor asks "where's my order 123?" | No order data without a verified identity: asked to log in on the site, or to continue on WhatsApp | 3 | Auto |
+| EC-P04 | The identity token has expired, or belongs to another business | Rejected; the widget asks the site for a fresh token, and the chat continues anonymously meanwhile | 3 | Auto |
+| EC-P05 | A bot or script floods the widget with messages | Per-visitor, per-IP and per-business limits and the daily AI budget; a bot check switches on under attack | 3/4 | Auto |
+| EC-P06 | A visitor has the chat open in two tabs | One conversation; replies appear in both (live updates) | 3 | Auto |
+| EC-P07 | A visitor closes the tab before the reply arrives | The reply is saved and shown next time: in the same browser, or on any device when logged in | 3 | Auto |
+| EC-P08 | An ad blocker or strict privacy settings block the widget or its storage | It fails quietly without breaking the business's page; the site's "Chat on WhatsApp" link still works | 3 | Manual |
+| EC-P09 | The business's page has a strict Content-Security-Policy | The install guide lists exactly which domains to allow; the dashboard's install check reports what's blocked | 3 | Manual |
+| EC-P10 | A message contains HTML or a `<script>` | Shown as plain text to the visitor and in the inbox; never run | 3 | Auto |
+| EC-P11 | A mobile app shows the widget in a WebView | Works without the app's cookies; the app passes the identity token itself | 3 | Manual |
+| EC-P12 | A logged-in customer logs out and someone else logs in on the same device | A new token means a new conversation; the previous customer's history is never shown | 3 | Auto |
+| EC-P13 | A visitor sends STOP or asks to delete their data | The same compliance and erasure rules as on the apps (D-016, D-018) | 3 | Auto |

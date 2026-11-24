@@ -5,8 +5,8 @@
 > we change our mind, the old entry is marked **Superseded by D-0xx** and a new one explains why.
 >
 > **Status:** **Accepted** on 24 Nov 2026, when you approved the plan and Phase 0 started.
-> Entries are updated with what we learn while building. D-039 onwards were made while
-> building Phase 0.
+> Entries are updated with what we learn while building. D-039 – D-042 were made while
+> building Phase 0, D-043 onwards while building Phase 1.
 >
 > **For interviews:** each entry ends with a one-line *"Say it like this"*.
 
@@ -54,6 +54,12 @@
 | [D-040](#d-040--each-service-ships-as-one-bundled-file-on-a-distroless-image) | One bundled file per service, distroless images | 0 |
 | [D-041](#d-041--database-setup-in-three-steps-bootstrap-migrate-seed) | Bootstrap / migrate / seed, least privilege each | 0 |
 | [D-042](#d-042--supply-chain-guards-from-day-one) | Supply-chain guards | 0 |
+| [D-043](#d-043--the-raw-inbox-is-tenant-scoped-behind-row-level-security) | Raw inbox behind RLS too | 1 |
+| [D-044](#d-044--envelope-encryption-with-each-token-bound-to-its-own-row) | Envelope encryption bound to the row | 1 |
+| [D-045](#d-045--the-local-poller-keeps-no-offset-of-its-own) | The poller keeps no offset of its own | 1 |
+| [D-046](#d-046--open-source-under-the-mit-license) | Open source, MIT license | All |
+| [D-047](#d-047--a-chat-widget-for-businesses-own-websites-and-apps-the-third-channel) | Website and app chat widget: the third channel | 3 |
+| [D-048](#d-048--plugins-instead-of-forks-and-a-built-in-your-own-api-order-connector) | Plugins, not forks; "your own API" connector | 2 |
 
 ---
 
@@ -772,3 +778,176 @@ the Telegram-only testing decision (D-034).*
   let through with `minimumReleaseAgeExclude`.
 - **Say it like this:** "We don't install anything younger than a day, block install scripts, pin
   CI actions to SHAs — and we tested our secret scanner by planting a secret."
+
+### D-043 · The raw inbox is tenant-scoped, behind Row-Level Security
+**Phase 1 · Accepted** · *Made while building milestone 1. The plan had `webhook_events` as a
+global table (ARCHITECTURE §9).*
+
+- **Problem:** `webhook_events` keeps every update exactly as Telegram (later Meta) sent it:
+  names, message text, sometimes phone numbers. The plan made it global, because a webhook
+  arrives before we know which business it's for. But a global table of raw customer messages
+  is the one place tenant isolation couldn't protect.
+- **Options:** (a) a global table that only the api and worker touch; (b) a global table with
+  encrypted payloads; (c) find the business first, then store the event under it, behind RLS
+  like every other customer table.
+- **Decision:** (c).
+  - Telegram: the random key in the webhook URL identifies the bot, so the business is known
+    before the body is even read. A narrow `SECURITY DEFINER` function,
+    `resolve_telegram_webhook(key)`, does only that lookup. The local poller already knows
+    its bot.
+  - The dedupe key stays unique across all businesses: `tg:<channel_id>:<update_id>`.
+  - WhatsApp (milestone 3) will do the same with the phone-number ID in each entry.
+- **Why:** one rule with no exceptions: customer data always sits behind RLS. A buggy query
+  can't leak another business's raw messages.
+- **Trade-off:** one extra indexed lookup per webhook, through a privileged function we must
+  keep narrow. An update for a disconnected bot can't be stored (there is no business to keep
+  it for): it gets a `200` and is dropped.
+- **Say it like this:** "Even the raw inbox is tenant-scoped: we work out the business from the
+  URL key before saving, so there's no global table of customer messages."
+
+### D-044 · Envelope encryption, with each token bound to its own row
+**Phase 1 · Accepted** · *Made while building milestone 1; extends D-024.*
+
+- **Problem:** A bot token is full control of a business's bot: whoever holds it can read and
+  send its messages. The worker needs tokens, so we must store them, but a database dump or a
+  backup mustn't reveal them. And someone able to write to the database shouldn't be able to
+  give one business's bot another business's token.
+- **Options:** (a) encrypt inside PostgreSQL with pgcrypto (the key travels with every query
+  and can end up in logs); (b) one application key, AES-GCM over each token; (c) envelope
+  encryption: a fresh data key per token, wrapped by a versioned master key, with each token
+  bound to its row.
+- **Decision:** (c), in `packages/crypto`, using only Node's built-in crypto:
+  - AES-256-GCM. Every token gets its own random data key; the master key only ever encrypts
+    data keys.
+  - The stored value starts with a format version and the master-key version, so keys can be
+    rotated while older tokens still open.
+  - Each token is bound to its row: `telegram_bots.token:<channel_id>` is authenticated along
+    with it. A ciphertext copied into another row fails to decrypt.
+  - Locally the master keys come from `ENCRYPTION_KEYS`. In production AWS KMS holds them
+    (Phase 6), and the stored format stays the same.
+  - Every failure gives the same error ("cannot decrypt secret"): no hints for an attacker.
+- **Why:** a leaked dump holds nothing usable; a rotation doesn't need a big-bang
+  re-encryption; moving to KMS later is a small change.
+- **Trade-off:** about 90 extra bytes per token, and under 150 lines of our own crypto code,
+  kept small and covered by tests for tampering, a wrong row, a wrong key and rotation.
+- **Say it like this:** "Tokens are envelope-encrypted, and each ciphertext is bound to its own
+  row, so even someone who can write to the database can't move one business's token to
+  another."
+
+### D-045 · The local poller keeps no offset of its own
+**Phase 1 · Accepted** · *Made while building milestone 1, after the first live demo lost a
+message.*
+
+- **Problem:** When polling Telegram, you confirm the updates you have by asking for the ones
+  after them (the "offset"). We saved that offset in the database, so a restarted worker could
+  carry on. Then the demo's fake Telegram restarted and numbered its updates from the start
+  again, and the worker skipped the new messages as "already seen". Real Telegram can do
+  something similar: after a week without updates, it picks the next update ID at random, and
+  it can be lower than the last one. A dev bot left alone for a week is normal.
+- **Options:** (a) keep saving the offset and add special cases; (b) keep no offset of our own,
+  because Telegram already remembers what we confirmed.
+- **Decision:** (b).
+  - The offset lives only in memory, and only to confirm the batch we just saved.
+  - After an empty poll, a restart or a lost lease, the poller asks without one, and Telegram
+    sends the oldest unconfirmed updates, whatever their IDs.
+  - Updates are still saved before they are confirmed, so a crash means a repeat (deduplicated),
+    never a loss.
+  - The `poll_offset` column is dropped (migration 0003). The fake Telegram now never reuses
+    IDs after a restart, like the real one.
+- **Why:** a copy of state that the provider owns can only drift from it. Dropping the copy
+  removes this whole class of bug.
+- **Trade-off:** after a restart, a few updates can arrive twice; dedupe absorbs them.
+- **Say it like this:** "We stopped keeping a copy of state Telegram already owns: the poller
+  confirms only what it has saved, and otherwise lets Telegram say where it left off."
+
+### D-046 · Open source under the MIT license
+**All phases · Accepted** · *24 Nov 2026 (Addendum 2 in BRIEF.md). Revised the same day: Replyo
+is a personal project for your resume, so the business-protection license (AGPL) and the plan
+for a paid hosted service were dropped.*
+
+- **Problem:** The code will be public, so recruiters, interviewers and other developers can
+  read it, run it and learn from it. It needs a license that says what they may do with it.
+- **Options:** (a) MIT; (b) Apache-2.0 (MIT plus a patent grant); (c) AGPL-3.0 (anyone hosting a
+  modified copy must publish it — a protection that only matters to a business); (d) no license
+  at all, which legally means nobody may reuse it.
+- **Decision:** (a) MIT, for everything, widget included.
+  - The repo goes public whenever you like (suggested: after Phase 3, when it works end to end),
+    with the `LICENSE` file and a short note on how to report security bugs.
+  - "Hosted" means a live demo you can link from your resume (Phase 6), not a business.
+    Billing stays in Phase 5 as a feature to show, in Razorpay's test mode.
+- **Why:** it's the simplest, best-known open-source license; nobody has to read legal text to
+  try Replyo.
+- **Trade-off:** anyone may reuse the code, even commercially. For a portfolio project, that's a
+  plus.
+- **Say it like this:** "It's MIT-licensed and public: clone it, run one command, and you have
+  the whole system."
+
+### D-047 · A chat widget for businesses' own websites and apps: the third channel
+**Phase 3 · Accepted** · *Your addition, 24 Nov 2026; timing chosen by you.*
+
+- **Problem:** Many brands want support inside their own website or app, not only on WhatsApp
+  or Telegram. But a website is open to anyone, including bots and impostors. Anything running
+  in a browser can be edited by its user. And a widget lives inside someone else's page.
+- **Options:**
+  - (a) a script that draws the chat directly into the host page;
+  - (b) a tiny loader script that opens the chat in an iframe served from Replyo's domain;
+  - (c) only an API, and every business builds its own chat screen.
+- **Decision:** (b), with (c) as a later addition for brands that want their own design.
+  - **Loading:** one `<script>` line under 10 KB adds the chat button; a React component
+    wraps the same thing; mobile apps show it in a WebView first, native SDKs later.
+  - **Allowed domains:** the iframe page sends `Content-Security-Policy: frame-ancestors`
+    with the business's allowed domains, so browsers refuse to show the widget anywhere else.
+  - **Identity:**
+    - Anonymous by default: a random visitor ID kept in the iframe's own storage.
+    - A logged-in customer comes with a short-lived token that the business's own server
+      signs, using a secret only it and Replyo know.
+    - Only a valid signature unlocks order tools. Anything else is treated as anonymous, and
+      no phone number is needed (D-015's rule, applied to the web).
+  - **Same core:** a `web` channel adapter, like WhatsApp's and Telegram's. Replies arrive
+    over the Phase 3 WebSocket layer. An AI and privacy notice appears before the first
+    message, and STOP and "delete my data" work as on the apps.
+  - **Abuse limits:** per-visitor, per-IP and per-business limits, plus the daily AI budget.
+    A bot check (such as Cloudflare Turnstile) switches on under attack.
+- **Why:** the iframe protects both sides: the host page's scripts can't read the chat, and
+  our code can't break their page. A signature from the business's server is the only
+  identity on the web we can trust.
+- **Trade-off:**
+  - An iframe can't be restyled freely, so we offer theme settings instead.
+  - Browsers partition third-party storage, so an anonymous visitor's history stays in one
+    browser on one site.
+  - Anonymous visitors cost AI money, hence the limits.
+- **Say it like this:** "The widget is an iframe from our domain that browsers only show on the
+  business's own sites, and a customer counts as logged in only if the business's server signed
+  for them."
+
+### D-048 · Plugins instead of forks, and a built-in "your own API" order connector
+**Phase 2 · Accepted** · *24 Nov 2026, from your idea that brands can fork and add their own APIs.*
+
+- **Problem:** Brands with their own systems (an Amazon-like or WROGN-style app) need their own
+  tools and order sources. Forking the code works, but a fork drifts: it stops receiving
+  security fixes and new features unless someone merges them by hand.
+- **Options:**
+  - (a) fork and edit;
+  - (b) a plugin interface and a `plugins/` folder;
+  - (c) a no-code HTTP connector that calls the business's API;
+  - (d) both (b) and (c).
+- **Decision:** (d).
+  - **One interface for tools and order connectors:** a name, a description for the AI, an
+    input schema, and a handler. The handler receives the business and the verified
+    customer from the server, never from the AI (D-015). The interface carries a version
+    number.
+  - **Built-in order connectors:**
+    - Shopify;
+    - order CSV;
+    - **"your own API"**: the business exposes one endpoint ("give me order 123"). Replyo
+      signs every request with a per-business secret, waits at most 5 seconds, checks the
+      answer's shape, and does the identity match itself, so a bug on their side can't show
+      someone else's order.
+  - **Anyone running Replyo** drops their own plugins into `plugins/`.
+  - Forking stays possible, since it's open source, but it shouldn't be needed.
+- **Why:** upgrades stay a `git pull` away, and the core enforces the identity rule for every
+  tool, ours or yours.
+- **Trade-off:** a plugin interface is a promise. Changing it breaks people's plugins, so it's
+  versioned and changed rarely.
+- **Say it like this:** "You extend Replyo with plugins, not forks, and the core enforces the
+  identity checks for every tool, including yours."

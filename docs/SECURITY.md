@@ -77,6 +77,13 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-30 | Cost attacks through Telegram (bot added to big groups; other bots chatting with ours) | Private chats only; the bot leaves groups at once; bot senders ignored; per-chat limits and reply caps (T-18) | 1 | Auto |
 | T-31 | Untrusted Telegram inputs (deep-link payloads, button data, forwarded messages, file names, captions) | Payload pattern check, never shown to the AI; button data is a random single-use nonce checked in the database; forwarded text treated as quoted data; file names never used as paths | 1/3 | Auto + Eval |
 | T-32 | Breaking platform terms (Telegram: privacy policy, explicit consent for AI, minimal data; Meta: business-scoped AI) — a ban would hit every business on that app | Explicit AI consent (D-037); a privacy page per business; `allowed_updates` limited to what we use; no profile photos or extra data fetched; business-scoped bot (D-030); terms re-checked every phase | 1/5 | Review |
+| T-33 | Spoofed identity in the website widget (a visitor edits the page to claim another customer's user ID) | Only tokens signed by the business's server count, checked server-side, with a short expiry; everything else is anonymous; order tools need a verified identity (D-047) | 3 | Auto |
+| T-34 | The widget embedded on someone else's site (phishing, or burning the business's AI budget) | `frame-ancestors` allowlist per business; the public key alone allows only anonymous chat; per-business limits | 3 | Auto |
+| T-35 | Scripts or HTML in widget messages (XSS against the visitor or the agents' inbox) | Rendered as plain text everywhere; strict CSP on the iframe and the dashboard | 3 | Auto |
+| T-36 | Bots flooding the widget (spam, AI cost, a noisy inbox) | Per-visitor, per-IP and per-business limits; the daily AI budget; a bot check under attack | 3/4 | Auto |
+| T-37 | The host page and the widget reading each other's data | Iframe isolation; no shared cookies; `postMessage` only with origin checks and a tiny message format | 3 | Auto |
+| T-38 | A business's own order API is spoofed, points at internal addresses (SSRF), or returns the wrong customer's order | Replyo signs requests, uses the SSRF-safe fetcher and HTTPS only, checks the answer's shape, and does the identity match itself (D-048) | 2 | Auto |
+| T-39 | Vulnerabilities found in the public code (D-046) | Nothing relies on the code being secret; GitHub's private vulnerability reporting switched on; fixes released quickly | 6 | Review |
 
 ## 5. Controls by layer (checklist)
 
@@ -195,15 +202,21 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | Shopify tokens | Order lookups | Database, envelope-encrypted with KMS | On reconnect |
 | Telegram bot tokens (one per business) | Receiving and sending on Telegram | Database, envelope-encrypted with KMS | Owner revokes in @BotFather and reconnects — at once on any suspicion |
 | Telegram webhook secrets | Proving webhooks come from Telegram | Only a SHA-256 hash in the database (the plain value goes once, to Telegram) | On reconnect or drift; the old one is accepted for 10 minutes |
-| Dev bot tokens | Local testing from your phone | `.env` only, never committed | Any time, in @BotFather |
+| Widget identity secrets (one per business) | Signing logged-in customers for the website widget (D-047) | Database, envelope-encrypted; shown to the owner once | On suspicion: rotate in the dashboard; the old one is accepted for 10 minutes |
+| Order API secrets (one per business) | Signing Replyo's calls to a business's own order API (D-048) | Database, envelope-encrypted; shown to the owner once | On suspicion or on a schedule |
+| Dev bot tokens | Local testing from your phone | `.env` only, never committed. Only the one-off migrate container reads them; the worker uses the encrypted copy in the database | Any time, in @BotFather |
 | LLM API key | AI calls | `.env` → Secrets Manager | Every 90 days |
 | Auth secret | Session signing | `.env` → Secrets Manager | Yearly (logs everyone out) |
-| Phone-hash pepper | Keyed hashes for opt-outs and erasure records | Secrets Manager, versioned | Only with a planned re-hash (would break opt-out matching) |
+| Token master keys (`ENCRYPTION_KEYS`) | Encrypting the data keys that encrypt tenant tokens (D-044) | `.env` locally → AWS KMS (Phase 6) | Add a new version, re-encrypt tokens, then retire the old key |
+| Identity-hash pepper (`IDENTITY_HASH_PEPPER`) | Keyed hashes of customer identities (Telegram user IDs, phone numbers) for opt-outs and erasure records | `.env` → Secrets Manager, versioned | Only with a planned re-hash (would break opt-out matching) |
 | Database passwords | DB access | Secrets Manager (managed rotation) | Automatic |
 | Razorpay key and webhook secret | Billing | Secrets Manager | Yearly |
 
-**Envelope encryption:** each token is encrypted with a fresh data key (AES-256-GCM); the data
-key itself is encrypted by KMS; we store ciphertext + encrypted data key + `key_version`.
+**Envelope encryption (D-044):** each token is encrypted with a fresh data key (AES-256-GCM);
+the data key itself is encrypted by the master key (from `ENCRYPTION_KEYS` locally, KMS in
+production); we store ciphertext + encrypted data key + `key_version`. Each ciphertext is bound
+to its own row (`telegram_bots.token:<channel_id>`), so a token copied into another business's
+row fails to decrypt. The public development key and pepper are refused in production.
 Tokens are decrypted only inside the worker when needed, never logged, and never sent to the
 browser (the dashboard only shows "Connected", since when, and the bot's @username).
 
@@ -361,6 +374,7 @@ unreachable for more than 24 hours (Telegram drops older updates).
 | RLS schema test | Every pull request | Checks the database catalog |
 | Authorisation matrix | Every pull request | Every role × every route |
 | SSRF and upload suites | Every pull request | Vitest |
+| Widget suite | Every pull request (from Phase 3) | Forged and expired identity tokens, unapproved domains, XSS strings, limits — Vitest and Playwright |
 | Secret scan | Every pull request | gitleaks |
 | Dependencies | Every pull request + weekly | Dependency review, `pnpm audit`, Dependabot |
 | Static analysis | Weekly + pull requests | CodeQL |

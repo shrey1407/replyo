@@ -18,12 +18,13 @@ lifecycle · 6 AI turn · 7 Knowledge and search · 8 Multi-tenancy · 9 Data mo
 | **api** | Node.js container (Express 5) | Webhook receiver, REST API for the dashboard, WebSocket server, auth. Never calls the LLM — it must stay fast. |
 | **worker** | Node.js container (BullMQ) | Everything slow or retryable: processing events, AI replies, sending, ingestion, media, emails, housekeeping. |
 | **dashboard** | Static files on a CDN (React) | Inbox, knowledge base, analytics, settings. |
+| **widget** | Static files on a CDN (loader script + Preact UI in an iframe) | The chat bubble on businesses' own websites and apps (§18.10, D-047). |
 | **PostgreSQL + pgvector** | Amazon RDS | Source of truth: all business data and embeddings. |
 | **Redis** | Amazon ElastiCache | Job queues, rate-limit counters, WebSocket fan-out, short caches. Disposable (D-004). |
 | **S3** | Amazon S3 | Uploaded files (PDF, CSV) and customer media. |
-| **Channel adapters** | Code inside api and worker (`packages/channels`) | Translate each app — WhatsApp, Telegram — to and from Replyo's own events (§18, D-031). |
-| **mock-channels** | Dev and tests only | Fake WhatsApp Cloud API + fake Telegram Bot API + chat simulator. |
-| External | — | Meta Cloud API, Telegram Bot API, LLM provider, Shopify, Amazon SES (email), Sentry, Razorpay. |
+| **Channel adapters** | Code inside api and worker (`packages/channels`) | Translate each channel — WhatsApp, Telegram, the website widget — to and from Replyo's own events (§18, D-031). |
+| **mock-channels** | Dev and tests only | Fake WhatsApp Cloud API + fake Telegram Bot API + a fake store API + chat simulator. |
+| External | — | Meta Cloud API, Telegram Bot API, LLM provider, Shopify, businesses' own order APIs (D-048), Amazon SES (email), Sentry, Razorpay. |
 
 api and worker are built from the same codebase but run and scale separately (D-002).
 
@@ -410,7 +411,7 @@ flowchart TD
 
 | Tool | Model provides | Server adds (trusted, never from the model) | Returns | Guards |
 |---|---|---|---|---|
-| `get_order_status` | `order_number` | tenant, customer's verified phone (the WhatsApp sender, or the phone a Telegram customer shared — D-036) | status, tracking link, ETA, item names | Order phone must match the verified phone; same "not found" for mismatch and missing; 5/h per customer; never address or email. No verified phone yet (Telegram) → returns `phone_needed`, and the reply carries a "Share my phone number" button |
+| `get_order_status` | `order_number` | tenant, customer's verified identity: the WhatsApp sender's phone, the phone a Telegram customer shared (D-036), or the user the business's server signed for in the widget (D-047) | status, tracking link, ETA, item names | Order phone must match the verified phone; same "not found" for mismatch and missing; 5/h per customer; never address or email. No verified phone yet (Telegram) → returns `phone_needed`, and the reply carries a "Share my phone number" button |
 | `list_my_recent_orders` | — | tenant, customer's verified phone | up to 3 orders from the last 60 days | Minimal fields; same `phone_needed` rule |
 | `search_products` | `query`, optional `max_price` | tenant | up to 5: name, price (₹), in stock, link | Prices from catalog rows, not from text |
 | `get_store_hours` | optional `date` | tenant, timezone | open now?, today's hours, next opening | Overnight hours and holidays |
@@ -419,6 +420,24 @@ flowchart TD
 
 Tool arguments are validated with zod; invalid → error returned to the model once → then the
 fallback. Each tool has a 5 s timeout. Later: a `search_knowledge` tool for multi-step questions.
+
+**Tools are plugins (D-048).** Every tool, built-in or not, implements one small, versioned
+interface: a name, a description for the AI, a zod input schema, and a handler. The core calls
+the handler with the business and the verified customer (never anything the model chose about
+*who*) and applies the rate limits and timeouts. Anyone running Replyo can add tools in
+`plugins/` without editing the core.
+
+**Order connectors.** `get_order_status` and `list_my_recent_orders` read orders through
+whichever connector the business set up:
+
+| Connector | How it reads orders | Freshness |
+|---|---|---|
+| Shopify | The store's Admin API, with the store's token (the connect screen is Phase 5) | Live |
+| Order CSV | Uploaded by the owner into `imported_orders` | As of the last upload |
+| Your own API | `GET <their endpoint>/orders/<number>`, signed with HMAC-SHA256 over the method, path, timestamp and body using a per-business secret; HTTPS only; the SSRF-safe fetcher (§5 of SECURITY.md); 5 s timeout; the answer checked against a zod schema | Live |
+
+Whatever the connector returns, the core does the identity match itself, so a bug in a
+business's API can't show one customer another customer's order.
 
 ## 7. Knowledge base and search (RAG)
 
@@ -541,13 +560,14 @@ Timestamps are `timestamptz` in UTC and shown in the business's timezone.
 |---|---|---|
 | `tenants` | One row per business | `name`, `business_type` (d2c / clinic / coaching / retail), `timezone`, `settings` (hours, holidays, tone, retention, AI on/off), `status` |
 | `memberships` | Who works where | `user_id`, `tenant_id`, `role` (owner / admin / agent). Users, sessions and invitations live in the auth library's tables |
-| `channels` | Each connected WhatsApp number or Telegram bot | `type` (whatsapp / telegram), `status` (active / paused / error / disconnected), `display_name` (number or @username), `webhook_key` (random, unique — Telegram and bring-your-own WhatsApp), `connected_at` |
+| `channels` | Each connected WhatsApp number, Telegram bot or website widget | `type` (whatsapp / telegram / web), `status` (active / paused / error / disconnected), `display_name` (number or @username), `webhook_key` (random, unique — Telegram and bring-your-own WhatsApp), `connected_at`; at most one live channel of each type per business |
 | `whatsapp_accounts` | WhatsApp details of a channel | `channel_id`, `phone_number_id` (globally unique), `waba_id`, `display_phone`, `token_ciphertext`, `key_version` |
-| `telegram_bots` | Telegram details of a channel | `channel_id`, `bot_user_id` (unique across Replyo), `username`, `token_ciphertext`, `key_version`, `secret_hash`, `prev_secret_hash` + `prev_secret_valid_until` (rotation), `transport` (webhook / polling — polling never in production), `poll_offset`, `last_drift_check_at`, `last_webhook_error` |
-| `contacts` | A business's customers, one per app identity | `channel_id`, `external_id` (WhatsApp `wa_id` / Telegram user ID), `display_name`, `username` (Telegram), `phone_e164` + `phone_hash` (WhatsApp: always; Telegram: only once shared — D-036), `phone_verified_at`, `language`, `opted_out_at`, `blocked_at`, `ai_consent_at`, `consent_notice_version`; unique `(tenant_id, channel_id, external_id)` |
+| `telegram_bots` | Telegram details of a channel | `channel_id`, `bot_user_id` (unique across Replyo), `username`, `token_ciphertext`, `key_version`, `secret_hash`, `prev_secret_hash` + `prev_secret_valid_until` (rotation), `transport` (webhook / polling — polling never in production), `poll_lease_owner` + `poll_lease_expires_at` (one poller per bot; no saved offset — D-045), `last_drift_check_at`, `last_webhook_error` |
+| `webhook_events` | The raw inbox: every update exactly as received (D-003). Tenant-scoped like everything else (D-043) | `channel_id`, `dedup_key` (unique: Telegram `tg:<channel_id>:<update_id>`, WhatsApp body hash), `payload`, `status` (received / processed / ignored / failed), `last_error`, `received_at`, `processed_at`; 14-day retention; never exposed through the API |
+| `contacts` | A business's customers, one per app identity | `channel_id`, `external_id` (WhatsApp `wa_id` / Telegram user ID / web: a visitor ID, or `user:<id>` once the business's server signed for them), `display_name`, `username` (Telegram), `phone_e164` + `phone_hash` (WhatsApp: always; Telegram: only once shared — D-036), `phone_verified_at`, `language_code`, `opted_out_at`, `blocked_at`, `ai_consent_at`, `consent_notice_version`, `consent_prompted_at` (the notice repeats at most once a day); unique `(tenant_id, channel_id, external_id)` |
 | `conversations` | One thread per contact | `channel_id`, `external_chat_id`, `source` (Telegram deep-link payload), `mode` (ai / human), `status` (open / resolved), `assignee_id`, `last_inbound_at`, `ai_lease_owner`, `ai_lease_expires_at`, `summary`; unique `(tenant_id, contact_id)` |
 | `support_sessions` | One customer issue | `started_at`, `first_response_at`, `first_response_by`, `handoff_at`, `handoff_reason`, `resolved_at`, `resolved_by`, `topic`, `language` |
-| `messages` | Every message in or out | `direction`, `author` (customer / ai / agent / system), `provider_message_id` (WhatsApp `wamid` / Telegram `<chat_id>:<message_id>`; unique per channel), `type`, `text`, `media`, `status`, `error_code`, `provider_timestamp`, `edited_at`, `ai_state` (pending / answered / skipped) |
+| `messages` | Every message in or out | `direction`, `author` (customer / ai / agent / system), `purpose` (conversation / notice / compliance / command), `provider_message_id` (WhatsApp `wamid` / Telegram `<chat_id>:<message_id>`; unique per channel), `kind`, `text`, `payload` (e.g. a reply's buttons and parse mode), `status` (received / queued / sending / sent / delivered / read / failed / cancelled), `attempts`, `error_code`, `source_event_id` (the event that queued a reply, so a retried event finds its replies instead of queuing them twice), `provider_timestamp`, `edited_at`, `sent_at`, `ai_state` (pending / answered / skipped — from milestone 2) |
 | `notes` | Internal agent notes | Never sent to customers |
 | `tickets` | Support tickets | Per-tenant number, `summary`, `category`, `priority`, `status`, `session_id` |
 | `kb_sources` | URL / PDF / FAQ / CSV sources | `kind`, `status`, `error`, `version`, `content_hash`, `s3_key` |
@@ -555,20 +575,21 @@ Timestamps are `timestamptz` in UTC and shown in the business's timezone.
 | `faqs` | Owner-written Q&A | One chunk each; boosted |
 | `products` | Catalog | `sku` (unique per tenant), `name`, `price_paise`, `in_stock`, `url`, `attributes` |
 | `imported_orders` | Orders from CSV | `order_number`, `phone_e164`, `status`, `tracking_url`, `eta` — never embedded |
-| `integrations` | Shopify etc. | `shop_domain`, `token_ciphertext`, `scopes`, `status` |
+| `integrations` | Order sources: Shopify, or the business's own API (D-048) | `kind` (shopify / http), `shop_domain` or `endpoint_url`, `secret_ciphertext` + `key_version`, `scopes`, `status`, `last_error` |
+| `web_widgets` | Web details of a channel (D-047) | `channel_id`, `public_key` (in the snippet; not a secret), `allowed_origins`, `identity_secret_ciphertext` + `key_version` (signs logged-in customers), `theme`, `greeting` |
 | `llm_runs` | Every AI call (no message text) | `purpose`, `model`, token counts, `cost_micro_usd`, `cost_paise`, `latency_ms`, `outcome`, `confidence`, chunk IDs, tools used |
 | `knowledge_gaps` | What the AI couldn't answer | Masked question, `query_en`, embedding, `occurrences`, `status`, `faq_id` |
 | `wa_billing_events` | Delivered, priced WhatsApp messages | `category`, `pricing_type`, `subtype`, `billable`, `market`, `rate_paise`, `day` |
 | `analytics_daily` | Rollups per tenant, per day, per channel | Counts, response-time percentiles, costs — no personal data |
-| `pending_actions` | Buttons waiting for a tap (consent, erase confirmation) | `contact_id`, `action`, `nonce` (random), `expires_at`, `used_at` — button data carries only `v1:<action>:<nonce>` |
+| `pending_actions` | Buttons waiting for a tap (consent, talk to a person, erase confirmation) | `contact_id`, `action`, `nonce` (random), `expires_at`, `used_at` — button data carries only `v1:<action>:<nonce>` |
 | `opt_outs` | Opt-out list | `identity_hash` (keyed HMAC of app + customer ID), `phone_hash` when known, `opted_out_at` — survives erasure |
 | `erasure_requests` | Delete-my-data requests | `identity_hash`, `phone_hash`, `status`, timestamps, counts deleted |
 | `audit_logs` | Who did what | Append-only |
 | `subscriptions`, `payment_events` | Billing (P5) | Razorpay IDs; `payment_events.event_id` unique |
 
-**Global tables (no tenant):** `webhook_events` (raw inbox for both apps; dedupe key = body hash
-for WhatsApp, channel + `update_id` for Telegram; 14-day retention; never exposed through the API), `wa_rate_cards` (market, category, ₹ rate, `effective_from`), `llm_prices`
-(model, $ per million tokens, `effective_from`), `plans`, and the auth library's tables.
+**Global tables (no tenant):** `wa_rate_cards` (market, category, ₹ rate, `effective_from`),
+`llm_prices` (model, $ per million tokens, `effective_from`), `plans`, and the auth library's
+tables. The raw inbox, `webhook_events`, was planned as global; it is tenant-scoped (D-043).
 
 **Important indexes:** `messages (tenant_id, conversation_id, created_at)` ·
 `conversations (tenant_id, status, mode, last_message_at DESC)` · HNSW on `kb_chunks.embedding`
@@ -681,15 +702,16 @@ secrets live in AWS Secrets Manager.
 | `META_GRAPH_API_VERSION` | pinned, e.g. `vXX.0` | Upgraded deliberately |
 | `META_GRAPH_BASE_URL` | `https://graph.facebook.com` | Points at mock-channels locally and in CI |
 | `DEV_WA_PHONE_NUMBER_ID`, `DEV_WA_ACCESS_TOKEN` | | Only for the WhatsApp live check (D-034) |
-| `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | Points at mock-channels locally and in CI |
+| `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | docker compose points it at mock-channels unless `.env` says otherwise; CI uses the fake too |
 | `TELEGRAM_TRANSPORT` | `polling` locally, `webhook` elsewhere | Polling is refused when `NODE_ENV=production` (§18.4) |
-| `DEV_TELEGRAM_BOT_TOKENS` | *(secret)* | Dev seed only: one bot token per demo business, comma-separated |
+| `DEV_TELEGRAM_BOT_TOKENS` | *(secret)* | Dev seed only: your dev bots, comma-separated (first → Demo Store, second → Demo Clinic). Needs `TELEGRAM_API_BASE_URL=https://api.telegram.org`. Only the one-off migrate container sees them; refused in production |
+| `PRIVACY_POLICY_URL` | `http://localhost:5173/privacy` | Linked from the first-contact notice and `/privacy` (D-037); https in production |
 | `LLM_PROVIDER` | `openai` | `openai` / `deepseek` / `mock` |
 | `LLM_API_KEY` | *(secret)* | |
 | `LLM_MODEL_UNDERSTAND`, `LLM_MODEL_ANSWER` | | Chosen on current price and quality at Phase 1 |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `text-embedding-3-small`, `1536` | |
-| `ENCRYPTION_KEY` / `KMS_KEY_ID` | *(secret)* | Local key / AWS KMS key for tenant tokens |
-| `PHONE_HASH_PEPPER` | *(secret)* | Keyed hashing of phone numbers |
+| `ENCRYPTION_KEYS` / `KMS_KEY_ID` | *(secret)* | Master keys for tenant tokens (D-044): `<version>:<base64 of 32 bytes>`, comma-separated while rotating; AWS KMS in production (Phase 6). The public dev key is refused in production |
+| `IDENTITY_HASH_PEPPER` | *(secret)* | Keyed hashes of customer identities (Telegram user IDs, phone numbers) in opt-out and erasure records; 32+ characters. The public dev value is refused in production |
 | `AUTH_SECRET` | *(secret)* | Session signing |
 | `S3_BUCKET`, `S3_ENDPOINT` | `replyo-dev`, MinIO URL locally | |
 | `SMTP_URL` / SES settings, `EMAIL_FROM` | Mailpit locally | |
@@ -778,16 +800,19 @@ flowchart TB
 ## 17. Local development
 
 `docker compose up` starts everything with safe defaults — fake WhatsApp, fake Telegram and fake
-AI — so it works with zero keys. **To chat for real from your phone:** put
-`DEV_TELEGRAM_BOT_TOKENS` and `LLM_API_KEY` in `.env` and restart. The worker long-polls
-Telegram (§18.4), so no public URL or tunnel is needed.
+AI — so it works with zero keys, and `pnpm demo` plays a customer against it. **To chat for
+real from your phone:** put `DEV_TELEGRAM_BOT_TOKENS` and `TELEGRAM_API_BASE_URL=https://api.telegram.org`
+in `.env` (plus `LLM_API_KEY` once the AI arrives) and run `docker compose up -d --wait` again:
+the seed connects your bot to the first demo business. The worker long-polls Telegram (§18.4),
+so no public URL or tunnel is needed. Step by step: the README's "Talk to your bot on real
+Telegram".
 
 | Service | Purpose | Port |
 |---|---|---|
 | `postgres` | PostgreSQL 17 + pgvector | 55432 (not 5432, so it runs next to a local PostgreSQL) |
 | `redis` | Redis 7 (`noeviction`) | 56379 |
 | `mailpit` | Catches all emails | 8025 |
-| `mock-channels` | Fake WhatsApp API + fake Telegram Bot API + chat simulator page | 4010 |
+| `mock-channels` | Fake WhatsApp API + fake Telegram Bot API, with a control API that plays the customer | 4010 |
 | `migrate` | Bootstrap (roles, database, extensions), migrations and the demo seed, then exits (D-041) | — |
 | `api` | Webhooks, REST, WebSocket | 3000 |
 | `worker` | Background jobs | — |
@@ -797,11 +822,14 @@ Telegram (§18.4), so no public URL or tunnel is needed.
 - Every port is bound to 127.0.0.1. Local S3 joins in Phase 2, with file uploads: MinIO's
   community Docker images are no longer published (checked 24 Nov 2026), so the choice is made
   then.
-- Telegram webhook mode on your laptop: `docker compose --profile tunnel up`, then
-  `pnpm cli channel:connect-telegram --transport webhook` (Telegram only calls HTTPS URLs on
-  ports 443, 80, 88 or 8443; the tunnel provides one).
-- The chat simulator lets you play "the customer" on either app in a browser. All automated
-  tests run against it, because CI can't use real Telegram.
+- Telegram webhook mode on your laptop: `docker compose --profile tunnel up`, put the token in
+  `.env` as `TELEGRAM_BOT_TOKEN` (never on the command line, where shell history keeps it), then
+  `pnpm --filter @replyo/migrate run cli connect-telegram --tenant <id> --transport webhook`
+  (Telegram only calls HTTPS URLs on ports 443, 80, 88 or 8443; the tunnel provides one).
+- The fake Telegram's control API (`/_control/telegram/<bot id>/…`) plays the customer,
+  shows what the bot sent and injects failures (flood control, outages). `pnpm demo` and all
+  automated tests use it, because CI can't use real Telegram. A chat-simulator page on top of
+  it, for playing the customer in a browser, comes later in Phase 1.
 
 ## 18. Channels: WhatsApp and Telegram
 
@@ -815,7 +843,7 @@ with the fake Meta API and recorded payloads (D-034).
 ```ts
 // packages/channels — the only code that knows about WhatsApp or Telegram
 interface ChannelAdapter {
-  type: 'whatsapp' | 'telegram';
+  type: 'whatsapp' | 'telegram' | 'web';
   caps: ChannelCaps;                                              // the table in §18.2, as data
   authenticate(req: RawWebhook): Promise<Routed | Rejected>;      // api: genuine? whose?
   parse(event: StoredEvent): NormalizedEvent[];                   // worker: payload → our events
@@ -896,12 +924,18 @@ Instead, in development the worker **long-polls**:
 
 - It calls `getUpdates(offset, timeout = 25 s)`.
 - Each update goes through the same "insert into `webhook_events` + queue" code as the webhook.
-- The offset is saved only after the insert. That makes delivery at-least-once, and dedupe makes
-  repeats harmless.
+- An update is confirmed to Telegram (by asking for the ones after it) only after the insert.
+  That makes delivery at-least-once, and dedupe makes repeats harmless.
+- The poller keeps **no offset of its own** (D-045): Telegram remembers what was confirmed. After
+  an empty poll, a restart or a lost lease it asks without an offset. Update IDs can jump, even
+  backwards (after a week without updates Telegram picks the next one at random), and a saved
+  offset would skip those updates.
 
 Safety rules:
 - Polling is refused when `NODE_ENV=production`.
-- One poller per bot, held by a database lease. Telegram rejects a second poller anyway.
+- One poller per bot, held by a database lease. Telegram rejects a second poller anyway. The
+  lease owner is the worker's hostname and process ID, so a crashed container that restarts
+  takes its bots back at once instead of waiting a minute for its own lease to expire.
 - The poller **never deletes a webhook**. If the bot already has one (for example, it's the
   staging bot), it stops with "this bot belongs to another environment — use your dev bot".
 - One bot per environment: dev, staging and production never share a token. Telegram allows a
@@ -1029,3 +1063,56 @@ with the shop's real profile. Since May 2026 this works without Telegram Premium
 Replies are only allowed in chats with a customer message in the last 24 hours (the `can_reply`
 right). This fits the adapter as a second Telegram connection type, with routing by
 `business_connection_id` and a WhatsApp-like 24-hour window. Not in the MVP (D-032).
+
+### 18.10 Website and app chat widget (Phase 3)
+
+The third channel (D-047). The core is the same; what differs is how messages arrive and how
+we know who the customer is.
+
+**How it loads**
+1. The business pastes one line into its site:
+   `<script src="https://widget.<replyo domain>/v1/loader.js" data-key="pk_…" async></script>`
+   (or `<ReplyoChat publicKey="pk_…" />` in a React app; a WebView in a mobile app).
+2. The loader (under 10 KB) draws only the chat button. Opening it loads an iframe from
+   Replyo's domain with the chat itself (Preact).
+3. The iframe page is served with `Content-Security-Policy: frame-ancestors` set to the
+   business's allowed domains, so browsers refuse to show it anywhere else. The public key in
+   the snippet is not a secret: it only says which business this is.
+
+**Messages**
+- Visitor → Replyo: `POST /widget/v1/messages` from the iframe. The api checks the key, the
+  visitor's session and the limits, then saves the message as an event and queues it — the
+  same save-first path as a webhook (§2).
+- Replyo → visitor: pushed over the Phase 3 WebSocket layer to the visitor's room. After a
+  reconnect, the iframe fetches whatever it missed. No streaming (D-038).
+- A visitor who closed the tab sees the reply next time: in the same browser, or on any device
+  when logged in.
+
+**Who the customer is**
+- **Anonymous:** the iframe creates a random visitor ID and keeps it in its own storage (which
+  browsers keep separate per site). Anonymous visitors get knowledge answers; order tools reply
+  "please log in, or continue on WhatsApp".
+- **Logged in:** the business's server makes a token with the user's ID (plus their phone or
+  email, if orders should match on those) and an expiry of a few minutes, and signs it with
+  HMAC-SHA256 using the widget's identity secret. The site hands it over with
+  `Replyo.identify(token)`, and Replyo checks it on the server.
+  - Valid: the contact becomes `user:<id>`, the history follows the user, and order tools may
+    use the signed details.
+  - Invalid or expired: the visitor stays anonymous, and the widget asks the site for a fresh
+    token.
+- **Never trusted:** anything else from the browser, such as a name, an email typed into the
+  page, or a user ID without a signature.
+
+**Rules shared with the apps**
+- An AI and privacy notice above the input before the first message, with the privacy link.
+  STOP, "delete my data" and handoff work as on the apps.
+- Text only in the first version; images later. Messages are always shown as plain text,
+  never as HTML.
+- Limits per visitor (for example 20 messages in 10 minutes), per IP address and per business
+  (the daily AI budget). Under attack, the business's widget switches on a bot check
+  (Cloudflare Turnstile).
+
+**What the adapter sees:** `type: 'web'`. `authenticate()` checks the public key, origin,
+session and limits instead of a webhook signature. `send()` stores the message for catch-up and
+publishes it to the visitor's WebSocket room. Capabilities: no 24-hour window, no phone number,
+our own typing indicator, no media in the first version.
