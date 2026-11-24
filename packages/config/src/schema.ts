@@ -323,4 +323,10 @@ export const dashboardSection = z.object({
     .string()
     .regex(/^[a-z0-9_-]{1,32}$/, 'must be 1–32 lowercase letters, digits, - or _')
     .default('replyo'),
+  /**
+   * How many proxies in front of the api add to X-Forwarded-For (nginx in Docker: 1; the CDN and
+   * load balancer in production). The client's address, for rate limits, is the one before
+   * them. 0 trusts nobody and uses the connection's own address.
+   */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
 });

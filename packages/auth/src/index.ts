@@ -50,11 +50,14 @@ export interface AuthService {
   requestPasswordReset(email: string, headers: Headers): Promise<void>;
   /** False for an unknown, used or expired token. Signs the user out everywhere on success. */
   resetPassword(token: string, newPassword: string, headers: Headers): Promise<boolean>;
-  /** False when the current password is wrong. Other sessions are signed out. */
+  /**
+   * False when the current password is wrong. Every session ends, and this browser gets a new
+   * one (returned, so the caller can carry the account over and hand out a new CSRF token).
+   */
   changePassword(
     headers: Headers,
     input: { currentPassword: string; newPassword: string },
-  ): Promise<{ ok: boolean; setCookies: SetCookies }>;
+  ): Promise<{ ok: boolean; setCookies: SetCookies; session: AuthSession | null }>;
   findUserByEmail(email: string): Promise<AuthUser | null>;
   /**
    * A new user with a password, for an accepted invitation: the link went to this address, so
@@ -208,6 +211,29 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
     string,
     unknown
   >;
+  /** A session row by its token (the token itself never leaves this file). */
+  const sessionByToken = async (token: string): Promise<AuthSession | null> => {
+    const { rows } = await options.pool.query<{
+      id: string;
+      user_id: string;
+      created_at: Date;
+      expires_at: Date;
+      active_tenant_id: string | null;
+    }>(
+      'SELECT id, user_id, created_at, expires_at, active_tenant_id FROM auth_sessions WHERE token = $1',
+      [token],
+    );
+    const row = rows[0];
+    return row
+      ? {
+          id: row.id,
+          userId: row.user_id,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+          activeTenantId: row.active_tenant_id,
+        }
+      : null;
+  };
   const toSession = (raw: RawSession): AuthSession => ({
     id: raw.id,
     userId: raw.userId,
@@ -236,27 +262,11 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
         });
         // The response also carries the session token for bearer-token clients: it never
         // leaves this function, so page scripts can't read it (the cookie is HttpOnly).
-        const { rows } = await options.pool.query<{
-          id: string;
-          user_id: string;
-          created_at: Date;
-          expires_at: Date;
-          active_tenant_id: string | null;
-        }>(
-          'SELECT id, user_id, created_at, expires_at, active_tenant_id FROM auth_sessions WHERE token = $1',
-          [result.response.token],
-        );
-        const row = rows[0];
-        if (!row) throw new Error('signed in, but the new session was not found');
+        const session = await sessionByToken(result.response.token);
+        if (!session) throw new Error('signed in, but the new session was not found');
         return {
           user: toUser(result.response.user),
-          session: {
-            id: row.id,
-            userId: row.user_id,
-            createdAt: row.created_at,
-            expiresAt: row.expires_at,
-            activeTenantId: row.active_tenant_id,
-          },
+          session,
           setCookies: cookiesOf(result.headers),
         };
       } catch (err) {
@@ -313,9 +323,14 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
           headers,
           returnHeaders: true,
         });
-        return { ok: true, setCookies: cookiesOf(result.headers) };
+        const token = result.response.token;
+        return {
+          ok: true,
+          setCookies: cookiesOf(result.headers),
+          session: token ? await sessionByToken(token) : null,
+        };
       } catch (err) {
-        if (isRefusal(err)) return { ok: false, setCookies: [] };
+        if (isRefusal(err)) return { ok: false, setCookies: [], session: null };
         throw err;
       }
     },

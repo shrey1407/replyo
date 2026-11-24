@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { del, get, patch, post } from '../api';
+import { del, get, patch, post, setCsrfToken } from '../api';
 import { actionWords, usd, when } from '../format';
 import { useCan, useMe } from '../session';
 import type {
   AccountSettings,
   AuditEntry,
   Costs as CostsData,
+  Me,
   Role,
   Team as TeamData,
 } from '../types';
@@ -331,10 +332,16 @@ export function AccountPage() {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const change = useMutation({
-    mutationFn: () => post('/api/password/change', { currentPassword: current, newPassword: next }),
-    onSuccess: () => {
+    mutationFn: () =>
+      post<Partial<Me>>('/api/password/change', { currentPassword: current, newPassword: next }),
+    onSuccess: (me) => {
       setCurrent('');
       setNext('');
+      // A new session, with a new CSRF token: carry on with it.
+      if (me.csrfToken) {
+        setCsrfToken(me.csrfToken);
+        queryClient.setQueryData(['me'], me);
+      }
     },
   });
   if (!form) return settings.error ? <ErrorNotice error={settings.error} /> : <Loading />;

@@ -186,7 +186,13 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
   for (const spec of routes) {
     const chain: RequestHandler[] = [access.sameOrigin];
     if (spec.limit?.by === 'ip') {
-      chain.push(access.limit(spec.limit.bucket, (req) => clientIp(req), spec.limit.rule));
+      chain.push(
+        access.limit(
+          spec.limit.bucket,
+          (req) => clientIp(req, config.TRUSTED_PROXY_HOPS),
+          spec.limit.rule,
+        ),
+      );
     }
     if (spec.access !== 'public') {
       chain.push(access.requireSession, byUser);

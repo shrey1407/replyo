@@ -174,11 +174,19 @@ describe('passwords (EC-I09)', () => {
       newPassword: 'short',
     });
     expect(short.body.error).toBe('weak_password');
+    const before = owner.client.csrf;
     const ok = await owner.client.post('/api/password/change', {
       currentPassword: owner.password,
       newPassword: 'a much longer password',
     });
     expect(ok.status).toBe(200);
+    // A new session in the same account, with a new CSRF token that works at once.
+    expect(ok.body).toMatchObject({ account: { id: tenantId, role: 'owner' } });
+    expect(ok.body.csrfToken).not.toBe(before);
+    owner.client.csrf = ok.body.csrfToken as string;
+    expect((await owner.client.post('/api/bots', { name: 'After', template: 'qa' })).status).toBe(
+      201,
+    );
   });
 });
 

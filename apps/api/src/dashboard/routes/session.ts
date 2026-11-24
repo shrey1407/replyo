@@ -165,11 +165,21 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
           req,
           z.object({ currentPassword: Password, newPassword: Password }).strict(),
         );
+        const { user, session } = signedIn(res);
         const result = await auth.changePassword(webHeaders(req), input);
-        if (!result.ok)
+        if (!result.ok) {
           throw new HttpError(400, 'wrong_password', 'Your current password is wrong.');
+        }
         for (const cookie of result.setCookies) res.append('set-cookie', cookie);
-        res.json({ ok: true });
+        // Every session ended and this browser got a new one: it keeps working in the same
+        // account, with a new CSRF token, and its live connection starts again.
+        ctx.live.disconnect({ session: session.id });
+        if (!result.session) {
+          res.json({ ok: true });
+          return;
+        }
+        await access.setActiveAccount(result.session.id, session.activeTenantId);
+        res.json(await me(user, { ...result.session, activeTenantId: session.activeTenantId }));
       },
     },
     {

@@ -239,5 +239,17 @@ export function createAccess(deps: AccessDependencies) {
 
 export type Access = ReturnType<typeof createAccess>;
 
-/** The client's address as the socket sees it (a proxy in front sets X-Forwarded-For, Phase 7). */
-export const clientIp = (req: Request) => req.ip ?? req.socket.remoteAddress ?? 'unknown';
+/**
+ * The client's address, for rate limits. Each trusted proxy in front appends the address it
+ * saw to X-Forwarded-For, so the client is the entry just before theirs; anything earlier in
+ * the header could be made up by the client. With no trusted proxy, the connection's own.
+ */
+export function clientIp(req: Request, trustedHops: number): string {
+  const direct = req.socket.remoteAddress ?? 'unknown';
+  if (trustedHops <= 0) return direct;
+  const chain = (req.get('x-forwarded-for') ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return chain.length >= trustedHops ? chain[chain.length - trustedHops]! : direct;
+}

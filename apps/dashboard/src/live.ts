@@ -36,15 +36,26 @@ export function connectLive(
   for (const [event, keys] of Object.entries(REFRESH)) socket.on(event, () => refresh(keys));
 
   let everConnected = false;
+  let closed = false;
   socket.on('connect', () => {
     onStatus(true);
     if (everConnected) void queryClient.invalidateQueries();
     everConnected = true;
   });
-  socket.on('disconnect', () => onStatus(false));
+  socket.on('disconnect', (reason) => {
+    onStatus(false);
+    // The server ended it (a password change, a session ended elsewhere): try again once. A
+    // session that is really over is refused at the handshake, and that is the end of it.
+    if (reason === 'io server disconnect') {
+      setTimeout(() => {
+        if (!closed) socket.connect();
+      }, 1_000);
+    }
+  });
   socket.on('connect_error', () => onStatus(false));
 
   return () => {
+    closed = true;
     if (timer) clearTimeout(timer);
     socket.disconnect();
   };

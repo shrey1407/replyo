@@ -1387,6 +1387,7 @@ and the Telegram bot's description.
 | `AUTH_SECRET` | *(secret)* | Signs session cookies and CSRF tokens; 32+ characters; the public dev value is refused in production |
 | `SMTP_URL`, `EMAIL_FROM` | `smtp://mailpit:1025` | Invitations and password resets; Mailpit locally |
 | `DASHBOARD_REDIS_PREFIX` | `replyo` | Rate-limit keys and Socket.IO channels |
+| `TRUSTED_PROXY_HOPS` | `1` in Docker | Proxies in front of the api; the client's address for rate limits is the `X-Forwarded-For` entry just before theirs |
 
 The api also reads `IDENTITY_HASH_PEPPER`, `PRIVACY_POLICY_URL` and the Telegram and Meta
 settings now, to connect bots and record erasures. The `migrate` container gets `SMTP_URL` and
