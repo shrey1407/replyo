@@ -11,6 +11,7 @@ import { withTenant } from './tenant.js';
 export const DEMO_TENANTS = [
   { id: '0193a8b0-0000-7000-8000-000000000001', name: 'Demo Store' },
   { id: '0193a8b0-0000-7000-8000-000000000002', name: 'Demo Clinic' },
+  { id: '0193a8b0-0000-7000-8000-000000000003', name: 'Demo Academy' },
 ] as const;
 
 export const DEMO_BOTS = [
@@ -37,6 +38,19 @@ export const DEMO_BOTS = [
     tone: 'calm and reassuring',
     fallbackContact: 'the front desk on +91 80 4000 5678',
     healthTopics: true,
+  },
+  {
+    // A lead-capture bot, tried on its shareable link page (README, "Handoffs and leads").
+    id: DEMO_TENANTS[2].id,
+    tenantId: DEMO_TENANTS[2].id,
+    name: 'Demo Academy',
+    handle: 'demo-academy',
+    template: 'leads',
+    description:
+      'Demo Academy teaches spoken English in Bengaluru, in weekday evening and weekend batches, in class or online. A free demo class every Saturday at 11 am.',
+    tone: 'warm and encouraging',
+    fallbackContact: 'admissions@demoacademy.example or +91 80 4000 9012',
+    healthTopics: false,
   },
 ] as const;
 

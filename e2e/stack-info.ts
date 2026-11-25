@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-/** What test/e2e-stack.ts made: addresses, the bot's handle and its publishable key. */
+/** What test/e2e-stack.ts made: addresses, the bots' handles and the shop bot's publishable key. */
 export interface StackInfo {
   api: string;
   shop: string;
@@ -8,6 +8,11 @@ export interface StackInfo {
   blockedPage: string;
   handle: string;
   publishableKey: string;
+  /** The lead-capture bot: its link page is /c/<leadHandle>, in the account `leadAccount`. */
+  leadHandle: string;
+  leadAccount: string;
+  /** The owner emails the worker sent, as JSON (the stack's stand-in for Mailpit). */
+  mailbox: string;
 }
 
 export const stack = (): StackInfo =>

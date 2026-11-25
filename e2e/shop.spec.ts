@@ -1,7 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { stack } from './stack-info.js';
 
-/** The example shop (Next.js + @replyo/react): done-when "a logged-in user's chat follows them". */
+/**
+ * The example shop (Next.js + @replyo/react): Phase 3's done-when "a logged-in user's chat
+ * follows them", and Phase 5's "order status, logged in, with no phone step".
+ */
 
 async function logIn(page: Page, name: string) {
   await page.goto(`${stack().shop}/login`);
@@ -79,4 +82,39 @@ test('the inline panel on the help page', async ({ page }) => {
       .getByText(/\(mock AI\)/)
       .last(),
   ).toBeVisible();
+});
+
+/**
+ * Orders (Phase 5, TRACKS contract 1): the shop's server signs who its customer is, so the chat
+ * knows their phone and email as verified, and the order tools need no phone step. The stack
+ * imports the shop's orders for its pretend customers (DEMO_ORDERS_CSV): Meera Iyer's are #1045,
+ * on her phone, and #1046, on her email. Only this test chats as Meera.
+ */
+test.describe('"where is my order?"', () => {
+  test('a logged-in customer sees their orders’ status, with no phone step', async ({ page }) => {
+    await logIn(page, 'Meera Iyer');
+    const chat = await openChat(page);
+    await say(page, 'where is my order?');
+    const reply = chat.getByText(/Shipped: on its way/).last();
+    await expect(reply).toBeVisible();
+    await expect(reply).toContainText('#1045');
+    await expect(reply).toContainText('https://track.example/BD1045');
+    await expect(reply).toContainText('#1046');
+    await expect(reply).toContainText('Delivered');
+    // Only her own orders, and nothing asked her to share a phone or to log in.
+    await expect(chat).not.toContainText(/#104[234]/);
+    await expect(chat).not.toContainText(/phone number|please log in/i);
+  });
+
+  test('an anonymous visitor is asked to log in, and sees no order', async ({ page }) => {
+    await page.goto(stack().shop);
+    const chat = await openChat(page);
+    await say(page, 'where is my order?');
+    await expect(
+      chat.getByText(
+        "To see your orders, please log in on Kurta Corner's website, or continue on WhatsApp.",
+      ),
+    ).toBeVisible();
+    await expect(chat).not.toContainText(/#104\d|Shipped|Packed/);
+  });
 });

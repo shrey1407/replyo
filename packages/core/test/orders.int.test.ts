@@ -691,4 +691,39 @@ describe('the demo seed', () => {
     expect(settings.hours?.weekly.mon).toEqual([['10:00', '19:00']]);
     expect(await listProducts(h.db, store.tenantId)).toHaveLength(6);
   });
+
+  it("gives Demo Store the example shop's orders, never over an owner's, and Demo Academy an owner email", async () => {
+    const { DEMO_BOTS, seedDemoData, withTenant } = await import('../../db/src/index.js');
+    const {
+      DEMO_ALERT_EMAIL,
+      disconnectOrderSource,
+      getSkillSettings,
+      seedDemoSkills,
+      setAlertEmail,
+    } = await import('../src/index.js');
+    const [store, , academy] = DEMO_BOTS;
+    await seedDemoData(h.db);
+    // From a clean slate: the test database outlives a run.
+    await disconnectOrderSource(h.db, store.tenantId);
+    await setAlertEmail(h.db, academy.tenantId, academy.id, null);
+
+    // Without the worker's pepper, no orders: they couldn't be matched to anyone.
+    await seedDemoSkills(h.db);
+    expect(await orderSourceStatus(h.db, store.tenantId)).toBeUndefined();
+    await seedDemoSkills(h.db, { pepper: h.deps.pepper });
+    await seedDemoSkills(h.db, { pepper: h.deps.pepper });
+    expect(await orderSourceStatus(h.db, store.tenantId)).toMatchObject({
+      kind: 'csv',
+      importedOrders: 5,
+    });
+    const academySettings = await withTenant(h.db, academy.tenantId, (tx) =>
+      getSkillSettings(tx, academy.id),
+    );
+    expect(academySettings.alertEmail).toBe(DEMO_ALERT_EMAIL);
+
+    // The owner imports their own orders: the seed leaves them be.
+    await importOrderCsv(h.db, store.tenantId, ORDERS_CSV, { pepper: h.deps.pepper });
+    await seedDemoSkills(h.db, { pepper: h.deps.pepper });
+    expect(await orderSourceStatus(h.db, store.tenantId)).toMatchObject({ importedOrders: 3 });
+  });
 });

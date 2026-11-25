@@ -947,7 +947,7 @@ secrets live in AWS Secrets Manager.
 | `DEV_WA_PHONE_NUMBER_ID`, `DEV_WA_ACCESS_TOKEN` | | Only for the WhatsApp live check (D-034) |
 | `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | docker compose points it at mock-channels unless `.env` says otherwise; CI uses the fake too |
 | `TELEGRAM_TRANSPORT` | `polling` locally, `webhook` elsewhere | Polling is refused when `NODE_ENV=production` (§18.4) |
-| `DEV_TELEGRAM_BOT_TOKENS` | *(secret)* | Dev seed only: your dev bots, comma-separated (first → Demo Store, second → Demo Clinic). Needs `TELEGRAM_API_BASE_URL=https://api.telegram.org`. Only the one-off migrate container sees them; refused in production |
+| `DEV_TELEGRAM_BOT_TOKENS` | *(secret)* | Dev seed only: your dev bots, comma-separated (first → Demo Store, second → Demo Clinic, third → Demo Academy). Needs `TELEGRAM_API_BASE_URL=https://api.telegram.org`. Only the one-off migrate container sees them; refused in production |
 | `PRIVACY_POLICY_URL` | `http://localhost:5173/privacy` | Linked from the first-contact notice and `/privacy` (D-037); https in production |
 | `LLM_PROVIDER` | `mock` locally | `openai` (any OpenAI-compatible API, DeepSeek included) or `mock` (free, no key; refused in production) |
 | `LLM_API_KEY` | *(secret)* | Required for `openai`. Set it with `bash scripts/set-llm-key.sh` (hidden input) |
@@ -1506,7 +1506,12 @@ which the kit's styles survive.
 **Checks** (D-069): `pnpm test:e2e` runs Playwright against `test/e2e-stack.ts` (a fresh
 database, the api, the worker with the mock AI, two plain pages and the shop, in one process):
 the shop (anonymous, a logged-in customer on two devices, the CSS reset, the inline panel), the
-bubble on an allowed and a copycat page, and the link page on a computer and a phone. `pnpm size`
+bubble on an allowed and a copycat page, and the link page on a computer and a phone. Phase 5's
+skills too: the worker runs with its tools, the stack imports the shop's orders for its pretend
+customers (`DEMO_ORDERS_CSV`), and a lead-capture bot's owner emails go to a mailbox the tests
+read (instead of Mailpit), sent by the housekeeping job every second. The checks: a logged-in
+customer's "where is my order?" gets their orders' status, an anonymous visitor is asked to log
+in, and a lead on a link page is saved (read back from the database) and emailed. `pnpm size`
 enforces the bundle budgets; `pnpm run publish:kit --dry-run` packs and dry-runs the npm publish;
 `.github/workflows/release.yml` publishes on a `kit-v*` tag with trusted publishing.
 

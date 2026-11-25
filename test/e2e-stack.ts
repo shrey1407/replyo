@@ -4,6 +4,9 @@
  * (one on an allowed origin, one not), and the example shop (Next.js). Playwright starts it
  * (playwright.config.ts), and the tests read what it made from e2e/.stack.json.
  *
+ * Phase 5's skills too: the worker's tools, the shop's orders for its pretend customers, a
+ * lead-capture bot whose owner is emailed, and a mailbox (instead of Mailpit) the tests read.
+ *
  * Needs PostgreSQL and Redis (docker compose up -d postgres redis), and built web pages, kit and
  * shop: pnpm --filter @replyo/web-chat build && pnpm build:kit && pnpm --filter @replyo/example-shop build
  */
@@ -18,7 +21,16 @@ import { createRateLimiter } from '../apps/api/src/chat/limits.js';
 import { findWebChatAssets, webPagesRouter } from '../apps/api/src/chat/pages.js';
 import { chatRouter } from '../apps/api/src/chat/router.js';
 import { startJobWorkers } from '../apps/worker/src/jobs.js';
-import { createBot, createSafeFetcher, webChat } from '../packages/core/src/index.js';
+import {
+  createBot,
+  createSafeFetcher,
+  createToolbox,
+  DEMO_ORDERS_CSV,
+  importOrderCsv,
+  setAlertEmail,
+  webChat,
+  type AlertMailer,
+} from '../packages/core/src/index.js';
 import { createLocalKeyring } from '../packages/crypto/src/index.js';
 import {
   bootstrap,
@@ -46,7 +58,13 @@ import { uuidv7 } from '../packages/shared/src/index.js';
 import { TEST_DATABASE, TEST_REDIS_URL, testUrls } from './support.js';
 
 // Track A's range (docs/TRACKS.md): the main checkout's stack holds 3000, 3001, 4010 and 5173.
-export const PORTS = { api: 3110, allowedPage: 3111, blockedPage: 3112, shop: 3120 } as const;
+export const PORTS = {
+  api: 3110,
+  allowedPage: 3111,
+  blockedPage: 3112,
+  mailbox: 3113,
+  shop: 3120,
+} as const;
 const host = '127.0.0.1';
 const origin = (port: number) => `http://${host}:${port}`;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -107,6 +125,35 @@ const { secret: identitySecret } = await webChat.rotateIdentitySecret(
   bot.id,
 );
 
+// The shop's orders, for the example shop's pretend customers (examples/shop/lib/users.ts):
+// a logged-in customer's "where is my order?" needs no phone step (Phase 5). Customers are kept
+// as keyed hashes, with the worker's pepper (D-083).
+const pepper = 'e2e-pepper-0123456789-0123456789-abcdef';
+await importOrderCsv(db, tenantId, Buffer.from(DEMO_ORDERS_CSV), { pepper });
+
+// A lead-capture bot in an account of its own, for its link page; its owner is emailed about
+// every new lead (D-087, D-088).
+const leadAccount = uuidv7();
+await withTenant(db, leadAccount, (tx) =>
+  tx.insert(schema.tenants).values({ id: leadAccount, name: 'Spoken English Academy' }),
+);
+const leadBot = await createBot(db, leadAccount, {
+  name: 'Spoken English Academy',
+  template: 'leads',
+  handle: `english-academy-${randomBytes(3).toString('hex')}`,
+  description: 'Spoken English Academy runs weekday and weekend batches in Bengaluru.',
+});
+await setAlertEmail(db, leadAccount, leadBot.id, 'owner@academy.example');
+
+// Owner emails stay here instead of going to Mailpit; the mailbox below lists them.
+const sentEmails: Parameters<AlertMailer['send']>[0][] = [];
+const mailer: AlertMailer = {
+  send(email) {
+    sentEmails.push(email);
+    return Promise.resolve();
+  },
+};
+
 // Redis, under prefixes of this run's own.
 const prefix = `e2e-${randomBytes(4).toString('hex')}`;
 const redis = createProducerConnection(TEST_REDIS_URL);
@@ -115,7 +162,7 @@ const subscriberRedis = createWorkerConnection(TEST_REDIS_URL);
 const queues = createQueues(redis, prefix);
 const live = createLivePublisher(workerRedis, { prefix });
 
-// The worker, with the free mock AI and a short burst pause.
+// The worker, with the free mock AI, its tools, and a short burst pause.
 const workers = startJobWorkers({
   connection: workerRedis,
   queues,
@@ -123,18 +170,28 @@ const workers = startJobWorkers({
     db,
     keyring,
     telegramBaseUrl: 'http://127.0.0.1:9',
-    pepper: 'e2e-pepper-0123456789-0123456789-abcdef',
+    pepper,
     privacyUrl: 'https://replyo.example/privacy',
     llm: new MockLlmProvider(),
     ai: { model: 'gpt-5-mini', maxOutputTokens: 800, timeoutMs: 5_000 },
     embedding: { model: 'text-embedding-3-small', dimensions: 1536, timeoutMs: 5_000 },
     fetcher: createSafeFetcher(),
+    tools: createToolbox({ logger, services: { keyring, pepper } }),
+    mailer,
     live,
     logger,
   },
   aiDebounceMs: 200,
+  // The housekeeping job, which sends owner emails (scheduled below).
+  maintenance: { pool },
   logger,
 });
+// Every second here rather than every minute, so a new lead's email goes out at once.
+await queues.maintenance.upsertJobScheduler(
+  'skills-housekeeping',
+  { every: 1_000 },
+  { name: 'skills-housekeeping' },
+);
 
 // The api: the chat API and the web pages.
 if (!findWebChatAssets())
@@ -161,7 +218,7 @@ const app = createApp({
         publicOrigin: origin(PORTS.api),
         privacyUrl: 'https://replyo.example/privacy',
         turnstileSiteKey: '1x00000000000000000000AA',
-        pepper: 'e2e-pepper-0123456789-0123456789-abcdef',
+        pepper,
         limitPrefix: prefix,
         limits: { sessionsPerIpPerMinute: 1_000, messagesPerIpPerMinute: 1_000 },
       },
@@ -189,6 +246,13 @@ const blockedPage = plainPage('A copycat page');
 await listen(allowedPage, PORTS.allowedPage);
 await listen(blockedPage, PORTS.blockedPage);
 
+// The mailbox: the owner emails the worker sent, as JSON.
+const mailbox = createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(sentEmails));
+});
+await listen(mailbox, PORTS.mailbox);
+
 writeFileSync(
   new URL('../e2e/.stack.json', import.meta.url),
   JSON.stringify(
@@ -199,6 +263,9 @@ writeFileSync(
       blockedPage: origin(PORTS.blockedPage),
       handle: bot.handle,
       publishableKey,
+      leadHandle: leadBot.handle,
+      leadAccount,
+      mailbox: origin(PORTS.mailbox),
     },
     null,
     2,
@@ -238,11 +305,12 @@ async function stop() {
   stopping = true;
   shop.kill('SIGTERM');
   streams.endAll();
-  for (const server of [api, allowedPage, blockedPage]) {
+  for (const server of [api, allowedPage, blockedPage, mailbox]) {
     server.closeAllConnections();
     server.close();
   }
   await workers.close();
+  await queues.maintenance.removeJobScheduler('skills-housekeeping').catch(() => undefined);
   await queues.close();
   redis.disconnect();
   workerRedis.disconnect();
