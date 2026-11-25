@@ -543,7 +543,7 @@ dialog::backdrop {
 /* Insights (Phase 6): a row of stat tiles, a list of meters, definitions */
 .kpi-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   gap: 0.75rem;
 }
 .stat-tile {

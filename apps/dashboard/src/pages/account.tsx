@@ -547,7 +547,10 @@ export function AccountPage() {
               value={form.timezone}
               onChange={(e) => setForm({ ...form, timezone: e.target.value })}
             >
-              {ZONES.map((z) => (
+              {/* The account's own zone is always listed: browsers name some zones
+                  differently (Chrome says Asia/Calcutta for Asia/Kolkata), and a missing value
+                  would show the first zone and save it without anyone choosing it. */}
+              {(ZONES.includes(form.timezone) ? ZONES : [form.timezone, ...ZONES]).map((z) => (
                 <option key={z} value={z}>
                   {z}
                 </option>
