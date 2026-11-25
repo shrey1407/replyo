@@ -309,6 +309,63 @@ export function accountPausedByReplyoMessage(input: {
   );
 }
 
+const dollars = (micro: number) => `US$${(micro / 1_000_000).toFixed(2)}`;
+
+/** A bot used 80 % or 100 % of today's AI budget (D-113). */
+export function budgetAlertMessage(input: {
+  to: string;
+  name: string;
+  botName: string;
+  usedMicroUsd: number;
+  budgetMicroUsd: number;
+  threshold: 80 | 100;
+}): MailMessage {
+  const amounts = `${dollars(input.usedMicroUsd)} of its ${dollars(input.budgetMicroUsd)} daily AI budget`;
+  return notice(
+    input.to,
+    input.threshold === 100
+      ? `${input.botName} has used today's AI budget`
+      : `${input.botName} has used 80% of today's AI budget`,
+    input.threshold === 100
+      ? [
+          `Hi ${input.name}, ${input.botName} has used ${amounts}.`,
+          "Until midnight it tells customers how to reach you instead of answering with the AI. You can raise the budget in the bot's settings.",
+        ]
+      : [
+          `Hi ${input.name}, ${input.botName} has used ${amounts} today.`,
+          "At 100% it stops answering with the AI until midnight. You can raise the budget in the bot's settings.",
+        ],
+  );
+}
+
+/** The account used 80 % or 100 % of its plan's AI replies this month (D-111, D-113). */
+export function planRepliesAlertMessage(input: {
+  to: string;
+  name: string;
+  accountName: string;
+  planName: string;
+  used: number;
+  max: number;
+  threshold: 80 | 100;
+}): MailMessage {
+  const count = `${input.used.toLocaleString('en-IN')} of the ${input.max.toLocaleString('en-IN')} AI replies`;
+  return notice(
+    input.to,
+    input.threshold === 100
+      ? `${input.accountName} has used this month's AI replies`
+      : `${input.accountName} has used 80% of this month's AI replies`,
+    input.threshold === 100
+      ? [
+          `Hi ${input.name}, ${input.accountName} has used ${count} on the ${input.planName} plan this month.`,
+          'The bots stop answering with the AI until the 1st of next month; chats still reach your inbox. A bigger plan, on the Billing page, starts them again at once.',
+        ]
+      : [
+          `Hi ${input.name}, ${input.accountName} has used ${count} on the ${input.planName} plan this month.`,
+          'At 100% the bots stop answering with the AI until the 1st. A bigger plan is on the Billing page.',
+        ],
+  );
+}
+
 /** Links carry their secret after `#`: browsers never send it to a server or a Referer. */
 export const dashboardLinks = (dashboardUrl: string) => {
   const base = dashboardUrl.replace(/\/+$/, '');

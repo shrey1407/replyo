@@ -34,6 +34,10 @@ export const KIT_CSS: string = `
 .replyo-root .replyo-link-button{text-decoration:underline;cursor:pointer;color:inherit}
 .replyo-root .replyo-sources{font-size:12px;color:var(--replyo-muted);display:flex;flex-wrap:wrap;gap:4px 8px}
 .replyo-root .replyo-sources li::after{content:""}
+.replyo-root .replyo-rate{display:flex;gap:4px}
+.replyo-root .replyo-rate button{border:1px solid transparent;background:none;border-radius:999px;padding:2px 6px;cursor:pointer;font-size:13px;line-height:1;opacity:.55}
+.replyo-root .replyo-rate button:hover,.replyo-root .replyo-rate button:focus-visible{opacity:1}
+.replyo-root .replyo-rate button[aria-pressed="true"]{opacity:1;border-color:var(--replyo-muted)}
 .replyo-root .replyo-typing{align-self:flex-start;display:flex;gap:4px;padding:12px 14px;border-radius:var(--replyo-radius);background:var(--replyo-surface)}
 .replyo-root .replyo-dot{width:6px;height:6px;border-radius:999px;background:var(--replyo-muted);animation:replyo-blink 1.2s infinite ease-in-out}
 .replyo-root .replyo-dot:nth-child(2){animation-delay:.15s}

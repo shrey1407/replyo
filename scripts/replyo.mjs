@@ -16,6 +16,7 @@
 //   pnpm replyo admin:suspend --as <you> --account <id> --reason "<why>"
 //   pnpm replyo admin:unsuspend --as <you> --account <id> --reason "<why>"
 //   pnpm replyo admin:two-step-off --as <you> --email <address> --reason "<how you checked>"
+//   pnpm replyo admin:wa-rate --as <you> --category utility --inr <₹> --from <date> --source "…"
 //
 // Each command runs once in a throwaway `migrate` container (apps/migrate/src/manage.ts lists
 // them all). A file is piped in on stdin, so the container never sees your disk. After pulling
@@ -32,7 +33,8 @@ if (!command || command === 'help' || command === '--help') {
       '                    content:remove | keys | keys:create | keys:revoke |\n' +
       '                    identity:rotate | web:origins | web:on | web:off |\n' +
       '                    admin:accounts | admin:usage | admin:suspend |\n' +
-      '                    admin:unsuspend | admin:two-step-off> …\n' +
+      '                    admin:unsuspend | admin:two-step-off | admin:wa-rates |\n' +
+      '                    admin:wa-rate> …\n' +
       'Examples: see the top of scripts/replyo.mjs, or the README.\n',
   );
   process.exit(command ? 0 : 2);

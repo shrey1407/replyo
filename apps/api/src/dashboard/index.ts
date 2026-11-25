@@ -32,6 +32,7 @@ import { createMe } from './me.js';
 import { createRateLimiter } from './rate-limit.js';
 import { accountLifecycleRoutes } from './routes/account-lifecycle.js';
 import { billingRoutes } from './routes/billing.js';
+import { insightsRoutes } from './routes/insights.js';
 import { botRoutes } from './routes/bots.js';
 import { contentRoutes } from './routes/content.js';
 import { conversationRoutes } from './routes/conversations.js';
@@ -271,6 +272,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...twoStepRoutes(ctx, signInLimiter, createMe(ctx)),
     ...accountLifecycleRoutes(ctx),
     ...billingRoutes(ctx),
+    ...insightsRoutes(ctx),
     ...teamRoutes(ctx),
     ...botRoutes(ctx),
     ...contentRoutes(ctx),

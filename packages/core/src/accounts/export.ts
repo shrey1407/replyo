@@ -195,6 +195,7 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'edited_at',
       'sent_at',
       'ai_state',
+      'topic',
       'created_at',
       'updated_at',
     ],
@@ -204,6 +205,12 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       attempts: 'internal delivery bookkeeping',
       provider_seq: 'internal delivery bookkeeping',
     },
+  },
+  {
+    file: 'chats/answer-ratings.jsonl',
+    table: 'message_feedback',
+    columns: ['id', 'message_id', 'rating', 'created_at', 'updated_at'],
+    skipped: { tenant_id: ACCOUNT_ID },
   },
   {
     file: 'chats/team-notes.jsonl',
@@ -402,6 +409,9 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   notifications: 'the outbox of emails to the team',
   opt_outs: 'keyed hashes only, of no use outside Replyo',
   erasure_requests: 'keyed hashes only, of no use outside Replyo',
+  conversation_facts: 'numbers worked out from the chats, which are exported',
+  daily_costs: 'sums worked out from the AI records and messages, which are exported',
+  usage_alerts: 'a note of which usage emails were sent',
 };
 
 const README = `Everything in a Replyo account
@@ -415,7 +425,8 @@ line; times are UTC (ISO 8601); money is in millionths of a US dollar (AI) or in
   bot-skills.jsonl             opening hours and alert addresses
   knowledge/                   content: pasted text, Q&As, websites, uploaded files, and the
                                questions the bots couldn't answer
-  chats/                       customers, conversations, messages, handoffs, team notes
+  chats/                       customers, conversations, messages (with the AI's topic),
+                               ratings of answers, handoffs, team notes
   leads.jsonl, tickets.jsonl   what the bots collected
   orders/                      imported orders and products
   usage/                       AI replies (tokens and cost, never text) and tool calls

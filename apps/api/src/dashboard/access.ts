@@ -29,6 +29,8 @@ export type Permission =
   | 'channels:manage'
   | 'conversations:read'
   | 'costs:read'
+  // How the bots are doing (Phase 6, D-112): owners and admins.
+  | 'insights:read'
   | 'team:read'
   | 'team:manage'
   | 'account:read'
@@ -57,6 +59,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'channels:manage',
     'conversations:read',
     'costs:read',
+    'insights:read',
     'team:read',
     'team:manage',
     'account:read',
@@ -75,6 +78,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'content:write',
     'conversations:read',
     'costs:read',
+    'insights:read',
     'team:read',
     'team:manage',
     'account:read',

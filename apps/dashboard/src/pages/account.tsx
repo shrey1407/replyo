@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { del, get, patch, post, setCsrfToken } from '../api';
 import { actionWords, usd, when } from '../format';
 import { useCan, useMe } from '../session';
@@ -21,6 +22,65 @@ import {
 } from './two-step';
 import { ConfirmDialog, Empty, ErrorNotice, Field, Loading } from '../ui';
 import { useBots } from './bots';
+
+const APP_NAMES: Record<string, string> = {
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  web: 'Web chat',
+  none: 'Not in a chat (reading content)',
+};
+const rupees = (inr: number) =>
+  `₹${inr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+
+/** The chats that cost the most in the period (Phase 6, D-113). */
+function CostliestChats(props: { days: number; nameOf: (id: string | null) => string }) {
+  const chats = useQuery({
+    queryKey: ['costs', 'chats', props.days],
+    queryFn: () =>
+      get<{
+        chats: {
+          conversationId: string;
+          botId: string;
+          channelType: string;
+          contactName: string | null;
+          aiMicroUsd: number;
+          replies: number;
+        }[];
+      }>(`/api/costs/chats?days=${props.days}`),
+  });
+  if (!chats.data || chats.data.chats.length === 0) return null;
+  return (
+    <section className="card">
+      <h2>The chats that cost the most</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Customer</th>
+            <th>Bot</th>
+            <th>App</th>
+            <th className="num">AI replies</th>
+            <th className="num">AI</th>
+          </tr>
+        </thead>
+        <tbody>
+          {chats.data.chats.map((c) => (
+            <tr key={c.conversationId}>
+              <td>
+                <Link to={`/conversations/${c.conversationId}`}>
+                  {c.contactName ?? 'A customer'}
+                </Link>
+              </td>
+              <td>{props.nameOf(c.botId)}</td>
+              <td>{APP_NAMES[c.channelType] ?? c.channelType}</td>
+              <td className="num">{c.replies}</td>
+              <td className="num">{usd(c.aiMicroUsd)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
 
 /** AI costs per bot and day, and today's budget use (ARCHITECTURE §12). */
 export function Costs() {
@@ -52,8 +112,11 @@ export function Costs() {
         </select>
       </div>
       <p className="muted">
-        AI costs in US dollars, from every model call. Days end at midnight {data.timezone}.
-        Telegram messages are free; WhatsApp's own charges arrive with Phase 6.
+        The AI in US dollars, from every model call; WhatsApp in rupees, as Meta reported each
+        message. Days end at midnight {data.timezone}. Telegram and the web chat are free.{' '}
+        <a href={`/api/costs.csv?days=${days}`} download>
+          Download CSV
+        </a>
       </p>
       <section className="card">
         <h2>Today's budget</h2>
@@ -86,6 +149,60 @@ export function Costs() {
           })}
         </ul>
       </section>
+      <section className="card" data-testid="costs-by-app">
+        <h2>By app</h2>
+        {data.byApp.length === 0 ? (
+          <Empty>Nothing in this period.</Empty>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>App</th>
+                <th className="num">AI</th>
+                <th className="num">AI replies</th>
+                <th className="num">WhatsApp messages</th>
+                <th className="num">Charged</th>
+                <th className="num">Free</th>
+                <th className="num">WhatsApp</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.byApp.map((a) => (
+                <tr key={a.channelType}>
+                  <td>{APP_NAMES[a.channelType] ?? a.channelType}</td>
+                  <td className="num">{usd(a.aiMicroUsd)}</td>
+                  <td className="num">{a.aiReplies}</td>
+                  <td className="num">{a.channelType === 'whatsapp' ? a.waMessages : '–'}</td>
+                  <td className="num">{a.channelType === 'whatsapp' ? a.waCharged : '–'}</td>
+                  <td className="num">
+                    {a.channelType === 'whatsapp'
+                      ? `${a.waFreeTier + a.waFreeOther} (${a.waFreeTier} free tier)`
+                      : '–'}
+                  </td>
+                  <td className="num">
+                    {a.channelType === 'whatsapp' ? (
+                      <>
+                        {rupees(a.waInr)}
+                        {a.waUnrated ? (
+                          <span className="muted small"> · {a.waUnrated} with no rate set</span>
+                        ) : null}
+                      </>
+                    ) : (
+                      '–'
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="muted small" data-testid="wa-rates">
+          {data.waRates.length === 0
+            ? "WhatsApp's rupee prices aren't set on this server yet: charged messages are counted, not priced. An operator copies them from Meta's INR rate card (pnpm replyo admin:wa-rate)."
+            : `WhatsApp prices in use: ${data.waRates.map((r) => `${r.category} ${rupees(r.inrPerMessage)} since ${r.effectiveFrom}`).join(', ')} (${data.waRates[0]!.source}).`}
+        </p>
+      </section>
+      <CostliestChats days={days} nameOf={nameOf} />
       <section className="card">
         <h2>By day · total {usd(total)}</h2>
         {data.days.length === 0 ? (

@@ -60,6 +60,7 @@ export {
 } from './sessions.js';
 export {
   CLIENT_MESSAGE_ID,
+  rateWebAnswer,
   recordWebMessage,
   toWebMessage,
   WEB_MAX_TEXT,

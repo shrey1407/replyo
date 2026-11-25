@@ -8,6 +8,7 @@ import {
   resyncSource,
   runAiTurn,
   runSkillsHousekeeping,
+  runUsageAlerts,
   sendOutboundMessage,
   SendPacedError,
   type AiTurnDependencies,
@@ -173,6 +174,14 @@ export function startJobWorkers(options: {
           // Phase 5: handoff summaries, 15-minute alerts and owner emails.
           if (job.name === 'skills-housekeeping') {
             return runSkillsHousekeeping(deps, { onlyTenants: options.maintenance!.onlyTenants });
+          }
+          // Phase 6: usage emails at 80 % and 100 % (D-113).
+          if (job.name === 'usage-alerts') {
+            return runUsageAlerts({
+              db: core.db,
+              pool: options.maintenance!.pool,
+              ...(core.mailer ? { mailer: core.mailer } : {}),
+            });
           }
           // reconcile: put back on the queues whatever should be moving but isn't (§4.1).
           const stuck = await findStuckWork(deps, options.maintenance);

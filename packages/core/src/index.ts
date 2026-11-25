@@ -276,6 +276,8 @@ export {
 } from './accounts/export.js';
 export {
   accountClosingMessage,
+  budgetAlertMessage,
+  planRepliesAlertMessage,
   accountDeletedMessage,
   accountExportedMessage,
   accountKeptMessage,
@@ -317,7 +319,22 @@ export {
   type ConversationItem,
   type MessageView,
 } from './dashboard/conversations.js';
-export { costsByDay, type BotBudget, type CostDay } from './dashboard/costs.js';
+export { costsByDay, type AppCosts, type BotBudget, type CostDay } from './dashboard/costs.js';
+export {
+  CHANNEL_TYPES,
+  costliestChats,
+  costRows,
+  costsCsv,
+  currentWaRates,
+  INSIGHT_DEFINITIONS,
+  insightsCsv,
+  insightsFor,
+  type ChannelType as InsightsChannel,
+  type Insights,
+  type InsightsQuery,
+} from './insights/insights.js';
+export { costsSql, factsSql, rollupAccount, rollupAll } from './insights/rollups.js';
+export { ALERT_THRESHOLDS, runUsageAlerts, usageAlertsFor } from './insights/alerts.js';
 export { listFaqs, removeFaq, type Faq } from './dashboard/faqs.js';
 export { botPrivacyUrl, privacyFacts, type PrivacyFacts } from './privacy/page.js';
 export {

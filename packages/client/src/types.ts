@@ -13,6 +13,10 @@ export interface Source {
 /** Extra details on a message. Fields this version doesn't know are passed through untouched. */
 export interface MessagePayload {
   sources?: Source[];
+  /** The AI's own answer: the visitor may rate it with `rate()`. */
+  rateable?: boolean;
+  /** The visitor's 👍 ("up") or 👎 ("down"), if they gave one. */
+  rating?: 'up' | 'down';
   readonly [field: string]: unknown;
 }
 

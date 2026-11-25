@@ -21,6 +21,13 @@ import type pg from 'pg';
  *   admin:suspend       --as <you> --account <id> --reason "<why>"
  *   admin:unsuspend     --as <you> --account <id> --reason "<why>"
  *   admin:two-step-off  --as <you> --email <address> --reason "<how you checked it's them>"
+ *   admin:wa-rates      --as <you>
+ *   admin:wa-rate       --as <you> --category marketing --inr 0.8 --from 2026-10-01
+ *                       --source "Meta INR list rates, Oct 2026"
+ *
+ * WhatsApp's prices (D-113) are copied by hand from Meta's INR rate card (the CSV linked from
+ * developers.facebook.com/docs/whatsapp/pricing): Replyo never guesses a price, and a message
+ * Meta charged for with no rate here is counted as "no rate set".
  *
  * Suspending stops an account's bots answering anyone (D-108); its team can still sign in,
  * read and export. Owners are emailed either way, and the account's audit log says "Replyo".
@@ -32,6 +39,8 @@ export const ADMIN_COMMANDS = [
   'admin:suspend',
   'admin:unsuspend',
   'admin:two-step-off',
+  'admin:wa-rates',
+  'admin:wa-rate',
 ] as const;
 export type AdminCommand = (typeof ADMIN_COMMANDS)[number];
 
@@ -83,6 +92,10 @@ export async function runAdminCommand(
       reason: { type: 'string' },
       state: { type: 'string' },
       month: { type: 'string' },
+      category: { type: 'string' },
+      inr: { type: 'string' },
+      from: { type: 'string' },
+      source: { type: 'string' },
     },
   });
   const operator = values.as?.trim() ?? '';
@@ -112,6 +125,15 @@ export async function runAdminCommand(
     case 'admin:suspend':
     case 'admin:unsuspend':
       return setSuspended(ctx, operator, accountId(), command === 'admin:suspend', needReason());
+    case 'admin:wa-rates':
+      return listWaRates(ctx, operator);
+    case 'admin:wa-rate':
+      return setWaRate(ctx, operator, {
+        category: values.category,
+        inr: values.inr,
+        from: values.from,
+        source: values.source,
+      });
     case 'admin:two-step-off': {
       if (!values.email) throw new AdminUsageError('admin:two-step-off needs --email <address>.');
       return twoStepOff(ctx, operator, values.email.trim().toLowerCase(), needReason());
@@ -406,4 +428,79 @@ async function twoStepOff(ctx: AdminContext, operator: string, email: string, re
   } finally {
     if (mail.own) await mail.mailer.close();
   }
+}
+
+const WA_CATEGORIES = [
+  'marketing',
+  'utility',
+  'authentication',
+  'authentication_international',
+  'service',
+] as const;
+
+async function listWaRates(ctx: AdminContext, operator: string) {
+  await ctx.withOpsPool(async (pool) => {
+    const { rows } = await pool.query<{
+      category: string;
+      inr_per_message: string;
+      effective_from: string;
+      source: string;
+    }>(
+      `SELECT category, inr_per_message, effective_from::text, source FROM wa_rates
+        WHERE market = 'IN' ORDER BY category, effective_from DESC`,
+    );
+    await logAction(pool, { operator, action: 'wa_rates.listed', details: { count: rows.length } });
+    if (rows.length === 0) return ctx.out('No WhatsApp rates set yet: see admin:wa-rate.');
+    ctx.out(
+      table(
+        ['Category', '₹ per message', 'From', 'Source'],
+        rows.map((r) => [r.category, r.inr_per_message, r.effective_from, r.source]),
+      ),
+    );
+  });
+}
+
+async function setWaRate(
+  ctx: AdminContext,
+  operator: string,
+  input: { category?: string; inr?: string; from?: string; source?: string },
+) {
+  if (!input.category || !(WA_CATEGORIES as readonly string[]).includes(input.category)) {
+    throw new AdminUsageError(`--category is one of: ${WA_CATEGORIES.join(', ')}.`);
+  }
+  if (!input.inr || !/^\d{1,4}(\.\d{1,4})?$/.test(input.inr)) {
+    throw new AdminUsageError('--inr is the price per message in rupees, e.g. 0.115.');
+  }
+  if (
+    !input.from ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(input.from) ||
+    Number.isNaN(Date.parse(input.from))
+  ) {
+    throw new AdminUsageError('--from is the date the price took effect, e.g. 2026-10-01.');
+  }
+  const source = input.source?.trim();
+  if (!source || source.length > 200) {
+    throw new AdminUsageError(
+      "--source says where the price comes from (Meta's rate card and its date).",
+    );
+  }
+  await ctx.withOpsPool((pool) =>
+    inTransaction(pool, async (client) => {
+      await client.query(
+        `INSERT INTO wa_rates (market, category, inr_per_message, effective_from, source)
+         VALUES ('IN', $1, $2, $3, $4)
+         ON CONFLICT (market, category, effective_from)
+         DO UPDATE SET inr_per_message = excluded.inr_per_message, source = excluded.source`,
+        [input.category, input.inr, input.from, source],
+      );
+      await logAction(client, {
+        operator,
+        action: 'wa_rate.set',
+        details: { category: input.category, inr: input.inr, from: input.from },
+      });
+    }),
+  );
+  ctx.out(
+    `WhatsApp ${input.category} messages cost ₹${input.inr} each from ${input.from} (${source}). Costs from that day count it after tonight's rollup.`,
+  );
 }

@@ -160,8 +160,13 @@ export async function closeDueAccounts(
   );
   const closed = [];
   for (const { tenant_id } of rows) {
-    const result = await closeAccountNow(deps, tenant_id);
-    if (result) closed.push({ tenantId: tenant_id, ...result });
+    try {
+      const result = await closeAccountNow(deps, tenant_id);
+      if (result) closed.push({ tenantId: tenant_id, ...result });
+    } catch (err) {
+      // Nothing of it was deleted (the transaction rolled back): tried again tomorrow night.
+      deps.logger.warn({ err, tenant_id }, 'account not closed; trying again tomorrow');
+    }
   }
   return closed;
 }

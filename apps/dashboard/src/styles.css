@@ -539,3 +539,55 @@ dialog::backdrop {
   grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
   gap: 1rem;
 }
+
+/* Insights (Phase 6): a row of stat tiles, a list of meters, definitions */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+}
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0;
+}
+.stat-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.stat-value {
+  font-size: 1.6rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.meter-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4rem, 2fr) auto;
+  gap: 0.45rem 0.75rem;
+  align-items: center;
+}
+.meter-list li {
+  display: contents;
+}
+th.num,
+td.num,
+.meter-list .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.definitions {
+  margin: 0.75rem 0 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.definitions dt {
+  font-weight: 600;
+}
+.definitions dd {
+  margin: 0.1rem 0 0;
+  color: var(--muted);
+}

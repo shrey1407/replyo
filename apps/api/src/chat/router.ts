@@ -106,6 +106,9 @@ const ServerMessageBody = z
   })
   .strict();
 
+/** A visitor's 👍/👎 on an AI answer; null takes it back (D-112). */
+const FeedbackBody = z.object({ rating: z.enum(['up', 'down']).nullable() }).strict();
+
 const HistoryQuery = z.object({
   before: z.string().refine(isUuid, 'must be a message ID').optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -438,6 +441,38 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
       limit: query.data.limit,
     });
     res.json({ ...history, lastEventId: lastEventId ?? '0-0' });
+  });
+
+  // ---- POST /v1/messages/:id/feedback: 👍/👎 on an AI answer (Phase 6, D-112) -------------
+  router.post('/v1/messages/:messageId/feedback', json, async (req, res) => {
+    const session = await authSession(req, res);
+    if (!session) return;
+    const messageId = String(req.params.messageId);
+    const body = FeedbackBody.safeParse(req.body ?? {});
+    if (!isUuid(messageId) || !body.success) {
+      return fail(
+        res,
+        400,
+        'invalid_request',
+        'Rate an answer "up", "down", or null to take it back.',
+      );
+    }
+    const limited = await limiter.hit([
+      {
+        name: 'ratings_per_visitor',
+        key: keys.contact(session.tenantId, session.contactId, 'ratings'),
+        max: 30,
+        windowMs: MINUTE,
+      },
+    ]);
+    if (!limited.ok) return tooMany(res, limited.retryAfterMs);
+    const rated = await webChat.rateWebAnswer(db, session.tenantId, {
+      conversationId: session.conversationId,
+      messageId,
+      rating: body.data.rating,
+    });
+    if (!rated) return fail(res, 404, 'not_found', 'There is no such answer in this chat.');
+    res.json({ messageId, rating: body.data.rating });
   });
 
   // ---- GET /v1/events: live events (SSE) --------------------------------------------------

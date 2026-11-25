@@ -18,6 +18,8 @@ export interface ReplyoChat extends ChatState {
   loadOlder: () => Promise<void>;
   /** After the person passed the Turnstile check shown for `botCheck`. */
   solveBotCheck: (token: string) => Promise<void>;
+  /** 👍/👎 on an AI answer; null takes it back. */
+  rate: (messageId: string, rating: 'up' | 'down' | null) => Promise<void>;
   client: ReplyoClient;
 }
 
@@ -33,6 +35,7 @@ export function useReplyoChat(): ReplyoChat {
       retry: (clientMessageId: string) => client.retry(clientMessageId),
       loadOlder: () => client.loadOlder(),
       solveBotCheck: (token: string) => client.solveBotCheck(token),
+      rate: (messageId: string, rating: 'up' | 'down' | null) => client.rate(messageId, rating),
       client,
     }),
     [state, client],

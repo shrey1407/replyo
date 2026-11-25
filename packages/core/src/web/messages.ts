@@ -4,7 +4,7 @@ import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import { stripNul } from '../inbound/sanitize.js';
 import type { RecordResult } from '../telegram/record.js';
 
-const { messages, webhookEvents } = schema;
+const { messageFeedback, messages, webhookEvents } = schema;
 
 /**
  * Web messages in and out (ARCHITECTURE §18.10).
@@ -23,7 +23,7 @@ export const CLIENT_MESSAGE_ID = web.CLIENT_MESSAGE_ID;
 export const WEB_MAX_TEXT = web.WEB_MAX_INBOUND_TEXT;
 
 /** Payload fields that reach browsers. `sources`: what an answer was based on. */
-export const WEB_PAYLOAD_FIELDS = ['sources'] as const;
+export const WEB_PAYLOAD_FIELDS = ['sources', 'rateable', 'rating'] as const;
 
 export interface WebSource {
   title: string;
@@ -40,7 +40,10 @@ export interface WebMessage {
   createdAt: string;
   /** The visitor's own messages carry the ID their client gave them. */
   clientMessageId?: string;
-  payload: { sources?: WebSource[] };
+  /**
+   * rateable: an AI answer the visitor may rate 👍/👎 (D-112); rating: theirs, if they did.
+   */
+  payload: { sources?: WebSource[]; rateable?: true; rating?: 'up' | 'down' };
 }
 
 /** Outbound messages a visitor sees: delivered, or being delivered right now. */
@@ -48,13 +51,22 @@ const VISIBLE_OUTBOUND = ['sending', 'sent', 'delivered', 'read'] as const;
 
 type MessageRow = Pick<
   typeof messages.$inferSelect,
-  'id' | 'direction' | 'author' | 'text' | 'payload' | 'providerMessageId' | 'status' | 'createdAt'
+  | 'id'
+  | 'direction'
+  | 'author'
+  | 'purpose'
+  | 'text'
+  | 'payload'
+  | 'providerMessageId'
+  | 'status'
+  | 'createdAt'
 >;
 
 const columns = {
   id: messages.id,
   direction: messages.direction,
   author: messages.author,
+  purpose: messages.purpose,
   text: messages.text,
   payload: messages.payload,
   providerMessageId: messages.providerMessageId,
@@ -85,12 +97,17 @@ export function toWebMessage(row: MessageRow): WebMessage | undefined {
     if (!(VISIBLE_OUTBOUND as readonly string[]).includes(row.status)) return undefined;
     const html = row.payload.parse_mode === 'HTML';
     const sources = sourcesOf(row.payload.sources);
+    // Only the AI's own answers can be rated: not notices, not a person's replies.
+    const rateable = row.author === 'ai' && row.purpose === 'conversation';
     return {
       id: row.id,
       author: row.author === 'agent' ? 'agent' : 'bot',
       text: html ? web.webTextFromHtml(row.text ?? '') : (row.text ?? ''),
       createdAt: row.createdAt.toISOString(),
-      payload: sources ? { sources } : {},
+      payload: {
+        ...(sources ? { sources } : {}),
+        ...(rateable ? { rateable: true as const } : {}),
+      },
     };
   }
   // The client's ID is the provider message ID's last part: <sender>:<clientMessageId>.
@@ -192,6 +209,18 @@ export async function webHistory(
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(limit + 1);
     const page = rows.slice(0, limit).flatMap((row) => toWebMessage(row) ?? []);
+    // The visitor's own ratings, so 👍/👎 show as they left them.
+    const rated = page.filter((m) => m.payload.rateable).map((m) => m.id);
+    if (rated.length > 0) {
+      const ratings = await tx
+        .select({ messageId: messageFeedback.messageId, rating: messageFeedback.rating })
+        .from(messageFeedback)
+        .where(inArray(messageFeedback.messageId, rated));
+      for (const r of ratings) {
+        const message = page.find((m) => m.id === r.messageId);
+        if (message) message.payload.rating = r.rating;
+      }
+    }
     return { messages: page, hasMore: rows.length > limit };
   });
 }
@@ -255,5 +284,43 @@ export async function webReplies(
         toWebMessage({ ...row, status: row.status === 'queued' ? 'sent' : row.status }) ?? [],
     );
     return { message, done: true, replies };
+  });
+}
+
+/**
+ * A visitor's 👍/👎 on one of the AI's answers in their own chat (Phase 6, D-112); null takes
+ * it back. False when the message isn't an AI answer in this conversation.
+ */
+export async function rateWebAnswer(
+  db: Db,
+  tenantId: string,
+  input: { conversationId: string; messageId: string; rating: 'up' | 'down' | null },
+): Promise<boolean> {
+  return withTenant(db, tenantId, async (tx) => {
+    const [answer] = await tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.conversationId, input.conversationId),
+          eq(messages.direction, 'outbound'),
+          eq(messages.author, 'ai'),
+          eq(messages.purpose, 'conversation'),
+        ),
+      );
+    if (!answer) return false;
+    if (input.rating === null) {
+      await tx.delete(messageFeedback).where(eq(messageFeedback.messageId, answer.id));
+      return true;
+    }
+    await tx
+      .insert(messageFeedback)
+      .values({ tenantId, messageId: answer.id, rating: input.rating })
+      .onConflictDoUpdate({
+        target: [messageFeedback.tenantId, messageFeedback.messageId],
+        set: { rating: input.rating },
+      });
+    return true;
   });
 }

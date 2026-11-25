@@ -372,6 +372,39 @@ describe('POST /v1/messages and GET /v1/messages', () => {
     expect(page.lastEventId).toMatch(/^\d+-\d+$/);
   });
 
+  it("lets the visitor rate the AI's answers 👍/👎, and nothing else (D-112)", async () => {
+    const { token } = await session();
+    await send(token, 'Do you deliver to Nagpur?');
+    const page = await waitFor(
+      async () => {
+        const h = await history(token);
+        return h.messages.length === 2 ? h : undefined;
+      },
+      { what: 'the reply' },
+    );
+    const [answer, question] = page.messages;
+    expect(answer!.payload).toMatchObject({ rateable: true });
+    expect(question!.payload).not.toHaveProperty('rateable');
+    const rate = (messageId: string, body: object, bearer = token) =>
+      request(app)
+        .post(`/v1/messages/${messageId}/feedback`)
+        .set('authorization', `Bearer ${bearer}`)
+        .set('origin', SHOP)
+        .send(body);
+    expect((await rate(answer!.id, { rating: 'up' })).body).toEqual({
+      messageId: answer!.id,
+      rating: 'up',
+    });
+    expect((await history(token)).messages[0]!.payload).toMatchObject({ rating: 'up' });
+    expect((await rate(answer!.id, { rating: 'sideways' })).status).toBe(400);
+    expect((await rate(question!.id, { rating: 'up' })).status).toBe(404);
+    // Another visitor can't rate this chat's answers.
+    const stranger = await session();
+    expect((await rate(answer!.id, { rating: 'down' }, stranger.token)).status).toBe(404);
+    expect((await rate(answer!.id, { rating: null })).status).toBe(200);
+    expect((await history(token)).messages[0]!.payload).not.toHaveProperty('rating');
+  });
+
   it('keeps HTML and scripts as plain text, both ways (EC-P10, T-35)', async () => {
     const { token } = await session();
     const xss = '<img src=x onerror=alert(1)> <script>alert("hi")</script>';

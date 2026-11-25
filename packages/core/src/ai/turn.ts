@@ -152,6 +152,17 @@ function releaseLease(tx: TenantTx, conversationId: string, owner: string) {
     .where(and(eq(conversations.id, conversationId), eq(conversations.aiLeaseOwner, owner)));
 }
 
+/** "Delivery Times " and "delivery times" are one topic; greetings and thanks aren't topics. */
+export function topicOf(
+  understanding: { intent?: string; topic?: string } | undefined,
+): string | null {
+  if (!understanding?.topic || ['greeting', 'thanks'].includes(understanding.intent ?? '')) {
+    return null;
+  }
+  const topic = understanding.topic.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 100);
+  return topic && topic !== 'other' ? topic : null;
+}
+
 function settle(tx: TenantTx, ids: string[], aiState: 'answered' | 'skipped' | 'failed') {
   return tx.update(messages).set({ aiState }).where(inArray(messages.id, ids));
 }
@@ -509,6 +520,10 @@ export async function runAiTurn(
             : {}),
       });
     const lang: texts.Lang = answer?.understanding?.language === 'hi' ? 'hi' : p.lang;
+    // The AI's short label for what was asked (Insights' top questions, D-112), kept on the
+    // customer's own messages so retention and erasure take it with them. Not for hellos.
+    const topic = topicOf(answer?.understanding);
+    if (topic) await tx.update(messages).set({ topic }).where(inArray(messages.id, pendingIds));
     const gap = () =>
       // Not in the bot's content: on the owner's gap list (ARCHITECTURE §7).
       recordGap(tx, {

@@ -13,6 +13,7 @@ import { Settings } from './pages/bot-settings';
 import { Bots, NewBot } from './pages/bots';
 import { Conversations } from './pages/conversations';
 import { Inbox, Leads } from './pages/inbox';
+import { Insights } from './pages/insights';
 import { Layout, NotFound } from './pages/layout';
 import { PrivacyPage } from './pages/privacy';
 import { SignUp, VerifyEmail } from './pages/sign-up';
@@ -59,6 +60,7 @@ const router = createBrowserRouter([
       { path: 'leads', element: <Leads /> },
       { path: 'conversations', element: <Conversations /> },
       { path: 'conversations/:conversationId', element: <Conversations /> },
+      { path: 'insights', element: <Insights /> },
       { path: 'costs', element: <Costs /> },
       { path: 'team', element: <Team /> },
       { path: 'account', element: <AccountPage /> },

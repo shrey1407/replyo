@@ -880,6 +880,12 @@ Server-Sent Events instead (§18.10, D-052).
 
 ## 12. Cost tracking
 
+**As built in Phase 6 (D-112, D-113).** Costs and insights roll up nightly (`daily_costs`,
+`conversation_facts`) and are read together with the same SQL run live for the days after the
+last rollup. The rate list is `wa_rates` (set by operators from Meta's INR rate card, never
+guessed), priced per message at the rate in force that day; every market is India for now
+(EC-K09), and the AI stays in US$. The plan below is the full design.
+
 **WhatsApp (service replies billable since 1 Oct 2026):**
 
 - *Whether* a message was billable comes from Meta: each `delivered` status webhook carries

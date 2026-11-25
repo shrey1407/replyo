@@ -845,6 +845,14 @@ rupees spent per day — per bot and per channel.
   you". A fake Razorpay serves local use and every test until you set your own test keys
   (`scripts/set-razorpay-keys.sh`). No GST or invoices (D-110, D-111). Playwright: an owner
   on the trial chooses a plan, pays with the test card, and switches plans.
+- **Step 3 — insights and costs: built 25 Nov 2026.** An Insights page: conversations, the
+  AI alone, handoffs, first reply and pickup (median and 90th percentile), top questions
+  (the AI's topic, now kept), unanswered questions, leads per day, Telegram consent, 👍/👎
+  from the web chat — per bot and app, each figure defined. Costs gain apps, WhatsApp in
+  rupees from Meta's own word on each message and an operator-set dated price list, and the
+  costliest chats. Nightly rollups plus a live today; CSVs with formulas defused; emails at
+  80 % and 100 % of a bot's daily budget and of the plan's AI replies (D-112, D-113).
+  Playwright: a visitor rates an answer and the owner finds it in Insights and Costs.
 
 **We build**
 - Open sign-up, email verification, 2FA for owners and admins, an onboarding checklist (create

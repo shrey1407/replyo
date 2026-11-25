@@ -343,6 +343,7 @@ describe('a web message takes the same path as a webhook (contract 2)', () => {
       id: 'm1',
       direction: 'outbound',
       author: 'ai',
+      purpose: 'conversation',
       text: 'See <a href="https://shop.example/returns">returns</a>',
       payload: {
         parse_mode: 'HTML',
@@ -368,6 +369,8 @@ describe('a web message takes the same path as a webhook (contract 2)', () => {
           { title: 'Returns policy', url: 'https://shop.example/returns', page: 2 },
           { title: 'Bad link' },
         ],
+        // The AI's own answer: the visitor may rate it 👍/👎 (D-112).
+        rateable: true,
       },
     });
     for (const status of ['queued', 'failed', 'cancelled'] as const) {
@@ -376,6 +379,7 @@ describe('a web message takes the same path as a webhook (contract 2)', () => {
           id: 'm2',
           direction: 'outbound',
           author: 'ai',
+          purpose: 'conversation',
           text: 'draft',
           payload: {},
           providerMessageId: null,

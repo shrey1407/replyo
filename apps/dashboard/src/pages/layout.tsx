@@ -68,6 +68,7 @@ export function Layout() {
     },
     { to: '/conversations', label: 'Conversations', show: can('conversations:read') },
     { to: '/leads', label: 'Leads', show: can('leads:read') },
+    { to: '/insights', label: 'Insights', show: can('insights:read') },
     { to: '/costs', label: 'Costs', show: can('costs:read') },
     { to: '/team', label: 'Team', show: can('team:read') },
     { to: '/audit', label: 'Audit log', show: can('audit:read') },

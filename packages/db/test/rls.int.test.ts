@@ -33,6 +33,8 @@ const GLOBAL_TABLES = [
   // Billing (D-110): the plans everyone reads, and Razorpay's deliveries (before any account).
   'plans',
   'razorpay_events',
+  // WhatsApp's dated prices (D-113): the same for every account.
+  'wa_rates',
 ];
 
 const noop = () => undefined;

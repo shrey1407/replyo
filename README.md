@@ -242,6 +242,13 @@ bash scripts/set-razorpay-keys.sh
 Live keys are refused: no real money ever moves. The demo accounts are on a plan given by
 Replyo and never billed.
 
+**Insights and costs.** Insights shows how the bots are doing — conversations, how many the
+AI handled alone, handoffs, first-reply and pickup times, top questions, unanswered ones,
+leads, and 👍/👎 from the web chat — per bot and app, with what each number means. Costs shows
+the AI in US$ and WhatsApp in ₹. Both download as CSV. WhatsApp's rupee prices are copied by
+an operator from Meta's INR rate card (`pnpm replyo admin:wa-rate …`); until then charged
+messages are counted, not priced.
+
 **Operator commands.** Replyo's own operators work from the command line only, as the
 operator database role; every use is written to a log nobody can change (D-109):
 

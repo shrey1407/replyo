@@ -29,7 +29,12 @@ export interface AiReplyJob {
 }
 
 /** Housekeeping on a schedule (ARCHITECTURE §3); the job's name says which. */
-export type MaintenanceJobName = 'reconcile' | 'telegram-webhook-check' | 'skills-housekeeping';
+export type MaintenanceJobName =
+  | 'reconcile'
+  | 'telegram-webhook-check'
+  | 'skills-housekeeping'
+  // Phase 6 (D-113): emails at 80 % and 100 % of a bot's daily budget or the plan's replies.
+  | 'usage-alerts';
 
 export interface SendMessageJob {
   tenantId: string;

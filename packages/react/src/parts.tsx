@@ -94,6 +94,37 @@ function Sources({ sources }: { sources: Source[] }) {
   );
 }
 
+/** 👍/👎 under the AI's answers: pressing the same one again takes it back. */
+function Rating({ message }: { message: ChatMessage }) {
+  const { strings } = useReplyoContext();
+  const { rate } = useReplyoChat();
+  const current = message.payload.rating;
+  const press = (value: 'up' | 'down') => {
+    // A rating that couldn't be saved is simply shown as it was before.
+    rate(message.id, current === value ? null : value).catch(() => undefined);
+  };
+  return (
+    <span className="replyo-rate" data-testid="replyo-rating">
+      <button
+        type="button"
+        aria-label={strings.helpful}
+        aria-pressed={current === 'up'}
+        onClick={() => press('up')}
+      >
+        <span aria-hidden="true">👍</span>
+      </button>
+      <button
+        type="button"
+        aria-label={strings.notHelpful}
+        aria-pressed={current === 'down'}
+        onClick={() => press('down')}
+      >
+        <span aria-hidden="true">👎</span>
+      </button>
+    </span>
+  );
+}
+
 function Message({ message, botName }: { message: ChatMessage; botName: string }) {
   const { strings } = useReplyoContext();
   const { retry } = useReplyoChat();
@@ -121,6 +152,7 @@ function Message({ message, botName }: { message: ChatMessage; botName: string }
         <Linkified text={message.text} />
       </div>
       {sources && sources.length > 0 ? <Sources sources={sources} /> : null}
+      {message.author === 'bot' && message.payload.rateable ? <Rating message={message} /> : null}
       {message.status === 'sending' ? <span className="replyo-meta">{strings.sending}</span> : null}
       {message.status === 'pending' ? <span className="replyo-meta">{strings.pending}</span> : null}
       {message.status === 'failed' ? (

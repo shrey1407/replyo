@@ -243,7 +243,7 @@ export function inboxRoutes(ctx: DashboardContext): RouteSpec[] {
 }
 
 /** A download, never shown in the page (formulas in cells are defused by leadsCsv, T-86). */
-function sendCsv(res: Response, filename: string, csv: string) {
+export function sendCsv(res: Response, filename: string, csv: string) {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Cache-Control', 'no-store');

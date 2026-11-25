@@ -25,6 +25,8 @@ export interface Strings {
   botCheck: string;
   error: string;
   newMessages: (count: number) => string;
+  helpful: string;
+  notHelpful: string;
 }
 
 export const en: Strings = {
@@ -52,6 +54,8 @@ export const en: Strings = {
   botCheck: 'Please confirm you are a person to start chatting.',
   error: 'Something went wrong. Please try again later.',
   newMessages: (count) => (count === 1 ? '1 new message' : `${count} new messages`),
+  helpful: 'Helpful',
+  notHelpful: 'Not helpful',
 };
 
 export const hi: Strings = {
@@ -79,6 +83,8 @@ export const hi: Strings = {
   botCheck: 'चैट शुरू करने के लिए कृपया पुष्टि करें कि आप इंसान हैं।',
   error: 'कुछ गड़बड़ हो गई। कृपया थोड़ी देर बाद फिर कोशिश करें।',
   newMessages: (count) => `${count} नए संदेश`,
+  helpful: 'मददगार',
+  notHelpful: 'मददगार नहीं',
 };
 
 /** The strings for a locale ("hi", "hi-IN" → Hindi; anything else → English), with overrides. */

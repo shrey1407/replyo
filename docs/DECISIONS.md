@@ -112,6 +112,8 @@
 | [D-109](#d-109--operators-work-from-the-command-line-and-every-use-is-written-down) | Operators work from the command line, and every use is written down | 6 |
 | [D-110](#d-110--billing-follows-razorpays-api-never-the-browser-test-mode-only) | Billing follows Razorpay's API, never the browser; test mode only | 6 |
 | [D-111](#d-111--three-plans-limit-what-is-added-and-the-ai-a-lapsed-account-keeps-everything) | Three plans limit what is added and the AI; a lapsed account keeps everything | 6 |
+| [D-112](#d-112--insights-count-conversation-days-rolled-up-nightly-with-a-live-today) | Insights count conversation-days, rolled up nightly with a live today | 6 |
+| [D-113](#d-113--costs-take-metas-word-per-message-and-never-guess-a-price) | Costs take Meta's word per message, and never guess a price | 6 |
 
 ---
 
@@ -2300,3 +2302,59 @@ D-030.*
   can't add more until it is under them.
 - **Say it like this:** "Entitlements are a pure function of billing state and time, enforced
   transactionally at the points that cost money, with dunning grace and no data loss on lapse."
+
+### D-112 · Insights count conversation-days, rolled up nightly with a live today
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 3.*
+
+- **Problem:** Owners want to know whether the bots help: how much the AI handles alone, how
+  fast people get answers, what they ask. Numbers like these are easy to get subtly wrong
+  (averages hiding outliers, days that don't match the owner's clock, test chats counted) and
+  slow to compute from raw messages every time.
+- **Options:** compute (a) everything live from messages each time, (b) per-day rollups of
+  ready-made percentages, or (c) one row of facts per conversation and day, rolled up nightly,
+  with percentiles taken over the facts of the whole period.
+- **Decision:** (c). A conversation counts once for each day (the account's own day) a
+  customer wrote in it; `conversation_facts` keeps, for that day, the first reply's delay,
+  AI and team replies, whether it went to a person, and how long the pickup took. Each night
+  rolls up the days since the last run (redoing the last one), the first time 90 days back; the
+  days after that are worked out live with the very same SQL, so a range never double-counts
+  and "today" is current. Medians and 90th percentiles are taken over the period's facts, never
+  averaged across days. Test chats never count. Facts hold numbers only: a chat deleted later
+  leaves them behind, naming no one. The AI's understand step already names a topic; it is now
+  kept on the customer's message (and goes with it on retention and erasure) for "top
+  questions". Visitors can rate the AI's answers 👍/👎 in the web chat — one rating per answer,
+  only in their own chat. Every figure's definition is shown on the page, and the same numbers
+  download as a CSV with formulas defused.
+- **Why:** facts per conversation-day are small, exact and re-aggregable in any range;
+  percentiles over a range can't be built from daily percentiles.
+- **Trade-off:** topics only exist where the bot has content (the understand step runs only
+  then), and the facts table grows by one row per active conversation per day.
+- **Say it like this:** "Metrics roll up nightly into per-conversation-day facts and union with
+  a live query for today, so percentiles stay exact over any range and the definitions are
+  shipped next to the numbers."
+
+### D-113 · Costs take Meta's word per message, and never guess a price
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 3.*
+
+- **Problem:** Owners should see what the bots cost: the AI, and on WhatsApp what Meta will
+  charge them. Meta's prices change by date, market and category, its free tier and free
+  windows depend on details Replyo can't see, and its INR rate card couldn't be read reliably
+  from its pages when this was built.
+- **Options:** (a) estimate WhatsApp charges ourselves from message types and a hard-coded
+  price list; (b) take Meta's own word on each delivered message (`pricing`: charged or free,
+  its category, free tier or not) and price only the charged ones from a dated rupee list an
+  operator copies from Meta's rate card.
+- **Decision:** (b). Each WhatsApp message's receipt already carries Meta's pricing (D-021);
+  charged ones are priced at the `wa_rates` row in force on their day, set with
+  `pnpm replyo admin:wa-rate` (logged, D-109). A charged message with no rate is counted as
+  "no rate set", never guessed. The AI stays in US$ as recorded per call — nothing is converted
+  at an invented exchange rate. Costs roll up nightly per day, bot and app (`daily_costs`), with
+  a live today, like insights. Owners get an email at 80 % and at 100 % of a bot's daily AI
+  budget and of the plan's monthly AI replies, once each, remembered in `usage_alerts`.
+- **Why:** Meta knows what it charged; Replyo only has to multiply. A wrong price shown with
+  confidence is worse than a count with a clear "no rate set".
+- **Trade-off:** until an operator enters rates, WhatsApp costs are counts, not rupees; and all
+  WhatsApp messages are priced at India's rates for now (EC-K09).
+- **Say it like this:** "Vendor pricing is data with an effective date, entered from the
+  vendor's rate card; per-message billing classification comes from the vendor's own webhook,
+  and anything we can't price is surfaced, not estimated."

@@ -26,7 +26,7 @@
 | H. Sending and WhatsApp rules | 11 |
 | I. Multi-tenancy and accounts | 43 |
 | J. Privacy (DPDP) | 21 |
-| K. Analytics and cost | 11 |
+| K. Analytics and cost | 18 |
 | L. Infrastructure failures | 15 |
 | M. Onboarding and billing | 14 |
 | N. Telegram | 42 |
@@ -34,7 +34,7 @@
 | P. Web chat: the bubble and link pages | 17 |
 | Q. Bots and bot types | 21 |
 | R. Chat API and developer kit | 26 |
-| **Total** | **377** |
+| **Total** | **384** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -278,16 +278,23 @@
 
 | ID | Situation | What Replyo does | Phase | Test |
 |---|---|---|---|---|
-| EC-K01 | Day boundaries | In the business's timezone (IST), not UTC | 6 | Auto |
-| EC-K02 | Meta changes prices | Dated rate card; history keeps the old rates | 6 | Auto |
-| EC-K03 | Free messages (first 1,000 service messages a month, free-entry-point windows) | Meta's `billable` / `type` / `subtype` → ₹0 | 6 | Auto |
-| EC-K04 | Failed messages | Not billed (only delivered messages are charged) | 6 | Auto |
-| EC-K05 | Outliers skew averages | Median and p90 instead | 6 | Auto |
-| EC-K06 | CSV export opened in Excel with `=HYPERLINK(...)` in a message | Formula injection escaped | 6 | Auto |
+| EC-K01 | Day boundaries | In the account's own time zone (IST by default), not UTC, for insights, costs and budgets | 6 | core `insights.int.test.ts` |
+| EC-K02 | Meta changes prices | A dated rupee list: each message is priced at the rate in force on its day; old rates stay | 6 | core `insights.int.test.ts` |
+| EC-K03 | Free messages (first 1,000 service messages a month, free-entry-point windows) | Meta's own `type` / `subtype` on each message: counted as free tier or free, at ₹0 | 6 | core `insights.int.test.ts` |
+| EC-K04 | Failed messages | Not counted: only messages Meta reported on are charged, and failed or cancelled ones are left out | 6 | review (`insights/rollups.ts`) |
+| EC-K05 | Outliers skew averages | Median and 90th percentile instead, over the whole period (not averages of days) | 6 | core `insights.int.test.ts` |
+| EC-K06 | CSV export opened in Excel with `=HYPERLINK(...)` in a name | A quote in front of any cell that starts like a formula | 6 | `dashboard/insights.int.test.ts` |
 | EC-K07 | The same unanswered question asked 50 different ways | Merged by similarity | 6 | Auto |
-| EC-K08 | LLM price or USD→INR rate changes | Stored per call at the time of the call | 6 | Auto |
-| EC-K09 | Customer with a foreign number (+971, +1) | Priced by the customer's country | 6 | Auto |
-| EC-K10 | Meta tags one of our messages `general_purpose_ai` | Alert — policy risk | 6 | Auto |
+| EC-K08 | LLM price or USD→INR rate changes | The AI's cost is stored per call, in US$, when it happens; nothing is converted at a made-up rate (D-113) | 6 | core `insights.int.test.ts` |
+| EC-K09 | Customer with a foreign number (+971, +1) | Not yet: every WhatsApp message is priced at India's rates; the rate list already has a market column | Later | — |
+| EC-K10 | Meta tags one of our messages `general_purpose_ai` | Alert — policy risk | Later | — |
+| EC-K100 | A conversation runs past midnight | It counts once on each day the customer wrote, each day's first reply measured that day | 6 | core `insights.int.test.ts` |
+| EC-K101 | The team's test chats | Not counted anywhere in insights | 6 | core `insights.int.test.ts` |
+| EC-K102 | A chat is deleted (retention, erasure) | Its numbers stay in the rollups, pointing at no one | 6 | review (migration 0023) |
+| EC-K103 | Something changes after midnight (a handoff taken the next morning) | Each night redoes the last day as well; today is always live | 6 | core `insights.int.test.ts` |
+| EC-K104 | Meta charges for a message with no rate in the list | Counted as "no rate set", never guessed | 6 | core `insights.int.test.ts` |
+| EC-K105 | A bot crosses 80 %, then 100 %, of today's budget | One email each to the owners; a failed email is tried again | 6 | core `insights.int.test.ts` |
+| EC-K106 | A visitor rates an answer twice, or takes it back | The latest stands; only the AI's answers, only in their own chat | 6 | core `insights.int.test.ts`, `chat.int.test.ts` |
 
 ## L. Infrastructure failures
 

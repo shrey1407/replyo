@@ -59,6 +59,11 @@ export interface ReplyoClient {
   identify: (token: string | null) => Promise<void>;
   /** The Turnstile token, after the person passed the bot check. */
   solveBotCheck: (turnstileToken: string) => Promise<void>;
+  /**
+   * 👍 ("up") or 👎 ("down") on one of the AI's answers (`payload.rateable`); null takes it
+   * back. Shows at once; put back as it was if Replyo couldn't save it.
+   */
+  rate: (messageId: string, rating: 'up' | 'down' | null) => Promise<void>;
   destroy: () => void;
 }
 
@@ -643,6 +648,30 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
     if (wasRunning) await start();
   }
 
+  async function rate(messageId: string, rating: 'up' | 'down' | null) {
+    const message = saved.get(messageId);
+    if (!message?.payload.rateable) return;
+    const before = message.payload.rating ?? null;
+    const show = (value: 'up' | 'down' | null) => {
+      const current = saved.get(messageId);
+      if (!current) return;
+      const { rating: _old, ...rest } = current.payload;
+      saved.set(messageId, { ...current, payload: value ? { ...rest, rating: value } : rest });
+      publish();
+    };
+    show(rating);
+    try {
+      const token = await ensureSession();
+      await callApi(http, 'POST', `/v1/messages/${encodeURIComponent(messageId)}/feedback`, {
+        token,
+        body: { rating },
+      });
+    } catch (err) {
+      show(before);
+      throw err;
+    }
+  }
+
   async function solveBotCheck(token: string) {
     turnstileToken = token;
     set({ botCheck: null, error: null });
@@ -663,6 +692,7 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
     loadOlder,
     identify,
     solveBotCheck,
+    rate,
     destroy() {
       stop();
       listeners.clear();

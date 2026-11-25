@@ -154,6 +154,11 @@ await queues.maintenance.upsertJobScheduler(
   { every: 60_000 },
   { name: 'skills-housekeeping' },
 );
+await queues.maintenance.upsertJobScheduler(
+  'usage-alerts',
+  { every: 5 * 60_000 },
+  { name: 'usage-alerts' },
+);
 
 let poller: TelegramPoller | undefined;
 if (config.TELEGRAM_TRANSPORT === 'polling') {

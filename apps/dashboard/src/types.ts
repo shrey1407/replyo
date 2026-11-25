@@ -187,6 +187,19 @@ export interface Costs {
     dailyBudgetMicroUsd: number;
     usedTodayMicroUsd: number;
   }[];
+  /** Phase 6 (D-113): per app, the AI and WhatsApp's charges as Meta reported them. */
+  byApp: {
+    channelType: string;
+    aiMicroUsd: number;
+    aiReplies: number;
+    waMessages: number;
+    waCharged: number;
+    waFreeTier: number;
+    waFreeOther: number;
+    waInr: number;
+    waUnrated: number;
+  }[];
+  waRates: { category: string; inrPerMessage: number; effectiveFrom: string; source: string }[];
 }
 
 export interface Member {

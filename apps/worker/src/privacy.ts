@@ -1,6 +1,7 @@
 import {
   accountDeletedMessage,
   closeDueAccounts,
+  rollupAll,
   findPendingErasures,
   processErasure,
   purgeRetention,
@@ -98,6 +99,9 @@ export function startPrivacyJobs(options: {
           }
         }
       }
+      // Insights' and costs' rollups (D-112, D-113): the days since the last night.
+      const rolled = await rollupAll({ db, pool });
+      logger.info(rolled, 'insights rolled up');
       return result.totals;
     },
     { connection: options.connection, prefix: options.prefix, concurrency: 2 },
