@@ -30,6 +30,9 @@ const GLOBAL_TABLES = [
   'auth_two_factors',
   // Operators' commands (D-109): an account may be deleted later; the record stays.
   'operator_actions',
+  // Billing (D-110): the plans everyone reads, and Razorpay's deliveries (before any account).
+  'plans',
+  'razorpay_events',
 ];
 
 const noop = () => undefined;

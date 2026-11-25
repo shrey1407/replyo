@@ -817,7 +817,7 @@ Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 | `opt_outs` | Opt-out list | `identity_hash` (keyed HMAC of app + customer ID), `phone_hash` when known, `opted_out_at` — survives erasure |
 | `erasure_requests` | Delete-my-data requests | `identity_hash`, `phone_hash`, `status`, timestamps, counts deleted |
 | `audit_logs` | Who did what | Append-only |
-| `subscriptions`, `payment_events` | Billing (P6) | Razorpay IDs; `payment_events.event_id` unique |
+| `subscriptions` | Billing (P6, D-110) | `plan_id`, `razorpay_subscription_id` (unique), `status` as Razorpay last said, `current_end`, `cancels_at_cycle_end`; no payer details. Webhook deliveries are remembered in the global `razorpay_events` (event ID only) |
 
 **Global tables (no tenant):** `wa_rate_cards` (market, category, ₹ rate, `effective_from`),
 `llm_prices` (model, $ per million tokens, `effective_from`), `plans`, the auth library's

@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   createMockChannelsApp,
+  FakeRazorpay,
   FakeShopify,
   FakeTelegram,
   FakeWhatsApp,
@@ -24,6 +25,8 @@ export interface FakeTelegramServer {
   shopify: FakeShopify;
   /** Phase 5: a sample store with its own order API, at `${root}/sample-store/api`. */
   sampleStore: SampleStore;
+  /** Phase 6: a fake Razorpay, at `${root}/razorpay`. */
+  razorpay: FakeRazorpay;
   /** http://127.0.0.1:<port> */
   root: string;
   close: () => Promise<void>;
@@ -34,17 +37,21 @@ export async function startFakeTelegram(): Promise<FakeTelegramServer> {
   const whatsapp = new FakeWhatsApp();
   const shopify = new FakeShopify();
   const sampleStore = new SampleStore();
+  const razorpay = new FakeRazorpay();
   const app = createMockChannelsApp(
     createLogger({ service: 'fake-telegram', level: 'silent' }),
     fake,
     whatsapp,
     shopify,
     sampleStore,
+    razorpay,
   );
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   const { port } = server.address() as AddressInfo;
+  // Its hosted page's links point back at this server.
+  razorpay.publicBaseUrl = `http://127.0.0.1:${port}`;
   return {
     fake,
     whatsapp,
@@ -52,6 +59,7 @@ export async function startFakeTelegram(): Promise<FakeTelegramServer> {
     graphBaseUrl: `http://127.0.0.1:${port}/graph`,
     shopify,
     sampleStore,
+    razorpay,
     root: `http://127.0.0.1:${port}`,
     close: () =>
       new Promise<void>((resolve) => {

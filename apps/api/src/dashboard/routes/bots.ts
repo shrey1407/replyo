@@ -4,6 +4,8 @@ import {
   botPrivacyUrl,
   connectTelegramBot,
   connectWhatsAppNumber,
+  assertRoomFor,
+  cachedPlans,
   createBot,
   deleteBot,
   disconnectChannel,
@@ -93,10 +95,14 @@ export function botRoutes(ctx: DashboardContext): RouteSpec[] {
       async handler(req, res) {
         const { tenantId, user } = member(res);
         // The core checks the fields strictly (CreateBotInput); a new bot starts as a draft.
-        const bot = await createBot(db, tenantId, {
-          status: 'draft',
-          ...(req.body as object),
-        } as never);
+        const plans = await cachedPlans(db);
+        // Room on the plan, checked in the same transaction as the insert (D-111).
+        const bot = await createBot(
+          db,
+          tenantId,
+          { status: 'draft', ...(req.body as object) } as never,
+          (tx) => assertRoomFor(tx, plans, 'bot'),
+        );
         await recordAudit(db, {
           tenantId,
           actorUserId: user.id,

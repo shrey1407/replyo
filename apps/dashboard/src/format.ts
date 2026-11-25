@@ -82,6 +82,8 @@ const ACTION_WORDS: Record<string, string> = {
   'account.kept': 'kept the account (deletion called off)',
   'account.suspended': 'paused the account',
   'account.unsuspended': 'unpaused the account',
+  'billing.plan_changed': 'switched plans',
+  'billing.cancelled': 'cancelled the plan',
   'member.invited': 'invited someone',
   'member.joined': 'joined the account',
   'member.role_changed': 'changed a role',

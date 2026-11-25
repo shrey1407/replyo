@@ -19,6 +19,9 @@ export type AuditAction =
   | 'account.kept'
   | 'account.suspended'
   | 'account.unsuspended'
+  // Billing (D-110): switching plans and cancelling, by an owner who confirmed it's them.
+  | 'billing.plan_changed'
+  | 'billing.cancelled'
   | 'member.invited'
   | 'member.joined'
   | 'member.role_changed'

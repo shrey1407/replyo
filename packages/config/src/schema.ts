@@ -361,6 +361,27 @@ export const mailSection = z.object({
 });
 
 /** Where people use the dashboard. Links in emails point here. */
+/**
+ * Billing (Phase 6, D-110): Razorpay, in test mode only — Replyo is a demo and never takes real
+ * money, so live keys are refused everywhere. Without keys, accounts get their free trial and
+ * nothing more. Set them with scripts/set-razorpay-keys.sh (hidden input, never in chat).
+ */
+export const billingSection = z.object({
+  RAZORPAY_KEY_ID: optional(
+    z
+      .string()
+      .trim()
+      .regex(
+        /^rzp_test_[A-Za-z0-9]{6,40}$/,
+        'must be a Razorpay test-mode key (rzp_test_…): Replyo never takes real money',
+      ),
+  ),
+  RAZORPAY_KEY_SECRET: optional(required().min(10, 'is too short to be a key secret')),
+  RAZORPAY_WEBHOOK_SECRET: optional(required().min(12, 'must be at least 12 characters')),
+  /** Razorpay's API (unset: https://api.razorpay.com), or the fake in mock-channels. */
+  RAZORPAY_API_BASE_URL: optional(httpUrl()),
+});
+
 export const dashboardSection = z.object({
   DASHBOARD_URL: httpUrl(),
   /**

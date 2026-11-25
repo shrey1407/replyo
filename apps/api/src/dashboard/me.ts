@@ -1,5 +1,6 @@
 import type { AuthSession, AuthUser } from '@replyo/auth';
-import { accountsOfUser } from '@replyo/core';
+import { accountsOfUser, cachedPlans, entitlementsIn } from '@replyo/core';
+import { withTenant } from '@replyo/db';
 import { ROLE_PERMISSIONS } from './access.js';
 import type { DashboardContext } from './context.js';
 
@@ -8,8 +9,8 @@ import type { DashboardContext } from './context.js';
  * after signing in, and again whenever the session is replaced (a new password, two-step
  * sign-in turned on or off), since the CSRF token belongs to the session.
  */
-export function createMe(ctx: Pick<DashboardContext, 'pool' | 'access'>) {
-  const { pool, access } = ctx;
+export function createMe(ctx: Pick<DashboardContext, 'pool' | 'access' | 'db'>) {
+  const { pool, access, db } = ctx;
   return async function me(user: AuthUser, session: AuthSession) {
     const accounts = await accountsOfUser(pool, user.id);
     let activeId = session.activeTenantId;
@@ -23,6 +24,13 @@ export function createMe(ctx: Pick<DashboardContext, 'pool' | 'access'>) {
       await access.setActiveAccount(session.id, activeId);
     }
     const active = accounts.find((a) => a.tenantId === activeId);
+    // The plan's standing, for the banners every page shows (D-111): a trial running out, a
+    // failed payment, a lapsed plan.
+    const standing = active
+      ? await withTenant(db, active.tenantId, async (tx) =>
+          entitlementsIn(tx, await cachedPlans(db)),
+        )
+      : null;
     return {
       user: { id: user.id, name: user.name, email: user.email, twoStep: user.twoStep },
       accounts: accounts.map((a) => ({ id: a.tenantId, name: a.name, role: a.role })),
@@ -35,6 +43,13 @@ export function createMe(ctx: Pick<DashboardContext, 'pool' | 'access'>) {
             // Suspended by Replyo, or waiting to be deleted (D-108, D-109): every page says so.
             status: active.status,
             closesAt: active.closesAt,
+            billing: standing && {
+              state: standing.billing.billingState,
+              lapsed: standing.lapsed,
+              planName: standing.plan.name,
+              trialEndsAt: standing.billing.trialEndsAt,
+              graceUntil: standing.billing.graceUntil,
+            },
           }
         : null,
       csrfToken: access.csrfTokenFor(session.id),

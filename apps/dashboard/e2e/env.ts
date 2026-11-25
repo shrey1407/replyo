@@ -7,6 +7,8 @@ const inE2e = (url: string) => url.replace(`/${TEST_DATABASE}`, `/${database}`);
 export const E2E = {
   database,
   ports: { dashboard: 3200, api: 3201, channels: 3202, worker: 3203 },
+  /** The fake Razorpay signs its webhooks with this; the api checks it. */
+  razorpayWebhookSecret: 'e2e-razorpay-webhook-secret',
   urls: {
     admin: testUrls.admin,
     migrator: inE2e(testUrls.migrator),
@@ -47,6 +49,11 @@ export function e2eEnv(): NodeJS.ProcessEnv {
     TELEGRAM_API_BASE_URL: `${channels}/telegram`,
     TELEGRAM_TRANSPORT: 'polling',
     META_GRAPH_BASE_URL: `${channels}/graph`,
+    // Billing (Phase 6): the fake Razorpay in this stack, with its own test-mode key.
+    RAZORPAY_KEY_ID: 'rzp_test_FakeKey00000001',
+    RAZORPAY_KEY_SECRET: 'fake-key-secret-for-local-only',
+    RAZORPAY_WEBHOOK_SECRET: E2E.razorpayWebhookSecret,
+    RAZORPAY_API_BASE_URL: `${channels}/razorpay`,
     // worker
     WORKER_HEALTH_PORT: String(E2E.ports.worker),
     LLM_PROVIDER: 'mock',

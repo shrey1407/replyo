@@ -1,8 +1,10 @@
 import {
   AccountError,
+  BillingError,
   BotError,
   InboxError,
   MediaError,
+  RazorpayError,
   SourceError,
   TelegramConnectError,
   webChat,
@@ -77,6 +79,23 @@ export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, ne
     err instanceof MediaError
   ) {
     mapped = new HttpError(statusOf(err.code), err.code, err.message);
+  } else if (err instanceof BillingError) {
+    // Plans and billing (D-110, D-111): 402 is "pay for more".
+    const status = {
+      plan_limit: 402,
+      no_such_plan: 404,
+      billing_off: 503,
+      already_subscribed: 409,
+      no_subscription: 409,
+      razorpay_failed: 502,
+    }[err.code];
+    mapped = new HttpError(status, err.code, err.message);
+  } else if (err instanceof RazorpayError) {
+    mapped = new HttpError(
+      502,
+      'razorpay_failed',
+      "Razorpay couldn't be reached, or said no. Try again in a minute.",
+    );
   } else if (err instanceof PasswordRuleError) {
     mapped = new HttpError(400, 'weak_password', err.message);
   } else {

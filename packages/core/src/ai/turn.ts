@@ -17,6 +17,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { accountAnswers } from '../accounts/lifecycle.js';
+import { cachedPlans, mayReply, type Plan } from '../billing/billing.js';
 import { botProfile, type BotSkills } from '../bots.js';
 import { hasConsent } from '../consent.js';
 import { isTestContact, verifiedIdentityOf } from '../identity.js';
@@ -155,7 +156,12 @@ function settle(tx: TenantTx, ids: string[], aiState: 'answered' | 'skipped' | '
   return tx.update(messages).set({ aiState }).where(inArray(messages.id, ids));
 }
 
-async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Preparation> {
+async function prepare(
+  tx: TenantTx,
+  job: AiTurnJob,
+  owner: string,
+  plans: Plan[],
+): Promise<Preparation> {
   // In arrival order: each arrival scheduled its own job, so the latest arrival's job is the
   // last to run, and it answers the whole burst (trailing debounce, D-007).
   const pending = await tx
@@ -224,6 +230,8 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   const { contact, channel, bot, timezone, account } = row;
   // Suspended by Replyo, or waiting to be deleted: no one is answered, not even the test chat.
   if (!accountAnswers(account)) return skip('account_paused');
+  // The plan's AI replies this month (D-111): none left, or the trial over, and it's quiet.
+  if (!(await mayReply(tx, plans))) return skip('plan_limit');
   if (leased.mode !== 'ai') return skip('human_mode');
   // The builder's test chat is answered before the bot goes live (Phase 4): only the team can
   // reach it.
@@ -349,7 +357,8 @@ export async function runAiTurn(
   const { tenantId, conversationId } = job;
   const owner = run.leaseOwner;
 
-  const preparation = await withTenant(deps.db, tenantId, (tx) => prepare(tx, job, owner));
+  const plans = await cachedPlans(deps.db);
+  const preparation = await withTenant(deps.db, tenantId, (tx) => prepare(tx, job, owner, plans));
   if (preparation.kind === 'done') return preparation.result;
   const p = preparation.prepared;
   const pendingIds = p.pending.map((m) => m.id);

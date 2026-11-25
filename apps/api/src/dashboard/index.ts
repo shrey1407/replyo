@@ -2,14 +2,18 @@ import type { Server as HttpServer } from 'node:http';
 import { createAuthService, type AuthService } from '@replyo/auth';
 import { loadDashboardConfig, loadOrExit, type DashboardConfig } from '@replyo/config';
 import {
+  createRazorpayClient,
   createSafeFetcher,
   createSmtpMailer,
+  handleRazorpayEvent,
+  verifyRazorpaySignature,
   dashboardLinks,
   existingAccountMessage,
   FILE_LIMITS,
   passwordResetEmail,
   verifyEmailMessage,
   type Mailer,
+  type RazorpayClient,
   type SafeFetcher,
 } from '@replyo/core';
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
@@ -27,6 +31,7 @@ import { createLive } from './live.js';
 import { createMe } from './me.js';
 import { createRateLimiter } from './rate-limit.js';
 import { accountLifecycleRoutes } from './routes/account-lifecycle.js';
+import { billingRoutes } from './routes/billing.js';
 import { botRoutes } from './routes/bots.js';
 import { contentRoutes } from './routes/content.js';
 import { conversationRoutes } from './routes/conversations.js';
@@ -60,6 +65,8 @@ export interface DashboardDependencies {
   fetcher?: SafeFetcher;
   /** Sign-up's bot check (Cloudflare Turnstile). Tests pass their own. */
   verifyBotCheck?: (token: string) => Promise<boolean>;
+  /** Razorpay (D-110): defaults to the configured keys, or none. Tests pass the fake's. */
+  razorpay?: RazorpayClient | null;
 }
 
 export interface Dashboard {
@@ -196,6 +203,18 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
       )(),
   };
 
+  // Billing (D-110): Razorpay in test mode when its keys are set; otherwise trials only.
+  const razorpay =
+    deps.razorpay !== undefined
+      ? deps.razorpay
+      : config.RAZORPAY_KEY_ID && config.RAZORPAY_KEY_SECRET
+        ? createRazorpayClient({
+            baseUrl: config.RAZORPAY_API_BASE_URL ?? 'https://api.razorpay.com',
+            keyId: config.RAZORPAY_KEY_ID,
+            keySecret: config.RAZORPAY_KEY_SECRET,
+          })
+        : null;
+  const billing = { db, pool, razorpay };
   const ctx: DashboardContext = {
     db,
     pool,
@@ -243,6 +262,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
           limiter.hit('confirm-code', userId, { max: 10, windowSeconds: 3_600 }),
         )(),
     }),
+    billing,
     logger,
   };
 
@@ -250,6 +270,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...sessionRoutes(ctx, signInLimiter),
     ...twoStepRoutes(ctx, signInLimiter, createMe(ctx)),
     ...accountLifecycleRoutes(ctx),
+    ...billingRoutes(ctx),
     ...teamRoutes(ctx),
     ...botRoutes(ctx),
     ...contentRoutes(ctx),
@@ -273,6 +294,42 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  // Razorpay's webhooks (D-110): no session, no Origin — the signature over the raw body is
+  // the only proof, checked before the body is parsed. Then Razorpay's own API is asked what
+  // the subscription is now; a repeated delivery (same event ID) is skipped.
+  router.post(
+    '/webhooks/razorpay',
+    express.raw({ type: () => true, limit: '256kb' }),
+    async (req, res) => {
+      const secret = config.RAZORPAY_WEBHOOK_SECRET;
+      const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const eventId = req.get('x-razorpay-event-id') ?? '';
+      if (
+        !secret ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(eventId) ||
+        !verifyRazorpaySignature(raw, req.get('x-razorpay-signature'), secret)
+      ) {
+        res.status(401).end();
+        return;
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(raw.toString('utf8'));
+      } catch {
+        res.status(400).end();
+        return;
+      }
+      try {
+        const result = await handleRazorpayEvent(billing, { eventId, body });
+        logger.info({ event_id: eventId, result }, 'razorpay webhook');
+        res.json({ ok: true });
+      } catch (err) {
+        // Razorpay retries anything but a 2xx for a day: nothing is lost.
+        logger.warn({ err, event_id: eventId }, 'razorpay webhook failed');
+        res.status(503).end();
+      }
+    },
+  );
   for (const spec of routes) {
     const chain: RequestHandler[] = [access.sameOrigin];
     if (spec.limit?.by === 'ip') {

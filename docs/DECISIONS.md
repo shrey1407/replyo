@@ -110,6 +110,8 @@
 | [D-107](#d-107--two-step-sign-in-is-optional-and-nudged-dangerous-actions-ask-again) | Two-step sign-in is optional and nudged; dangerous actions ask again | 6 |
 | [D-108](#d-108--an-account-ends-in-two-steps-closed-at-once-deleted-after-30-days) | An account ends in two steps: closed at once, deleted after 30 days | 6 |
 | [D-109](#d-109--operators-work-from-the-command-line-and-every-use-is-written-down) | Operators work from the command line, and every use is written down | 6 |
+| [D-110](#d-110--billing-follows-razorpays-api-never-the-browser-test-mode-only) | Billing follows Razorpay's API, never the browser; test mode only | 6 |
+| [D-111](#d-111--three-plans-limit-what-is-added-and-the-ai-a-lapsed-account-keeps-everything) | Three plans limit what is added and the AI; a lapsed account keeps everything | 6 |
 
 ---
 
@@ -2244,3 +2246,57 @@ D-030.*
 - **Say it like this:** "There is no admin UI: operator actions are CLI commands on a
   separate least-privilege role, each with a required reason, logged append-only and visible
   to the affected account."
+
+### D-110 · Billing follows Razorpay's API, never the browser; test mode only
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 2.*
+
+- **Problem:** Plans have to be paid for in a way a forged request, a fake "payment done"
+  screen or a webhook arriving twice (or late, or out of order) can't get wrong — and a demo
+  must never take real money.
+- **Options:** pay through (a) Razorpay Checkout embedded in the page, trusting its success
+  callback once its signature checks out, or (b) Razorpay's hosted subscription page, with the
+  account changed only from the server side. For webhooks, (c) apply each event's payload in
+  order, or (d) treat every verified delivery as "something changed" and ask Razorpay's API.
+- **Decision:** (b) and (d). "Choose a plan" creates a Razorpay subscription and sends the owner
+  to its hosted page; Replyo never sees a card, and the page needs no new script in the CSP.
+  A webhook is checked first — HMAC-SHA256 of the raw body with the webhook secret, in constant
+  time, before anything is parsed — then Razorpay's API is asked for the subscription as it is
+  now, and that is applied. Each event ID is remembered (nothing of the payload: it carries the
+  payer's email, phone and card digits) and acted on once. "Check again" does the same fetch,
+  so a laptop without a public address still works. Plans are registered with Razorpay on their
+  first checkout. The config refuses `rzp_live_` keys outright, and a fake Razorpay (the API, a
+  hosted page with a test card, signed webhooks) serves local use and every test.
+- **Why:** fetching the current state makes order, duplicates and lost deliveries harmless by
+  design, rather than by a state machine guessing which event is newer. The hosted page keeps
+  card data out of our pages and our scope.
+- **Trade-off:** one extra API call per webhook; and the hosted page can't send the owner back
+  by itself, so the Billing page says "waiting" and offers "Check again".
+- **Say it like this:** "Webhooks are authenticated triggers, not sources of truth: after
+  verifying the signature we re-fetch the subscription from Razorpay, dedupe by event ID, and
+  never trust the client's success callback."
+
+### D-111 · Three plans limit what is added and the AI; a lapsed account keeps everything
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 2.*
+
+- **Problem:** Plans need limits that mean something, a trial that lets people try properly,
+  and a sensible end when nobody pays — without deleting a business's data or cutting off a
+  paying customer because a webhook was slow.
+- **Options:** limit (a) everything, blocking the dashboard; (b) what is added (bots, people)
+  and the AI's replies, leaving what exists alone. When a payment fails: (c) stop at once, or
+  (d) carry on while Razorpay retries, then a grace period.
+- **Decision:** (b) and (d). A 14-day free trial (10 bots, 500 AI replies, 10 people), Starter
+  (₹499: 3, 2,000, 3) and Growth (₹1,499: 10, 10,000, 10) — demo prices. One pure function,
+  `limitsNow`, turns an account's billing state and the clock into its limits, and every check
+  uses it: a new bot and a new invitation are refused with `402` inside the transaction that
+  would add them, and the AI turn skips once the month's replies (UTC) are used. While Razorpay
+  retries a payment the plan stands; once it gives up there are 7 days of grace; a cancelled
+  plan runs to the end of its paid month. Then the account "lapses": nothing is deleted, the
+  team still works the inbox, but the AI is quiet and nothing more can be added until a plan is
+  paid for. The demo accounts and anything made before billing are "comp": given Replyo's
+  own "Demo" plan (never offered for sale, room to play), never billed. No GST details or tax invoices: a demo takes no real money.
+- **Why:** limiting additions and the AI is what costs money; blocking the dashboard would
+  punish people for reading their own chats. Grace absorbs bank hiccups without anyone noticing.
+- **Trade-off:** a downgrade doesn't remove anything over the new limits; the account simply
+  can't add more until it is under them.
+- **Say it like this:** "Entitlements are a pure function of billing state and time, enforced
+  transactionally at the points that cost money, with dunning grace and no data loss on lapse."

@@ -58,7 +58,11 @@ export const DEMO_BOTS = [
 export async function seedDemoData(db: Db): Promise<void> {
   for (const tenant of DEMO_TENANTS) {
     await withTenant(db, tenant.id, (tx) =>
-      tx.insert(tenants).values(tenant).onConflictDoNothing(),
+      // Given a plan by Replyo (D-111): the demo accounts are never billed.
+      tx
+        .insert(tenants)
+        .values({ ...tenant, planId: 'demo', billingState: 'comp' })
+        .onConflictDoNothing(),
     );
   }
   for (const bot of DEMO_BOTS) {

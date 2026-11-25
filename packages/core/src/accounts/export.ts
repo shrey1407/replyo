@@ -352,6 +352,27 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
     skipped: { tenant_id: ACCOUNT_ID },
   },
   {
+    file: 'billing/subscriptions.jsonl',
+    table: 'subscriptions',
+    columns: [
+      'id',
+      'plan_id',
+      'razorpay_subscription_id',
+      'status',
+      'short_url',
+      'current_start',
+      'current_end',
+      'paid_count',
+      'ended_at',
+      'cancels_at_cycle_end',
+      'created_by',
+      'synced_at',
+      'created_at',
+      'updated_at',
+    ],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
     file: 'audit-log.jsonl',
     table: 'audit_logs',
     columns: ['id', 'actor_user_id', 'action', 'target_type', 'target_id', 'details', 'created_at'],
@@ -398,6 +419,7 @@ line; times are UTC (ISO 8601); money is in millionths of a US dollar (AI) or in
   leads.jsonl, tickets.jsonl   what the bots collected
   orders/                      imported orders and products
   usage/                       AI replies (tokens and cost, never text) and tool calls
+  billing/                     the account's subscriptions on Razorpay (never card details)
   audit-log.jsonl              who on the team did what
 
 Not included: secrets (bot tokens, API keys, credentials), keyed hashes, search indexes,

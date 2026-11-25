@@ -1,5 +1,5 @@
 import { randomToken, sha256 } from '@replyo/crypto';
-import { schema, withTenant, type Db } from '@replyo/db';
+import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import type pg from 'pg';
 import { z } from 'zod';
@@ -43,6 +43,11 @@ export async function createInvitation(
     invitedBy: string | null;
     /** The inviter's role: only owners may replace an open owner invitation. */
     actorRole?: Role;
+    /**
+     * Runs inside the transaction, after any open invitation to the same address is replaced:
+     * the plan's room for people (D-111), checked where it can't race.
+     */
+    guard?: (tx: TenantTx) => Promise<void>;
   },
 ): Promise<{ invitation: Invitation; token: string; replaced: string[] }> {
   const parsed = InviteInput.safeParse({ email: input.email, role: input.role });
@@ -81,6 +86,7 @@ export async function createInvitation(
     }
     // Inviting again replaces the open invitation: its link stops working.
     await tx.update(invitations).set({ revokedAt: new Date() }).where(open);
+    await input.guard?.(tx);
     const [row] = await tx
       .insert(invitations)
       .values({

@@ -15,7 +15,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { createMockChannelsApp } from '../../mock-channels/src/app.js';
+import { createMockChannelsApp, FakeRazorpay } from '../../mock-channels/src/app.js';
 import { bootstrap, credentialsFromUrl, migrate } from '../../../packages/db/src/index.js';
 import { createLogger } from '../../../packages/observability/src/index.js';
 import { E2E, e2eEnv } from './env.js';
@@ -97,9 +97,21 @@ if (process.argv.includes('--fresh')) {
 }
 
 // The fakes run in this process, bound to localhost only.
+// The fake Razorpay's page opens in the test browser; its signed webhooks go to the api.
+const razorpay = new FakeRazorpay();
+razorpay.publicBaseUrl = `http://127.0.0.1:${E2E.ports.channels}`;
+razorpay.webhook = {
+  url: `http://127.0.0.1:${E2E.ports.api}/webhooks/razorpay`,
+  secret: E2E.razorpayWebhookSecret,
+};
 const fakeChannels = await new Promise<Server>((resolve) => {
   const server = createMockChannelsApp(
     createLogger({ service: 'mock-channels', level: 'warn' }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    razorpay,
   ).listen(E2E.ports.channels, '127.0.0.1', () => resolve(server));
 });
 servers.push(fakeChannels);

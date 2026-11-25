@@ -1,4 +1,6 @@
 import {
+  assertRoomFor,
+  cachedPlans,
   changeRole,
   createInvitation,
   dashboardLinks,
@@ -85,12 +87,15 @@ export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
           throw new HttpError(403, 'forbidden', 'Only an owner can invite owners.');
         }
         if (input.role === 'owner') await confirmOwnerGrant(req, user, input.confirm);
+        const plans = await cachedPlans(db);
         const { invitation, token, replaced } = await createInvitation(db, {
           tenantId,
           email: input.email,
           role: input.role,
           invitedBy: user.id,
           actorRole,
+          // Room on the plan for one more person, counting open invitations (D-111).
+          guard: (tx) => assertRoomFor(tx, plans, 'member'),
         });
         for (const id of replaced) {
           await recordAudit(db, {

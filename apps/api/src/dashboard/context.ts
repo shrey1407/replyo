@@ -1,6 +1,6 @@
 import type { AuthService } from '@replyo/auth';
 import type { DashboardConfig } from '@replyo/config';
-import type { Mailer, SafeFetcher, Source } from '@replyo/core';
+import type { BillingDependencies, Mailer, SafeFetcher, Source } from '@replyo/core';
 import type { Keyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
 import type { Logger } from '@replyo/observability';
@@ -41,6 +41,8 @@ export interface DashboardContext {
   botCheck: { siteKey: string; verify(token: string): Promise<boolean> };
   /** "Confirm it's you" before a dangerous action: the password, and a code with two-step on. */
   confirm: ConfirmItsYou;
+  /** Plans and billing (D-110): Razorpay's client is null when it isn't set up here. */
+  billing: BillingDependencies;
   logger: Logger;
 }
 

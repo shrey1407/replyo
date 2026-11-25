@@ -7,7 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import { createPool } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeBotToken } from '../../../test/fake-telegram.js';
@@ -340,5 +340,34 @@ describe('export everything (D-108)', () => {
     await expect(writeAccountExport(h.db, empty, (c) => chunks.push(c))).resolves.toMatchObject({
       rows: 0,
     });
+  });
+});
+
+describe('the plan (D-111)', () => {
+  it("a trial that ran out, or a month's AI replies used up, and the bot is quiet", async () => {
+    const shop = await h.business('Quota Shop');
+    const person = await consented(shop);
+    await shop.query((tx) =>
+      tx
+        .update(tenants)
+        .set({ billingState: 'trialing', trialEndsAt: new Date(Date.now() - 60_000) })
+        .where(eq(tenants.id, shop.tenantId)),
+    );
+    const ended = await shop.receive(textUpdate('Still there?', person));
+    expect(ended.ai[0]).toMatchObject({ status: 'skipped', reason: 'plan_limit' });
+
+    // A fresh trial, with this month's 500 AI replies already used.
+    await shop.query(async (tx) => {
+      await tx
+        .update(tenants)
+        .set({ trialEndsAt: new Date(Date.now() + 86_400_000) })
+        .where(eq(tenants.id, shop.tenantId));
+      await tx.execute(sql`
+        INSERT INTO llm_runs (tenant_id, purpose, provider, model, latency_ms, outcome)
+        SELECT ${shop.tenantId}::uuid, 'reply', 'mock', 'mock', 1, 'replied'
+          FROM generate_series(1, 500)`);
+    });
+    const spent = await shop.receive(textUpdate('Hello again?', person));
+    expect(spent.ai[0]).toMatchObject({ status: 'skipped', reason: 'plan_limit' });
   });
 });

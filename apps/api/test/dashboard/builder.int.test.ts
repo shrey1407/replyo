@@ -29,6 +29,8 @@ interface BotReply {
 beforeAll(async () => {
   h = await startDashboard();
   tenantId = await h.newAccount('Builder Shop');
+  // More bots than any sold plan has room for: on Replyo's own demo plan.
+  await h.comp(tenantId);
   owner = await h.member(tenantId, 'owner');
   admin = await h.member(tenantId, 'admin');
 });

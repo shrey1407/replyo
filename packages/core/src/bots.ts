@@ -129,13 +129,20 @@ export function assertChannelAllowed(bot: Pick<Bot, 'template'>, type: 'telegram
 
 const handleTaken = (err: unknown) => isUniqueViolation(err, 'bots_handle_key');
 
-export async function createBot(db: Db, tenantId: string, input: CreateBotInput): Promise<Bot> {
+export async function createBot(
+  db: Db,
+  tenantId: string,
+  input: CreateBotInput,
+  /** Runs first inside the transaction: the plan's room for bots (D-111), without a race. */
+  guard?: (tx: TenantTx) => Promise<void>,
+): Promise<Bot> {
   const data = parse(CreateBotInput, input);
   const preset = TEMPLATE_PRESETS[data.template];
   const grounded = data.grounded ?? preset.grounded;
   checkGrounding(data.template, grounded);
   try {
     return await withTenant(db, tenantId, async (tx) => {
+      await guard?.(tx);
       const [bot] = await tx
         .insert(bots)
         .values({

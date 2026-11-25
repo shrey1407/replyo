@@ -3,6 +3,7 @@ import { ConfigError } from './load.js';
 import {
   authSection,
   baseSection,
+  billingSection,
   cryptoSection,
   dashboardSection,
   DEV_AUTH_SECRET,
@@ -25,9 +26,23 @@ type Env = Record<string, string | undefined>;
 
 function dashboardRules<T extends z.ZodType<Record<string, unknown>>>(schema: T) {
   return schema.superRefine((env, ctx) => {
-    if (env.NODE_ENV !== 'production') return;
     const fail = (key: string, message: string) =>
       ctx.addIssue({ code: 'custom', path: [key], message });
+    // Billing is all or nothing: a key without its secret, or no webhook secret, is a mistake.
+    const billing = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'];
+    const set = billing.filter((key) => env[key] !== undefined);
+    if (set.length > 0 && set.length < billing.length) {
+      for (const key of billing.filter((k) => !set.includes(k))) {
+        fail(key, 'is needed too: set all three Razorpay values, or none');
+      }
+    }
+    if (env.NODE_ENV !== 'production') return;
+    if (
+      typeof env.RAZORPAY_API_BASE_URL === 'string' &&
+      !env.RAZORPAY_API_BASE_URL.startsWith('https://')
+    ) {
+      fail('RAZORPAY_API_BASE_URL', 'must be https in production');
+    }
     if (env.AUTH_SECRET === DEV_AUTH_SECRET) fail('AUTH_SECRET', 'is the public development value');
     if (typeof env.DASHBOARD_URL === 'string' && !env.DASHBOARD_URL.startsWith('https://')) {
       fail('DASHBOARD_URL', 'must be https in production');
@@ -51,7 +66,9 @@ const dashboardSchema = dashboardRules(
       .extend(metaSection.shape)
       .extend(cryptoSection.shape)
       // Open sign-up's bot check, the same Turnstile keys as the web chat's (Phase 6).
-      .extend(webChatSection.pick({ TURNSTILE_SITE_KEY: true, TURNSTILE_SECRET_KEY: true }).shape),
+      .extend(webChatSection.pick({ TURNSTILE_SITE_KEY: true, TURNSTILE_SECRET_KEY: true }).shape)
+      // Plans and billing, Razorpay test mode only (Phase 6, D-110).
+      .extend(billingSection.shape),
   ),
 );
 

@@ -86,6 +86,11 @@ services:
       APP_ENV: local
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MOCK_CHANNELS_PORT: '4010'
+      # The fake Razorpay (Phase 6): its page to pay on opens in your browser, and its signed
+      # webhooks go to the api. Used until scripts/set-razorpay-keys.sh sets real test keys.
+      MOCK_CHANNELS_PUBLIC_URL: http://localhost:4010
+      MOCK_RAZORPAY_WEBHOOK_URL: http://api:3000/webhooks/razorpay
+      MOCK_RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-fake-webhook-secret-local-only}
     ports:
       - 127.0.0.1:4010:4010
     healthcheck:
@@ -167,6 +172,12 @@ services:
       # The dashboard's nginx sits in front of /api (D-072): rate limits use the address before it.
       # The web chat (/v1, /c/) is reached directly, so its own TRUST_PROXY_HOPS stays 0.
       TRUSTED_PROXY_HOPS: '1'
+      # Plans and billing (Phase 6, D-110), Razorpay test mode only: the fake in mock-channels
+      # unless scripts/set-razorpay-keys.sh has put your own test keys in .env.
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-rzp_test_FakeKey00000001}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-fake-key-secret-for-local-only}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-fake-webhook-secret-local-only}
+      RAZORPAY_API_BASE_URL: ${RAZORPAY_API_BASE_URL:-http://mock-channels:4010/razorpay}
     ports:
       - 127.0.0.1:3000:3000
     depends_on:

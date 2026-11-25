@@ -838,6 +838,13 @@ rupees spent per day — per bot and per channel.
   no one (D-108). Operator commands, as the operator role, each use logged append-only:
   accounts, usage, suspend, unsuspend, two-step reset (D-109). Playwright: an owner exports,
   deletes and keeps the account.
+- **Step 2 — plans and billing, Razorpay test mode: built 25 Nov 2026.** A 14-day free trial
+  and two plans with demo prices, limiting bots, AI replies a month and people. Paying on
+  Razorpay's hosted page; signed webhooks, after which Razorpay's API is asked what is true;
+  failed payments retried, then 7 days' grace; switching and cancelling after "confirm it's
+  you". A fake Razorpay serves local use and every test until you set your own test keys
+  (`scripts/set-razorpay-keys.sh`). No GST or invoices (D-110, D-111). Playwright: an owner
+  on the trial chooses a plan, pays with the test card, and switches plans.
 
 **We build**
 - Open sign-up, email verification, 2FA for owners and admins, an onboarding checklist (create

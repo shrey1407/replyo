@@ -162,5 +162,11 @@ export async function purgeRetention(
   // Global tables (no tenant): sessions and one-time tokens past their expiry.
   const sessions = await deps.pool.query('DELETE FROM auth_sessions WHERE expires_at < $1', [now]);
   await deps.pool.query('DELETE FROM auth_verifications WHERE expires_at < $1', [now]);
+  // Razorpay's deliveries are remembered only to skip repeats (D-110); Razorpay retries for a
+  // day, so 90 days is plenty.
+  await deps.pool.query(
+    `DELETE FROM razorpay_events WHERE received_at < $1::timestamptz - interval '90 days'`,
+    [now],
+  );
   return { accounts: rows.length, totals, sessions: sessions.rowCount ?? 0 };
 }

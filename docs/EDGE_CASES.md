@@ -28,13 +28,13 @@
 | J. Privacy (DPDP) | 21 |
 | K. Analytics and cost | 11 |
 | L. Infrastructure failures | 15 |
-| M. Onboarding and billing | 11 |
+| M. Onboarding and billing | 14 |
 | N. Telegram | 42 |
 | O. Both apps (multi-channel) | 10 |
 | P. Web chat: the bubble and link pages | 17 |
 | Q. Bots and bot types | 21 |
 | R. Chat API and developer kit | 26 |
-| **Total** | **374** |
+| **Total** | **377** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -313,17 +313,20 @@
 
 | ID | Situation | What Replyo does | Phase | Test |
 |---|---|---|---|---|
-| EC-M01 | Razorpay webhook duplicated or out of order | Idempotent by event ID; subscription state machine | 6 | Auto |
-| EC-M02 | Forged Razorpay webhook | Signature check | 6 | Auto |
-| EC-M03 | Browser says "paid", webhook says failed | Only server-side verification is trusted | 6 | Auto |
-| EC-M04 | Renewal payment fails | Grace period and reminders, then AI paused (chats still reach the inbox) | 6 | Auto |
-| EC-M05 | Plan message limit reached | Warnings at 80% and 100%; AI pauses → inbox | 6 | Auto |
+| EC-M01 | Razorpay webhook duplicated or out of order | Each event ID is acted on once; every delivery makes Replyo ask Razorpay's API for the subscription as it is now, so order doesn't matter | 6 | `dashboard/billing.int.test.ts` |
+| EC-M02 | Forged Razorpay webhook | `401`: HMAC-SHA256 of the raw body, checked in constant time before parsing | 6 | `dashboard/billing.int.test.ts` |
+| EC-M03 | Browser says "paid", webhook says failed | The browser is never asked: paying happens on Razorpay's page, and only Razorpay's API changes the account | 6 | `dashboard/billing.int.test.ts` |
+| EC-M04 | Renewal payment fails | Works while Razorpay retries (a banner says so); 7 days' grace once it gives up; then the AI pauses (chats still reach the inbox) | 6 | `dashboard/billing.int.test.ts` |
+| EC-M05 | Plan message limit reached | The AI pauses for the rest of the month (chats still reach the inbox); the Billing page shows the meter; emails at 80% and 100% come with step 3 | 6 | core `account-lifecycle.int.test.ts` |
 | EC-M06 | Embedded Signup abandoned midway (once Embedded Signup exists — D-029) | Partial records cleaned up; can restart | Later | Manual |
 | EC-M07 | Number already used on the WhatsApp Business app | Coexistence (if available) or migration guidance | 4 | Manual |
 | EC-M08 | Business not verified or display name pending | Limits explained during onboarding | 4 | Manual |
-| EC-M09 | Downgrade with too many agents | Asked to remove seats first | 6 | Auto |
-| EC-M10 | Trial ends unpaid | AI paused; data kept 30 days | 6 | Auto |
-| EC-M11 | Invalid GSTIN | Format and checksum validation | 6 | Auto |
+| EC-M09 | Downgrade with too many bots or people | Allowed; nothing is removed, but nothing more is added until the account is under the new plan's limits | 6 | `dashboard/billing.int.test.ts` |
+| EC-M10 | Trial ends unpaid | AI paused and nothing more can be added; nothing is deleted; a plan can be chosen any time | 6 | core `billing.test.ts`, `account-lifecycle.int.test.ts` |
+| EC-M11 | Invalid GSTIN | Not built: a demo takes no GST details and makes no tax invoices (D-111) | — | — |
+| EC-M100 | "Choose a plan" pressed twice | The same Razorpay page, not a second subscription, for an hour | 6 | `dashboard/billing.int.test.ts` |
+| EC-M101 | Razorpay's webhooks can't reach a laptop | "Check again" asks Razorpay's API directly | 6 | `dashboard/billing.int.test.ts` |
+| EC-M102 | An owner cancels | It runs to the end of the month already paid for, then the AI pauses | 6 | core `billing.test.ts`, `dashboard/billing.int.test.ts` |
 
 ## N. Telegram
 

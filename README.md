@@ -230,6 +230,18 @@ password?" sends a reset link to Mailpit too.
 in the account as a ZIP, or delete the account — its bots stop at once, and any owner can keep
 it for 30 days. Each of these asks for your password again (and a code, with two-step on).
 
+**Plans and billing (demo prices, Razorpay test mode).** A new account gets a 14-day free trial.
+The Billing page shows what it uses and offers two plans; "Choose" opens Razorpay's own page to
+pay. Locally that is a fake Razorpay in mock-channels: press "Pay with test card" and come back.
+To use your own Razorpay test account instead, run this and type the keys when asked (hidden):
+
+```bash
+bash scripts/set-razorpay-keys.sh
+```
+
+Live keys are refused: no real money ever moves. The demo accounts are on a plan given by
+Replyo and never billed.
+
 **Operator commands.** Replyo's own operators work from the command line only, as the
 operator database role; every use is written to a log nobody can change (D-109):
 

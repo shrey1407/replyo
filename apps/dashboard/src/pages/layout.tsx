@@ -5,6 +5,7 @@ import { onSignedOut, post } from '../api';
 import { connectLive } from '../live';
 import { useInboxCounts } from './inbox';
 import { AccountBanner } from './account-lifecycle';
+import { BillingBanner } from './billing';
 import { TwoStepNudge } from './two-step';
 import { signOut, useCan, useMe, useResetSession } from '../session';
 import type { Me } from '../types';
@@ -70,6 +71,7 @@ export function Layout() {
     { to: '/costs', label: 'Costs', show: can('costs:read') },
     { to: '/team', label: 'Team', show: can('team:read') },
     { to: '/audit', label: 'Audit log', show: can('audit:read') },
+    { to: '/billing', label: 'Billing', show: can('account:manage') },
     { to: '/account', label: 'Account', show: Boolean(me.account) },
   ];
 
@@ -121,6 +123,7 @@ export function Layout() {
       <main className="page">
         <ErrorNotice error={switchAccount.error} />
         <AccountBanner />
+        <BillingBanner />
         <TwoStepNudge />
         <Outlet />
       </main>

@@ -15,7 +15,7 @@ import {
   type Role,
   type SafeFetcher,
 } from '@replyo/core';
-import { createDb, createPool, withTenant } from '@replyo/db';
+import { createDb, createPool, schema, withTenant } from '@replyo/db';
 import { createLogger } from '@replyo/observability';
 import { createQueues } from '@replyo/queue';
 import { Redis } from 'ioredis';
@@ -25,6 +25,7 @@ import { createApp } from '../../src/app.js';
 import { createDashboard } from '../../src/dashboard/index.js';
 
 export const ORIGIN = 'http://localhost:3200';
+export const RAZORPAY_WEBHOOK_SECRET = 'test-razorpay-webhook-secret';
 
 export interface Reply<T = Record<string, unknown>> {
   status: number;
@@ -156,6 +157,11 @@ export async function startDashboard(
     ENCRYPTION_KEYS: `1:${randomBytes(32).toString('base64')}`,
     // Test clients say who they are through X-Forwarded-For, as nginx would (Client.ip).
     TRUSTED_PROXY_HOPS: '1',
+    // Billing (Phase 6): the fake Razorpay, with its own test-mode key.
+    RAZORPAY_KEY_ID: telegram.razorpay.keyId,
+    RAZORPAY_KEY_SECRET: telegram.razorpay.keySecret,
+    RAZORPAY_WEBHOOK_SECRET: RAZORPAY_WEBHOOK_SECRET,
+    RAZORPAY_API_BASE_URL: `${telegram.root}/razorpay`,
   });
   const dashboard = createDashboard({
     pool,
@@ -176,6 +182,11 @@ export async function startDashboard(
   });
   dashboard.attach(server);
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // The fake's signed webhooks come back here, as Razorpay's would.
+  telegram.razorpay.webhook = {
+    url: `${baseUrl}/webhooks/razorpay`,
+    secret: RAZORPAY_WEBHOOK_SECRET,
+  };
 
   const unique = () => randomBytes(5).toString('hex');
 
@@ -203,6 +214,13 @@ export async function startDashboard(
 
     async newAccount(name = 'Test Account'): Promise<string> {
       return (await createAccount(db, { name })).id;
+    },
+
+    /** Puts an account on Replyo's own "demo" plan (D-111): room for tests that make a lot. */
+    async comp(tenantId: string): Promise<void> {
+      await withTenant(db, tenantId, (tx) =>
+        tx.update(schema.tenants).set({ planId: 'demo', billingState: 'comp' }),
+      );
     },
 
     /** A signed-in member of an account. */

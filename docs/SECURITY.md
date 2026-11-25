@@ -24,7 +24,7 @@
 | Credentials | WhatsApp, Telegram bot and Shopify tokens, API keys, Meta app secret | Secrets Manager; encrypted DB columns | Critical |
 | Consent records | When a customer agreed to AI processing, and which notice they saw | Postgres | Medium (proof of compliance) |
 | Dashboard accounts | Emails, password hashes, sessions | Postgres | High |
-| Billing | Subscription status, GSTIN (no card data — Razorpay holds it) | Postgres | Medium |
+| Billing | Plan and subscription status, Razorpay's IDs (no card or payer details — Razorpay holds them) | Postgres | Medium |
 
 ## 3. Who might attack
 
@@ -65,7 +65,7 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | T-18 | Cost abuse (spam to burn WhatsApp or AI money) | Per-contact limits, debounce, reply caps, daily budgets, WAF | 1–3 | Auto |
 | T-19 | Supply-chain attack | Lockfile, blocked install scripts, Dependabot, pinned Actions, image scanning, minimal images | 0/3/7 | Review |
 | T-20 | Cloud misconfiguration (public bucket, open database) | Reviewed Terraform, S3 Block Public Access, private subnets, least-privilege security groups and IAM | 7 | Review |
-| T-21 | Forged payment webhooks or a fake "paid" screen | Razorpay signature check; server-side verification only; idempotent events | 6 | Auto |
+| T-21 | Forged payment webhooks or a fake "paid" screen | Razorpay signature check (raw body, constant time, before parsing); then Razorpay's own API is asked; each event ID acted on once; the browser is never asked; no payer details kept | 6 | `dashboard/billing.int.test.ts` |
 | T-22 | Over-broad internal access (including ours) | Least-privilege IAM, MFA, ops DB role only for jobs, audit logs, break-glass procedure | 7 | Review |
 | T-23 | Data kept too long | Retention jobs, S3 lifecycle rules, backup expiry, erasure log re-applied after restores | 4/7 | Auto + Drill |
 | T-24 | Recycled phone number sees the previous owner's history | AI ignores history after 90 days of silence; order tools return recent orders only | 2 | Auto |
@@ -255,7 +255,7 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | Token master keys (`ENCRYPTION_KEYS`) | Encrypting the data keys that encrypt tenant tokens (D-044) | `.env` locally → AWS KMS (Phase 7) | Add a new version, re-encrypt tokens, then retire the old key |
 | Identity-hash pepper (`IDENTITY_HASH_PEPPER`) | Keyed hashes of customer identities (Telegram user IDs, phone numbers) for opt-outs and erasure records | `.env` → Secrets Manager, versioned | Only with a planned re-hash (would break opt-out matching) |
 | Database passwords | DB access | Secrets Manager (managed rotation) | Automatic |
-| Razorpay key and webhook secret | Billing | Secrets Manager | Yearly |
+| Razorpay key and webhook secret | Billing, test mode only (live keys are refused, D-110) | `.env` (`scripts/set-razorpay-keys.sh`, hidden input) → Secrets Manager | Yearly, or on suspicion in Razorpay's dashboard |
 | SMTP credentials (in `SMTP_URL`) | Owner emails: new leads, waiting handoffs (Phase 5) | `.env` → Secrets Manager | On suspicion |
 | Shopify app credentials (client ID and secret, or a legacy token) | Order lookups (Phase 5) | Database, envelope-encrypted and bound to the connector's row; entered hidden (`scripts/connect-shopify.sh`) | On suspicion: rotate in Shopify, then reconnect |
 

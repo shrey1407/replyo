@@ -4,6 +4,7 @@ import { RouterProvider } from 'react-router/dom';
 import { ApiError } from './api';
 import { AccountPage, Audit, Costs, Team } from './pages/account';
 import { ChooseAccount, ForgotPassword, Invite, ResetPassword, SignIn } from './pages/auth';
+import { BillingPage } from './pages/billing';
 import { BotLayout } from './pages/bot';
 import { Content } from './pages/bot-content';
 import { Gaps } from './pages/bot-gaps';
@@ -61,6 +62,7 @@ const router = createBrowserRouter([
       { path: 'costs', element: <Costs /> },
       { path: 'team', element: <Team /> },
       { path: 'account', element: <AccountPage /> },
+      { path: 'billing', element: <BillingPage /> },
       { path: 'audit', element: <Audit /> },
     ],
   },

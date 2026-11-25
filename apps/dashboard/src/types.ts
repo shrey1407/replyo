@@ -17,6 +17,14 @@ export interface Me {
     status: 'active' | 'suspended';
     /** Set while the account waits to be deleted (D-108). */
     closesAt: string | null;
+    /** Where the plan stands (D-111), for the banners. */
+    billing: {
+      state: string;
+      lapsed: string | null;
+      planName: string;
+      trialEndsAt: string;
+      graceUntil: string | null;
+    } | null;
   } | null;
   csrfToken: string;
 }
