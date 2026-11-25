@@ -9,11 +9,12 @@ import {
 } from '@replyo/core';
 import { withTenant } from '@replyo/db';
 import { z } from 'zod';
-import { clientIp, ROLE_PERMISSIONS, signedIn } from '../access.js';
+import { clientIp, signedIn } from '../access.js';
+import { lockedError } from '../confirm.js';
 import type { DashboardContext, RouteSpec } from '../context.js';
 import { HttpError, webHeaders } from '../http.js';
 import { Email, readBody } from '../input.js';
-import { waitWords } from '../rate-limit.js';
+import { createMe } from '../me.js';
 
 /**
  * Signing in and out, the account switcher, passwords and invitations. Better Auth does the
@@ -22,13 +23,6 @@ import { waitWords } from '../rate-limit.js';
 
 const Token = z.string().regex(/^[A-Za-z0-9_-]{20,200}$/, 'is not a valid link');
 
-const lockedError = (seconds: number) =>
-  new HttpError(
-    429,
-    'locked',
-    `Too many failed attempts. Try again in ${waitWords(seconds)}.`,
-    seconds,
-  );
 const Password = z.string().min(1).max(1_000);
 
 /** Open sign-up (Phase 6, D-106). The token is Cloudflare Turnstile's, when the check is on. */
@@ -47,35 +41,7 @@ export const MAX_OWNED_ACCOUNTS = 3;
 
 export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): RouteSpec[] {
   const { auth, access, pool, db } = ctx;
-
-  /** Everything the dashboard needs to start: who you are, your accounts, the CSRF token. */
-  async function me(user: AuthUser, session: AuthSession) {
-    const accounts = await accountsOfUser(pool, user.id);
-    let activeId = session.activeTenantId;
-    if (activeId && !accounts.some((a) => a.tenantId === activeId)) {
-      await access.setActiveAccount(session.id, null);
-      activeId = null;
-    }
-    if (!activeId && accounts.length === 1) {
-      // One account: no need to ask.
-      activeId = accounts[0]!.tenantId;
-      await access.setActiveAccount(session.id, activeId);
-    }
-    const active = accounts.find((a) => a.tenantId === activeId);
-    return {
-      user: { id: user.id, name: user.name, email: user.email },
-      accounts: accounts.map((a) => ({ id: a.tenantId, name: a.name, role: a.role })),
-      account: active
-        ? {
-            id: active.tenantId,
-            name: active.name,
-            role: active.role,
-            permissions: ROLE_PERMISSIONS[active.role],
-          }
-        : null,
-      csrfToken: access.csrfTokenFor(session.id),
-    };
-  }
+  const me = createMe(ctx);
 
   return [
     {
@@ -98,6 +64,51 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
           throw new HttpError(401, 'invalid_credentials', 'Invalid email or password.');
         }
         await limiter.succeeded(email);
+        for (const cookie of result.setCookies) res.append('set-cookie', cookie);
+        // Two-step sign-in is on: the password was right, a code comes next (D-107).
+        if ('secondStep' in result) {
+          res.json({ secondStep: true });
+          return;
+        }
+        res.json(await me(result.user, result.session));
+      },
+    },
+    {
+      method: 'post',
+      path: '/api/session/sign-in/code',
+      access: 'public',
+      body: 'json',
+      // On top of the sign-in library's own limits: five codes per sign-in, and ten wrong ones
+      // in a row lock the second step for 15 minutes.
+      limit: { bucket: 'second-step-ip', by: 'ip', rule: { max: 30, windowSeconds: 600 } },
+      async handler(req, res) {
+        const { code } = readBody(
+          req,
+          z.object({ code: z.string().trim().min(1).max(32) }).strict(),
+        );
+        const result = await auth.finishSignIn({ code, headers: webHeaders(req) });
+        if ('refused' in result) {
+          if (result.refused === 'locked') {
+            throw new HttpError(
+              429,
+              'locked',
+              'Too many wrong codes. Try again in 15 minutes, or use a backup code then.',
+              900,
+            );
+          }
+          if (result.refused === 'expired') {
+            throw new HttpError(
+              400,
+              'second_step_expired',
+              'That took too long, or too many codes were wrong. Sign in again.',
+            );
+          }
+          throw new HttpError(
+            400,
+            'wrong_code',
+            "That code didn't work. App codes change every 30 seconds; each backup code works once.",
+          );
+        }
         for (const cookie of result.setCookies) res.append('set-cookie', cookie);
         res.json(await me(result.user, result.session));
       },
@@ -412,7 +423,9 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
             password: input.password,
             headers,
           });
-          if (!signedInNow) throw new Error('a new user could not sign in');
+          if (!signedInNow || 'secondStep' in signedInNow) {
+            throw new Error('a new user could not sign in');
+          }
           for (const cookie of signedInNow.setCookies) res.append('set-cookie', cookie);
           session = signedInNow.session;
         }

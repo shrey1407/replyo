@@ -27,6 +27,7 @@ const GLOBAL_TABLES = [
   'auth_sessions',
   'auth_accounts',
   'auth_verifications',
+  'auth_two_factors',
 ];
 
 const noop = () => undefined;

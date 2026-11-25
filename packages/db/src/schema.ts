@@ -478,6 +478,8 @@ export const authUsers = pgTable('auth_users', {
   email: text('email').notNull(),
   emailVerified: boolean('email_verified').notNull().default(false),
   image: text('image'),
+  /** Two-step sign-in is on (D-107): the first code from the app was checked. */
+  twoFactorEnabled: boolean('two_factor_enabled').notNull().default(false),
   ...timestamps,
 });
 
@@ -515,6 +517,21 @@ export const authVerifications = pgTable('auth_verifications', {
   identifier: text('identifier').notNull(),
   value: text('value').notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  ...timestamps,
+});
+
+/**
+ * Two-step sign-in (D-107): the authenticator app's secret and the unused backup codes, both
+ * encrypted by the sign-in library. One row per person.
+ */
+export const authTwoFactors = pgTable('auth_two_factors', {
+  id: id(),
+  userId: uuid('user_id').notNull(),
+  secret: text('secret').notNull(),
+  backupCodes: text('backup_codes').notNull(),
+  verified: boolean('verified').notNull().default(true),
+  failedVerificationCount: integer('failed_verification_count').notNull().default(0),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
   ...timestamps,
 });
 
@@ -558,7 +575,13 @@ export const auditLogs = pgTable('audit_logs', {
 });
 
 /** The sign-in library's tables: global, outside Row-Level Security (ARCHITECTURE §9). */
-export const authTables = { authUsers, authSessions, authAccounts, authVerifications };
+export const authTables = {
+  authUsers,
+  authSessions,
+  authAccounts,
+  authVerifications,
+  authTwoFactors,
+};
 
 /** A delete-my-data request: keyed hashes and counts only (D-018). */
 export const erasureRequests = pgTable('erasure_requests', {

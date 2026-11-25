@@ -1539,7 +1539,9 @@ says where it went further or differently. Decisions: D-070 – D-077.
 api (`packages/auth`), behind six routes of our own; none of its own endpoints is mounted. Its
 four tables are global, in migration 0012 with our names: `auth_users`, `auth_sessions` (with
 `active_tenant_id`, the account the session works in), `auth_accounts` (scrypt password hashes)
-and `auth_verifications` (reset tokens, stored only as hashes). What someone may do lives in
+and `auth_verifications` (reset tokens, stored only as hashes). Phase 6 adds a fifth,
+`auth_two_factors` (migration 0020): an authenticator app's secret and the unused backup codes,
+both encrypted, for two-step sign-in (D-107). What someone may do lives in
 tenant tables behind RLS: `memberships` (owner / admin / agent), `invitations` (only the SHA-256
 of the link's secret; bound to one email address; 7 days, once) and `audit_logs` (append-only:
 the app role can't update or delete). Two narrow `SECURITY DEFINER` lookups cross accounts:

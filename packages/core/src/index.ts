@@ -225,6 +225,7 @@ export {
   existingAccountMessage,
   invitationEmail,
   passwordResetEmail,
+  twoStepChangedMessage,
   verifyEmailMessage,
   type MailMessage,
   type Mailer,

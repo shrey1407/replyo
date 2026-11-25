@@ -5,7 +5,8 @@ export type Template = 'qa' | 'support' | 'leads' | 'custom';
 export type ChannelType = 'telegram' | 'whatsapp' | 'web';
 
 export interface Me {
-  user: { id: string; name: string; email: string };
+  /** twoStep: two-step sign-in is on (D-107). */
+  user: { id: string; name: string; email: string; twoStep: boolean };
   accounts: { id: string; name: string; role: Role }[];
   account: { id: string; name: string; role: Role; permissions: string[] } | null;
   csrfToken: string;

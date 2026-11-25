@@ -11,6 +11,13 @@ import type {
   Role,
   Team as TeamData,
 } from '../types';
+import {
+  ConfirmFields,
+  confirmBody,
+  emptyConfirm,
+  TwoStepCard,
+  type ConfirmValue,
+} from './two-step';
 import { ConfirmDialog, Empty, ErrorNotice, Field, Loading } from '../ui';
 import { useBots } from './bots';
 
@@ -131,17 +138,34 @@ export function Team() {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<Role>('agent');
   const [removing, setRemoving] = useState<{ userId: string; name: string } | null>(null);
+  // Making someone an owner asks the owner to confirm it's them (D-107).
+  const [inviteConfirm, setInviteConfirm] = useState<ConfirmValue>(emptyConfirm);
+  const [promoting, setPromoting] = useState<{ userId: string; name: string } | null>(null);
+  const [promoteConfirm, setPromoteConfirm] = useState<ConfirmValue>(emptyConfirm);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['team'] });
   const invite = useMutation({
-    mutationFn: () => post('/api/team/invitations', { email, role }),
+    mutationFn: () =>
+      post('/api/team/invitations', {
+        email,
+        role,
+        ...(role === 'owner' ? { confirm: confirmBody(inviteConfirm) } : {}),
+      }),
     onSuccess: () => {
       setEmail('');
+      setInviteConfirm(emptyConfirm);
       refresh();
     },
   });
   const changeRole = useMutation({
-    mutationFn: (input: { userId: string; role: Role }) =>
-      patch(`/api/team/members/${input.userId}`, { role: input.role }),
+    mutationFn: (input: { userId: string; role: Role; confirm?: ConfirmValue }) =>
+      patch(`/api/team/members/${input.userId}`, {
+        role: input.role,
+        ...(input.confirm ? { confirm: confirmBody(input.confirm) } : {}),
+      }),
+    onSuccess: () => {
+      setPromoting(null);
+      setPromoteConfirm(emptyConfirm);
+    },
     onSettled: refresh,
   });
   const remove = useMutation({
@@ -165,7 +189,7 @@ export function Team() {
       <h1>Team</h1>
       <section className="card">
         <h2>People</h2>
-        <ErrorNotice error={changeRole.error ?? remove.error} />
+        <ErrorNotice error={promoting ? null : (changeRole.error ?? remove.error)} />
         <table>
           <thead>
             <tr>
@@ -187,9 +211,15 @@ export function Team() {
                       <select
                         aria-label={`Role of ${m.name}`}
                         value={m.role}
-                        onChange={(e) =>
-                          changeRole.mutate({ userId: m.userId, role: e.target.value as Role })
-                        }
+                        onChange={(e) => {
+                          const next = e.target.value as Role;
+                          if (next === 'owner') {
+                            changeRole.reset();
+                            setPromoting({ userId: m.userId, name: m.name });
+                          } else {
+                            changeRole.mutate({ userId: m.userId, role: next });
+                          }
+                        }}
                       >
                         {(isOwner ? (['owner', 'admin', 'agent'] as Role[]) : roles).map((r) => (
                           <option key={r} value={r}>
@@ -255,6 +285,9 @@ export function Team() {
                 </Field>
               </div>
             </div>
+            {role === 'owner' ? (
+              <ConfirmFields value={inviteConfirm} onChange={setInviteConfirm} />
+            ) : null}
             <button type="submit" disabled={invite.isPending}>
               Send invitation
             </button>
@@ -292,6 +325,24 @@ export function Team() {
         onConfirm={() => removing && remove.mutate(removing.userId)}
       >
         <p>They are signed out of this account at once.</p>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={promoting !== null}
+        title={`Make ${promoting?.name ?? ''} an owner?`}
+        confirmLabel="Make an owner"
+        busy={changeRole.isPending}
+        onCancel={() => {
+          setPromoting(null);
+          setPromoteConfirm(emptyConfirm);
+        }}
+        onConfirm={() =>
+          promoting &&
+          changeRole.mutate({ userId: promoting.userId, role: 'owner', confirm: promoteConfirm })
+        }
+      >
+        <p>Owners can do everything here, including removing other owners.</p>
+        <ErrorNotice error={changeRole.error} />
+        <ConfirmFields value={promoteConfirm} onChange={setPromoteConfirm} />
       </ConfirmDialog>
     </div>
   );
@@ -441,6 +492,7 @@ export function AccountPage() {
           Change password
         </button>
       </form>
+      <TwoStepCard />
     </div>
   );
 }

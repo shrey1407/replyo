@@ -117,7 +117,6 @@ export function passwordResetEmail(input: { to: string; name: string; link: stri
   };
 }
 
-/** Links carry their secret after `#`: browsers never send it to a server or a Referer. */
 /** Confirms a new address from open sign-up (Phase 6): the link works for a day. */
 export function verifyEmailMessage(input: { to: string; name: string; link: string }): MailMessage {
   const lines = [
@@ -155,6 +154,36 @@ export function existingAccountMessage(input: {
   };
 }
 
+/**
+ * Two-step sign-in was turned on or off (D-107). Sent either way: if it wasn't them, someone
+ * has their password and is changing how they sign in.
+ */
+export function twoStepChangedMessage(input: {
+  to: string;
+  name: string;
+  on: boolean;
+  accountLink: string;
+}): MailMessage {
+  const lines = input.on
+    ? [
+        `Hi ${input.name}, two-step sign-in is now on for your Replyo sign-in.`,
+        'Each time you sign in, Replyo asks for a code from your authenticator app after your password. Keep your backup codes somewhere safe.',
+        "If this wasn't you, reset your password now, then turn two-step sign-in off and on again.",
+      ]
+    : [
+        `Hi ${input.name}, two-step sign-in was turned off for your Replyo sign-in.`,
+        'Signing in now needs only your password.',
+        "If this wasn't you, reset your password now and turn two-step sign-in back on.",
+      ];
+  return {
+    to: input.to,
+    subject: input.on ? 'Two-step sign-in is on' : 'Two-step sign-in was turned off',
+    text: [...lines, '', input.accountLink].join('\n'),
+    html: layout(lines, { label: 'Open your account', url: input.accountLink }),
+  };
+}
+
+/** Links carry their secret after `#`: browsers never send it to a server or a Referer. */
 export const dashboardLinks = (dashboardUrl: string) => {
   const base = dashboardUrl.replace(/\/+$/, '');
   return {
@@ -163,5 +192,6 @@ export const dashboardLinks = (dashboardUrl: string) => {
     // After the #, so the token never reaches a server log or a Referer (like the others).
     verifyEmail: (token: string) => `${base}/verify-email#token=${token}`,
     signIn: () => `${base}/sign-in`,
+    account: () => `${base}/account`,
   };
 };

@@ -4,6 +4,7 @@ import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-route
 import { onSignedOut, post } from '../api';
 import { connectLive } from '../live';
 import { useInboxCounts } from './inbox';
+import { TwoStepNudge } from './two-step';
 import { signOut, useCan, useMe, useResetSession } from '../session';
 import type { Me } from '../types';
 import { ErrorNotice, Loading } from '../ui';
@@ -118,6 +119,7 @@ export function Layout() {
       </header>
       <main className="page">
         <ErrorNotice error={switchAccount.error} />
+        <TwoStepNudge />
         <Outlet />
       </main>
     </>

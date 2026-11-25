@@ -20,9 +20,11 @@ import express, { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import { clientIp, createAccess, signedIn } from './access.js';
+import { createConfirm } from './confirm.js';
 import type { DashboardContext, RouteSpec } from './context.js';
 import { dashboardErrors } from './http.js';
 import { createLive } from './live.js';
+import { createMe } from './me.js';
 import { createRateLimiter } from './rate-limit.js';
 import { botRoutes } from './routes/bots.js';
 import { contentRoutes } from './routes/content.js';
@@ -30,6 +32,7 @@ import { conversationRoutes } from './routes/conversations.js';
 import { privacyRoutes } from './routes/privacy.js';
 import { sessionRoutes, type SignInLimiter } from './routes/session.js';
 import { teamRoutes } from './routes/team.js';
+import { twoStepRoutes } from './routes/two-step.js';
 import { createTurnstileVerifier } from '../chat/turnstile.js';
 import { inboxRoutes } from './routes/inbox.js';
 import { webRoutes } from './routes/web.js';
@@ -150,48 +153,6 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...(deps.socketRecheckMs ? { recheckMs: deps.socketRecheckMs } : {}),
   });
 
-  const ctx: DashboardContext = {
-    db,
-    pool,
-    auth,
-    access,
-    config,
-    mailer,
-    keyring: createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS)),
-    async queueRead(source) {
-      try {
-        await enqueueIngest(deps.queues, {
-          tenantId: source.tenantId,
-          sourceId: source.id,
-          revision: source.revision,
-        });
-        return true;
-      } catch (err) {
-        // Saved is what matters: the reconciler queues it within about two minutes.
-        logger.warn({ err, source_id: source.id }, 'source saved but not queued');
-        return false;
-      }
-    },
-    async queueSend(tenantId, messageId) {
-      try {
-        await enqueueSend(deps.queues, { tenantId, messageId });
-        return true;
-      } catch (err) {
-        // Saved as queued: the reconciler sends it within about two minutes.
-        logger.warn({ err, message_id: messageId }, 'reply saved but not queued');
-        return false;
-      }
-    },
-    live: live.events,
-    fetcher: deps.fetcher ?? createSafeFetcher(),
-    botCheck: {
-      siteKey: config.TURNSTILE_SITE_KEY,
-      verify:
-        deps.verifyBotCheck ?? createTurnstileVerifier({ secretKey: config.TURNSTILE_SECRET_KEY }),
-    },
-    logger,
-  };
-
   const quietly =
     <T>(fallback: T, work: () => Promise<T>) =>
     async () => {
@@ -234,8 +195,59 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
       )(),
   };
 
+  const ctx: DashboardContext = {
+    db,
+    pool,
+    auth,
+    access,
+    config,
+    mailer,
+    keyring: createLocalKeyring(parseKeyring(config.ENCRYPTION_KEYS)),
+    async queueRead(source) {
+      try {
+        await enqueueIngest(deps.queues, {
+          tenantId: source.tenantId,
+          sourceId: source.id,
+          revision: source.revision,
+        });
+        return true;
+      } catch (err) {
+        // Saved is what matters: the reconciler queues it within about two minutes.
+        logger.warn({ err, source_id: source.id }, 'source saved but not queued');
+        return false;
+      }
+    },
+    async queueSend(tenantId, messageId) {
+      try {
+        await enqueueSend(deps.queues, { tenantId, messageId });
+        return true;
+      } catch (err) {
+        // Saved as queued: the reconciler sends it within about two minutes.
+        logger.warn({ err, message_id: messageId }, 'reply saved but not queued');
+        return false;
+      }
+    },
+    live: live.events,
+    fetcher: deps.fetcher ?? createSafeFetcher(),
+    botCheck: {
+      siteKey: config.TURNSTILE_SITE_KEY,
+      verify:
+        deps.verifyBotCheck ?? createTurnstileVerifier({ secretKey: config.TURNSTILE_SECRET_KEY }),
+    },
+    confirm: createConfirm({
+      auth,
+      signIn: signInLimiter,
+      codeLimit: (userId) =>
+        quietly({ ok: true, retryAfter: 0 }, () =>
+          limiter.hit('confirm-code', userId, { max: 10, windowSeconds: 3_600 }),
+        )(),
+    }),
+    logger,
+  };
+
   const routes: RouteSpec[] = [
     ...sessionRoutes(ctx, signInLimiter),
+    ...twoStepRoutes(ctx, signInLimiter, createMe(ctx)),
     ...teamRoutes(ctx),
     ...botRoutes(ctx),
     ...contentRoutes(ctx),
@@ -253,6 +265,12 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
   const byUser = access.limit('api', (_req, res) => signedIn(res).user.id, PER_USER);
 
   const router = Router();
+  // Every answer is one person's own (backup codes, customers' chats): never kept by the
+  // browser's cache or a proxy on the way (T-108).
+  router.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   for (const spec of routes) {
     const chain: RequestHandler[] = [access.sameOrigin];
     if (spec.limit?.by === 'ip') {

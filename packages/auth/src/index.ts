@@ -1,6 +1,8 @@
+import { randomInt } from 'node:crypto';
 import { uuidv7 } from '@replyo/shared';
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
+import { twoFactor } from 'better-auth/plugins/two-factor';
 import type pg from 'pg';
 
 /**
@@ -19,6 +21,8 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
+  /** Two-step sign-in is on (D-107): a code from an authenticator app after the password. */
+  twoStep: boolean;
 }
 
 export interface AuthSession {
@@ -33,13 +37,79 @@ export interface AuthSession {
 /** Cookies the caller must pass on to the browser (sign-in, refresh, sign-out). */
 export type SetCookies = string[];
 
+export interface SignedIn {
+  user: AuthUser;
+  session: AuthSession;
+  setCookies: SetCookies;
+}
+
+/**
+ * The password was right and two-step sign-in is on: a code comes next (D-107). The cookies
+ * carry a short-lived, signed note of the first step; no session exists yet.
+ */
+export interface SecondStepNeeded {
+  secondStep: true;
+  setCookies: SetCookies;
+}
+
+/** Why a sign-in code was refused: wrong, the first step ran out (sign in again), or locked. */
+export type CodeRefusal = 'wrong_code' | 'expired' | 'locked';
+
+/** "Confirm it's you" (D-107): what the password and code said. */
+export type IdentityCheck = 'ok' | 'wrong_password' | 'code_needed' | 'wrong_code';
+
 export interface AuthService {
-  /** Null for a wrong email or password: callers show one generic message (no account discovery). */
+  /**
+   * Null for a wrong email or password: callers show one generic message (no account
+   * discovery). With two-step sign-in on, a right password asks for a code (finishSignIn).
+   */
   signIn(input: {
     email: string;
     password: string;
     headers: Headers;
-  }): Promise<{ user: AuthUser; session: AuthSession; setCookies: SetCookies } | null>;
+  }): Promise<SignedIn | SecondStepNeeded | null>;
+  /**
+   * Sign-in's second step: six digits from the authenticator app, or a backup code (used up).
+   * Ten wrong codes in a row lock the second step for 15 minutes; five end this sign-in.
+   */
+  finishSignIn(input: {
+    code: string;
+    headers: Headers;
+  }): Promise<SignedIn | { refused: CodeRefusal }>;
+  /**
+   * Starts setting up two-step sign-in: the app's secret as an otpauth:// link (shown as a QR
+   * code) and ten backup codes. Sign-in doesn't change until confirmTwoStep.
+   */
+  startTwoStep(
+    headers: Headers,
+    password: string,
+  ): Promise<{ otpauthUri: string; backupCodes: string[] } | 'wrong_password' | 'already_on'>;
+  /**
+   * The first code from the app turns two-step sign-in on. This browser's session is replaced
+   * (returned, so the caller can hand out a new CSRF token).
+   */
+  confirmTwoStep(
+    headers: Headers,
+    code: string,
+  ): Promise<{ ok: false } | { ok: true; session: AuthSession | null; setCookies: SetCookies }>;
+  /** Turns it off; the caller confirmed it's you first. This browser's session is replaced. */
+  turnOffTwoStep(
+    headers: Headers,
+    password: string,
+  ): Promise<{ session: AuthSession | null; setCookies: SetCookies } | null>;
+  /** Ten new backup codes; the old ones stop working. The caller confirmed it's you first. */
+  newBackupCodes(headers: Headers, password: string): Promise<string[]>;
+  /** Backup codes not used yet; null while two-step sign-in is off. */
+  backupCodesLeft(userId: string): Promise<number | null>;
+  /**
+   * "Confirm it's you" before a dangerous action (D-107): the password, and with two-step
+   * sign-in on, a code from the app or a backup code (used up). Checks only: changes nothing
+   * else, and leaves rate limits to the caller.
+   */
+  confirmIdentity(
+    headers: Headers,
+    input: { user: AuthUser; password: string; code?: string | undefined },
+  ): Promise<IdentityCheck>;
   signOut(headers: Headers): Promise<SetCookies>;
   /** The session behind the request's cookie. A session past its idle timeout is gone. */
   getSession(headers: Headers): Promise<{
@@ -90,6 +160,37 @@ export const RESET_TOKEN_SECONDS = 30 * 60;
 
 /** Confirmation links from open sign-up work for a day. */
 export const VERIFY_EMAIL_SECONDS = 24 * 3_600;
+
+/** Between the password and the code at sign-in: ten minutes, then sign in again. */
+export const SECOND_STEP_SECONDS = 10 * 60;
+
+/** Backup codes come ten at a time; each works once. */
+export const BACKUP_CODE_COUNT = 10;
+
+/**
+ * Backup codes are ten characters a person can read back without doubt: lower-case letters and
+ * digits, with no 0/o or 1/l/i (31 symbols, about 50 bits each). Shown as "abcde-fghjk".
+ */
+const BACKUP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+const makeBackupCodes = () =>
+  Array.from({ length: BACKUP_CODE_COUNT }, () => {
+    let code = '';
+    for (let i = 0; i < 10; i += 1) code += BACKUP_ALPHABET[randomInt(BACKUP_ALPHABET.length)];
+    return `${code.slice(0, 5)}-${code.slice(5)}`;
+  });
+
+/**
+ * What someone typed as a code: six digits from the app, or a backup code however it was
+ * spaced, dashed or capitalised. Null when it can be neither.
+ */
+export function readCode(input: string): { kind: 'app' | 'backup'; code: string } | null {
+  const compact = input.replace(/[\s-]/g, '').toLowerCase();
+  if (/^\d{6}$/.test(compact)) return { kind: 'app', code: compact };
+  if (/^[a-z0-9]{10}$/.test(compact)) {
+    return { kind: 'backup', code: `${compact.slice(0, 5)}-${compact.slice(5)}` };
+  }
+  return null;
+}
 
 /** Log lines never carry an email address (D-023): Better Auth puts some in its messages. */
 const maskEmails = (message: string) => message.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '[email]');
@@ -212,14 +313,11 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       resetPasswordTokenExpiresIn: RESET_TOKEN_SECONDS,
       revokeSessionsOnPasswordReset: true,
       onPasswordReset: ({ user }) => {
-        options.onPasswordReset?.({ id: user.id, name: user.name, email: user.email });
+        options.onPasswordReset?.(toUser(user));
         return Promise.resolve();
       },
       sendResetPassword: async ({ user, token }) => {
-        await options.sendPasswordReset({
-          user: { id: user.id, name: user.name, email: user.email },
-          token,
-        });
+        await options.sendPasswordReset({ user: toUser(user), token });
       },
     },
     emailVerification: {
@@ -233,6 +331,35 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
         await options.sendVerificationEmail({ user: toUser(user), token });
       },
     },
+    plugins: [
+      // Two-step sign-in (D-107): codes from an authenticator app (TOTP) and backup codes only.
+      // No codes by email or text message (no otpOptions): whoever has the inbox could read
+      // them. No "trust this device" either: every sign-in asks.
+      twoFactor({
+        issuer: 'Replyo',
+        twoFactorCookieMaxAge: SECOND_STEP_SECONDS,
+        backupCodeOptions: {
+          amount: BACKUP_CODE_COUNT,
+          storeBackupCodes: 'encrypted',
+          customBackupCodesGenerate: makeBackupCodes,
+        },
+        accountLockout: { enabled: true, maxFailedAttempts: 10, durationSeconds: 15 * 60 },
+        schema: {
+          user: { fields: { twoFactorEnabled: 'two_factor_enabled' } },
+          twoFactor: {
+            modelName: 'auth_two_factors',
+            fields: snake([
+              'secret',
+              'backupCodes',
+              'userId',
+              'verified',
+              'failedVerificationCount',
+              'lockedUntil',
+            ]),
+          },
+        },
+      }),
+    ],
     advanced: {
       cookiePrefix: 'replyo',
       useSecureCookies: options.secureCookies,
@@ -285,15 +412,51 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
     expiresAt: new Date(raw.expiresAt),
     activeTenantId: typeof raw.activeTenantId === 'string' ? raw.activeTenantId : null,
   });
-  const toUser = (raw: { id: string; name: string; email: string }): AuthUser => ({
+  const toUser = (raw: {
+    id: string;
+    name: string;
+    email: string;
+    twoFactorEnabled?: unknown;
+  }): AuthUser => ({
     id: raw.id,
     name: raw.name,
     email: raw.email,
+    twoStep: raw.twoFactorEnabled === true,
   });
   const cookiesOf = (headers: Headers): SetCookies => headers.getSetCookie();
   /** Better Auth throws APIError for "no" answers (wrong password, bad token); rethrow the rest. */
   const isRefusal = (err: unknown) =>
     err instanceof APIError && typeof err.statusCode === 'number' && err.statusCode < 500;
+  /** The reason inside a refusal, e.g. INVALID_PASSWORD or INVALID_CODE. */
+  const reasonOf = (err: unknown) =>
+    err instanceof APIError ? (err.body as { code?: unknown } | undefined)?.code : undefined;
+  const codeRefusal = (err: unknown): CodeRefusal | null => {
+    if (!isRefusal(err)) return null;
+    switch (reasonOf(err)) {
+      case 'INVALID_CODE':
+      case 'INVALID_BACKUP_CODE':
+        return 'wrong_code';
+      case 'ACCOUNT_TEMPORARILY_LOCKED':
+        return 'locked';
+      default:
+        // The first step ran out, was used up by too many tries, or never happened.
+        return 'expired';
+    }
+  };
+  /**
+   * The session a response has just set. Turning two-step sign-in on or off replaces this
+   * browser's session (the old one ends); the response itself names only the old one.
+   */
+  const sessionFromCookies = async (setCookies: SetCookies): Promise<AuthSession | null> => {
+    const cookie = setCookies
+      .filter((c) => !/;\s*max-age=0/i.test(c))
+      .map((c) => c.split(';')[0] ?? '')
+      .filter(Boolean)
+      .join('; ');
+    if (!cookie) return null;
+    const found = await auth.api.getSession({ headers: new Headers({ cookie }) });
+    return found ? toSession(found.session) : null;
+  };
 
   return {
     async signIn({ email, password, headers }) {
@@ -304,12 +467,19 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
           headers,
           returnHeaders: true,
         });
+        // With two-step sign-in on, the plugin swaps the answer for a note that a code is
+        // needed, and the cookies for a short-lived, signed record of the first step.
+        const response = result.response as
+          typeof result.response | { twoFactorRedirect: true; token?: undefined };
+        if ('twoFactorRedirect' in response) {
+          return { secondStep: true, setCookies: cookiesOf(result.headers) };
+        }
         // The response also carries the session token for bearer-token clients: it never
         // leaves this function, so page scripts can't read it (the cookie is HttpOnly).
-        const session = await sessionByToken(result.response.token);
+        const session = await sessionByToken(response.token);
         if (!session) throw new Error('signed in, but the new session was not found');
         return {
-          user: toUser(result.response.user),
+          user: toUser(response.user),
           session,
           setCookies: cookiesOf(result.headers),
         };
@@ -437,6 +607,126 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
         });
       } catch (err) {
         if (!isRefusal(err)) throw err;
+      }
+    },
+
+    async finishSignIn({ code, headers }) {
+      const read = readCode(code);
+      if (!read) return { refused: 'wrong_code' };
+      try {
+        const result =
+          read.kind === 'app'
+            ? await auth.api.verifyTOTP({ body: { code: read.code }, headers, returnHeaders: true })
+            : await auth.api.verifyBackupCode({
+                body: { code: read.code },
+                headers,
+                returnHeaders: true,
+              });
+        const token = result.response.token;
+        const session = token ? await sessionByToken(token) : null;
+        if (!session) throw new Error('second step passed, but the new session was not found');
+        return {
+          user: toUser(result.response.user),
+          session,
+          setCookies: cookiesOf(result.headers),
+        };
+      } catch (err) {
+        const refusal = codeRefusal(err);
+        if (refusal) return { refused: refusal };
+        throw err;
+      }
+    },
+
+    async startTwoStep(headers, password) {
+      if (password.length > PASSWORD_RULES.maxLength) return 'wrong_password';
+      try {
+        const result = await auth.api.enableTwoFactor({
+          body: { password, method: 'totp' },
+          headers,
+        });
+        if (result.method !== 'totp') throw new Error('two-step set-up returned no secret');
+        return { otpauthUri: result.totpURI, backupCodes: result.backupCodes };
+      } catch (err) {
+        if (!isRefusal(err)) throw err;
+        if (reasonOf(err) === 'TOTP_ALREADY_ENABLED') return 'already_on';
+        if (reasonOf(err) === 'INVALID_PASSWORD') return 'wrong_password';
+        throw err;
+      }
+    },
+
+    async confirmTwoStep(headers, code) {
+      const read = readCode(code);
+      if (read?.kind !== 'app') return { ok: false };
+      try {
+        const result = await auth.api.verifyTOTP({
+          body: { code: read.code },
+          headers,
+          returnHeaders: true,
+        });
+        const setCookies = cookiesOf(result.headers);
+        return { ok: true, setCookies, session: await sessionFromCookies(setCookies) };
+      } catch (err) {
+        if (isRefusal(err)) return { ok: false };
+        throw err;
+      }
+    },
+
+    async turnOffTwoStep(headers, password) {
+      try {
+        const result = await auth.api.disableTwoFactor({
+          body: { password },
+          headers,
+          returnHeaders: true,
+        });
+        const setCookies = cookiesOf(result.headers);
+        return { setCookies, session: await sessionFromCookies(setCookies) };
+      } catch (err) {
+        if (isRefusal(err)) return null;
+        throw err;
+      }
+    },
+
+    async newBackupCodes(headers, password) {
+      const result = await auth.api.generateBackupCodes({ body: { password }, headers });
+      return result.backupCodes;
+    },
+
+    async backupCodesLeft(userId) {
+      try {
+        const result = await auth.api.viewBackupCodes({ body: { userId } });
+        return result.backupCodes.length;
+      } catch (err) {
+        if (isRefusal(err)) return null;
+        throw err;
+      }
+    },
+
+    async confirmIdentity(headers, { user, password, code }) {
+      if (password.length > PASSWORD_RULES.maxLength) return 'wrong_password';
+      try {
+        await auth.api.verifyPassword({ body: { password }, headers });
+      } catch (err) {
+        if (isRefusal(err)) return 'wrong_password';
+        throw err;
+      }
+      if (!user.twoStep) return 'ok';
+      if (!code?.trim()) return 'code_needed';
+      const read = readCode(code);
+      if (!read) return 'wrong_code';
+      try {
+        // Signed in, these only check the code (a backup code is used up): no new session.
+        if (read.kind === 'app') {
+          await auth.api.verifyTOTP({ body: { code: read.code }, headers });
+        } else {
+          await auth.api.verifyBackupCode({
+            body: { code: read.code, disableSession: true },
+            headers,
+          });
+        }
+        return 'ok';
+      } catch (err) {
+        if (isRefusal(err)) return 'wrong_code';
+        throw err;
       }
     },
   };

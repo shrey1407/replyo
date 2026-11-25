@@ -17,6 +17,7 @@ import { schema, withTenant } from '@replyo/db';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { member } from '../access.js';
+import { Confirm, type ConfirmInput } from '../confirm.js';
 import type { DashboardContext, RouteSpec } from '../context.js';
 import { HttpError, queryString } from '../http.js';
 import { Email, idParam, readBody } from '../input.js';
@@ -25,6 +26,25 @@ import { Email, idParam, readBody } from '../input.js';
 export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
   const { db, access } = ctx;
   const links = dashboardLinks(ctx.config.DASHBOARD_URL);
+
+  /**
+   * Making someone an owner gives them everything, for good: "confirm it's you" first (D-107),
+   * so a stolen session can't quietly add its own owner and keep access after it is found.
+   */
+  const confirmOwnerGrant = async (
+    req: Parameters<RouteSpec['handler']>[0],
+    user: Parameters<DashboardContext['confirm']>[1],
+    confirm: ConfirmInput | undefined,
+  ) => {
+    if (!confirm) {
+      throw new HttpError(
+        400,
+        'confirm_needed',
+        "Making someone an owner needs your password: confirm it's you.",
+      );
+    }
+    await ctx.confirm(req, user, confirm);
+  };
 
   return [
     {
@@ -57,10 +77,14 @@ export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
       limit: { bucket: 'invite-send', by: 'user', rule: { max: 30, windowSeconds: 3_600 } },
       async handler(req, res) {
         const { tenantId, role: actorRole, user } = member(res);
-        const input = readBody(req, z.object({ email: Email, role: z.enum(ROLES) }).strict());
+        const input = readBody(
+          req,
+          z.object({ email: Email, role: z.enum(ROLES), confirm: Confirm.optional() }).strict(),
+        );
         if (input.role === 'owner' && actorRole !== 'owner') {
           throw new HttpError(403, 'forbidden', 'Only an owner can invite owners.');
         }
+        if (input.role === 'owner') await confirmOwnerGrant(req, user, input.confirm);
         const { invitation, token, replaced } = await createInvitation(db, {
           tenantId,
           email: input.email,
@@ -149,7 +173,16 @@ export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
       async handler(req, res) {
         const { tenantId, role: actorRole, user } = member(res);
         const userId = idParam(req, 'userId', 'That person');
-        const { role } = readBody(req, z.object({ role: z.enum(ROLES) }).strict());
+        const { role, confirm } = readBody(
+          req,
+          z.object({ role: z.enum(ROLES), confirm: Confirm.optional() }).strict(),
+        );
+        if (role === 'owner') {
+          if (actorRole !== 'owner') {
+            throw new HttpError(403, 'forbidden', 'Only an owner can make someone an owner.');
+          }
+          await confirmOwnerGrant(req, user, confirm);
+        }
         const change = await changeRole(db, tenantId, { userId, role, actorRole });
         await recordAudit(db, {
           tenantId,

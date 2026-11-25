@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
-import { post } from '../api';
+import { ApiError, post } from '../api';
 import { useMe, useResetSession } from '../session';
 import type { Me, Role } from '../types';
 import { ErrorNotice, Field, Loading } from '../ui';
@@ -30,14 +30,31 @@ export function SignIn() {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [secondStep, setSecondStep] = useState(false);
   const signIn = useMutation({
-    mutationFn: () => post<Me>('/api/session/sign-in', { email, password }),
-    onSuccess: (signedIn) => {
-      reset(signedIn);
+    mutationFn: () => post<Me | { secondStep: true }>('/api/session/sign-in', { email, password }),
+    onSuccess: (result) => {
+      // Two-step sign-in is on (D-107): the password was right, a code comes next.
+      if ('secondStep' in result) {
+        setSecondStep(true);
+        return;
+      }
+      reset(result);
       void navigate('/');
     },
   });
   if (me) return <Navigate to="/" replace />;
+  if (secondStep) {
+    return (
+      <SecondStep
+        onRestart={() => {
+          setSecondStep(false);
+          setPassword('');
+          signIn.reset();
+        }}
+      />
+    );
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault();
     signIn.mutate();
@@ -75,6 +92,89 @@ export function SignIn() {
         New to Replyo? <Link to="/sign-up">Create an account</Link>. Joining your team's account?
         Ask its owner to invite you. Just signed up? Confirm your email first: we've sent you a
         link.
+      </p>
+    </AuthCard>
+  );
+}
+
+/** Sign-in's second step: the app's code, or a backup code. Ten minutes after the password. */
+function SecondStep(props: { onRestart: () => void }) {
+  const reset = useResetSession();
+  const navigate = useNavigate();
+  const [code, setCode] = useState('');
+  const [backup, setBackup] = useState(false);
+  const finish = useMutation({
+    mutationFn: () => post<Me>('/api/session/sign-in/code', { code }),
+    onSuccess: (signedIn) => {
+      reset(signedIn);
+      void navigate('/');
+    },
+  });
+  const expired = finish.error instanceof ApiError && finish.error.code === 'second_step_expired';
+  return (
+    <AuthCard title="Two-step sign-in">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          finish.mutate();
+        }}
+      >
+        <ErrorNotice error={finish.error} />
+        {backup ? (
+          <Field label="Backup code" hint="One of the ten codes you saved. Each one works once.">
+            <input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              required
+              maxLength={32}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          </Field>
+        ) : (
+          <Field
+            label="Code from your authenticator app"
+            hint="Six digits; they change every 30 seconds."
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              required
+              maxLength={7}
+              autoFocus
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          </Field>
+        )}
+        <div className="row">
+          {expired ? (
+            <button type="button" onClick={props.onRestart}>
+              Sign in again
+            </button>
+          ) : (
+            <button type="submit" disabled={finish.isPending}>
+              {finish.isPending ? 'Checking…' : 'Sign in'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setBackup(!backup);
+              setCode('');
+              finish.reset();
+            }}
+          >
+            {backup ? 'Use the app instead' : 'Use a backup code'}
+          </button>
+        </div>
+      </form>
+      <p className="muted small">
+        Lost your phone and your backup codes? Ask the person who runs your Replyo to turn two-step
+        sign-in off for you, after checking it's really you.
       </p>
     </AuthCard>
   );

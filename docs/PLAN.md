@@ -826,6 +826,12 @@ rupees spent per day — per bot and per channel.
   hour; start an account of your own (three at most) and follow a getting-started checklist to
   a live bot (D-106). Playwright: a stranger goes from sign-up to a bot chatting on its link
   page.
+- **Step 1b — two-step sign-in and "confirm it's you": built 25 Nov 2026.** An authenticator
+  app's code after the password (QR set-up, ten one-time backup codes, an email when it's
+  turned on or off), a reminder for owners until it's on, and the password plus a code again
+  before turning it off, making new backup codes or making someone an owner (D-107). Every
+  dashboard API answer is now `no-store`. Playwright: an owner turns it on, signs in with a
+  code and with a backup code, invites a second owner, and turns it off.
 
 **We build**
 - Open sign-up, email verification, 2FA for owners and admins, an onboarding checklist (create

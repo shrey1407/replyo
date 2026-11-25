@@ -7,6 +7,7 @@ import type { Logger } from '@replyo/observability';
 import type { Request, Response } from 'express';
 import type pg from 'pg';
 import type { Access, Permission } from './access.js';
+import type { ConfirmItsYou } from './confirm.js';
 import type { Limit } from './rate-limit.js';
 
 /** Hints for the browser (D-020): "this changed, fetch it again". IDs only, never content. */
@@ -38,6 +39,8 @@ export interface DashboardContext {
   fetcher: SafeFetcher;
   /** Open sign-up's bot check, asked for only after several sign-ups from one address. */
   botCheck: { siteKey: string; verify(token: string): Promise<boolean> };
+  /** "Confirm it's you" before a dangerous action: the password, and a code with two-step on. */
+  confirm: ConfirmItsYou;
   logger: Logger;
 }
 

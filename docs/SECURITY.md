@@ -159,7 +159,10 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 - [ ] Server-side, revocable sessions: 24 h idle timeout, 14 days maximum
 - [ ] Removing a member revokes their sessions and sockets at once
 - [ ] Re-authentication for dangerous actions (delete business, export all data, transfer ownership)
-- [ ] 2FA (TOTP) required for owners and admins (Phase 6)
+      — Phase 6 step 1b: "confirm it's you" guards making someone an owner and two-step changes;
+      deleting the account, exporting everything and changing the plan come in steps 1c and 2
+- [x] Two-step sign-in (TOTP, with one-time backup codes) for anyone; owners are reminded until
+      it's on. Not required: D-107 says why
 
 **Database** (ticked = done in Phase 0)
 - [x] RLS enabled **and forced** on every tenant table; schema test in CI (proven by adding an
@@ -248,7 +251,7 @@ set), **Review** (checklist review), **Drill** (practised procedure).
 | Order API secrets (one per business) | Signing Replyo's calls to a business's own order API (D-048) | Database, envelope-encrypted; shown to the owner once | On suspicion or on a schedule |
 | Dev bot tokens | Local testing from your phone | `.env` only, never committed. Only the one-off migrate container reads them; the worker uses the encrypted copy in the database | Any time, in @BotFather |
 | LLM API key | AI calls | `.env` → Secrets Manager | Every 90 days |
-| Auth secret | Session signing | `.env` → Secrets Manager | Yearly (logs everyone out) |
+| Auth secret | Session signing; the key that encrypts two-step secrets and backup codes (D-107) | `.env` → Secrets Manager | Yearly (logs everyone out, and two-step sign-in must be set up again) |
 | Token master keys (`ENCRYPTION_KEYS`) | Encrypting the data keys that encrypt tenant tokens (D-044) | `.env` locally → AWS KMS (Phase 7) | Add a new version, re-encrypt tokens, then retire the old key |
 | Identity-hash pepper (`IDENTITY_HASH_PEPPER`) | Keyed hashes of customer identities (Telegram user IDs, phone numbers) for opt-outs and erasure records | `.env` → Secrets Manager, versioned | Only with a planned re-hash (would break opt-out matching) |
 | Database passwords | DB access | Secrets Manager (managed rotation) | Automatic |
@@ -458,6 +461,8 @@ the §5 checklist now has behind it.
 | T-105 | Leads (personal data given for one stated purpose) seen or exported by everyone on the team | Owners and admins only (`leads:read`); the CSV is a download with `no-store`, and cells that would run as spreadsheet formulas are defused (T-86) | 5 | `dashboard/inbox.int.test.ts` |
 | T-106 | A customer's file used against the team: an HTML page or SVG that runs script in the dashboard, a huge file, or our WhatsApp token sent to some other host | Only JPEG, PNG, WebP and GIF whose bytes match are shown as pictures; everything else is an attachment with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; 20 MB at most, counted while reading; file names reduced to letters, digits and a few marks; WhatsApp downloads only from Meta's file host; nothing is stored | 5 | core `media.int.test.ts`, `dashboard/inbox.int.test.ts` |
 | T-107 | Open sign-up abused: learning who has an account, mass sign-ups, unconfirmed addresses used to spam | One `202` for new and taken addresses (the owner of a taken one is emailed instead); no sign-in until the address is confirmed; Cloudflare Turnstile from an address's fourth sign-up in an hour, 20 an hour at most; 3 accounts of their own per person; Better Auth's log lines have addresses masked | 6 | `dashboard/sign-up.int.test.ts`, `auth.int.test.ts` |
+| T-108 | A leaked password signs someone in; private answers (backup codes, a two-step secret, customers' chats) kept in a browser's cache or a proxy | Optional two-step sign-in: the right password makes no session until an app's code or a backup code; five codes per sign-in, ten wrong in a row lock it for 15 minutes; both secrets encrypted in the database; an email whenever it is turned on or off; every dashboard API answer is `Cache-Control: no-store` | 6 | `auth.int.test.ts`, `dashboard/two-step.int.test.ts` |
+| T-109 | A stolen session cookie used to dig in: make the thief an owner, turn two-step sign-in off, make new backup codes; or guess codes freely while signed in | "Confirm it's you" on each of these: the password again, plus a code when two-step sign-in is on; wrong passwords count toward the sign-in lock-out; ten codes an hour per person; turning two-step sign-in on or off replaces the session | 6 | `dashboard/two-step.int.test.ts` |
 
 **The §5 checklist, as of Phase 4** (the boxes above are left for the merge; this is what now
 has code and tests behind it):

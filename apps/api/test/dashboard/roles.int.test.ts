@@ -133,8 +133,13 @@ describe('the team', () => {
   it('does not let an admin replace or cancel an owner invitation', async () => {
     const address = `future-owner-${h.unique()}@example.com`;
     expect(
-      (await members.owner.client.post('/api/team/invitations', { email: address, role: 'owner' }))
-        .status,
+      (
+        await members.owner.client.post('/api/team/invitations', {
+          email: address,
+          role: 'owner',
+          confirm: { password: members.owner.password },
+        })
+      ).status,
     ).toBe(201);
     const replace = await members.admin.client.post('/api/team/invitations', {
       email: address,

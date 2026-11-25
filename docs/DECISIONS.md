@@ -107,6 +107,7 @@
 | [D-104](#d-104--who-may-be-written-to-is-decided-in-code-before-anything-is-queued) | Who may be written to is decided in code, before anything is queued | 5 |
 | [D-105](#d-105--customers-photos-and-files-stay-with-the-app-until-someone-opens-them) | Customers' photos and files stay with the app until opened | 5 |
 | [D-106](#d-106--open-sign-up-confirm-the-email-first-never-say-who-has-an-account) | Open sign-up: confirm the email first, never say who has an account | 6 |
+| [D-107](#d-107--two-step-sign-in-is-optional-and-nudged-dangerous-actions-ask-again) | Two-step sign-in is optional and nudged; dangerous actions ask again | 6 |
 
 ---
 
@@ -2154,3 +2155,38 @@ D-030.*
   "send it again" button and the sign-in hint cover it.
 - **Say it like this:** "Sign-up never reveals whether an address exists, verifies email before
   the first session, and only challenges traffic that looks automated."
+
+### D-107 · Two-step sign-in is optional and nudged; dangerous actions ask again
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 1b.*
+
+- **Problem:** A password alone is one leak away from someone else's account. And a session
+  cookie, once stolen, could do anything its owner can, including the things that can't be
+  undone or that keep the thief inside: making themselves an owner, turning protections off.
+- **Options:** for the second step, (a) codes by email or text message, (b) an authenticator
+  app (TOTP, RFC 6238) with backup codes, (c) passkeys; required for (d) everyone, (e) owners
+  and admins, or (f) nobody, with a nudge. For dangerous actions, (g) nothing more than the
+  session, (h) a "sudo" window after one confirmation, or (i) confirming on each action.
+- **Decision:** (b), (f) and (i). Better Auth's two-factor plugin, behind our own routes like
+  the rest of sign-in (D-071), on a global `auth_two_factors` table (migration 0020): the app's
+  secret and ten backup codes, both encrypted with a key from `AUTH_SECRET`. It is on only
+  after the first code from the app checks out. With it on, the right password gets
+  `{ secondStep: true }` and a signed, 10-minute cookie, but no session; the code (or a backup
+  code, used up) makes the session. Five wrong codes end that sign-in; ten in a row lock the
+  second step for 15 minutes. No codes by email or text, no "trust this device". Owners see a
+  reminder until it's on. "Confirm it's you" — the password again, plus a code when two-step
+  sign-in is on — guards turning it off, new backup codes and making someone an owner now, and
+  deleting the account, exporting everything and changing the plan in the next steps. A wrong
+  password there counts toward the same lock-out as sign-in, and codes are limited to ten an
+  hour per person. Turning it on or off replaces this browser's session; other sessions stay.
+- **Why:** an app's code can't be read by whoever has the inbox, and passkeys are more than a
+  demo needs. Required two-step sign-in would put a wall in front of a first-time visitor; a
+  nudge gets owners there without one. Asking on each dangerous action leaves no window for a
+  thief, and these actions are rare enough that typing the password again costs little.
+- **Trade-off:** someone who loses their phone and their backup codes can't sign in until an
+  operator turns it off for them (a logged command, step 1c). Rotating `AUTH_SECRET` makes
+  every app's secret unreadable, so a rotation needs two-step sign-in set up again. A code can
+  be used twice inside its 90 seconds: the password is always asked first, so that alone
+  helps no one.
+- **Say it like this:** "Two-step sign-in is TOTP with one-time backup codes, nothing by email
+  or SMS; the password step never creates a session, and anything that grants ownership or
+  removes a protection re-checks the password and the second factor on the spot."
