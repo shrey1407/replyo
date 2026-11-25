@@ -24,7 +24,7 @@ docker compose up --build
 ```
 
 That's it: no keys and no `.env` file needed. It builds the images, creates the database
-roles, applies migrations, seeds two demo businesses and starts everything:
+roles, applies migrations, seeds three demo businesses and starts everything:
 
 | Service       | URL                          | What it is                                                |
 | ------------- | ---------------------------- | --------------------------------------------------------- |
@@ -204,8 +204,8 @@ password?" sends a reset link to Mailpit too.
 - To invite more people, use the Team page (owners and admins), or the command line:
   `pnpm replyo invite --email them@example.com --account <account id> --role admin`.
 - To manage the demo bots in the dashboard, invite yourself into a demo account: Demo Store is
-  `0193a8b0-0000-7000-8000-000000000001`, Demo Clinic `0193a8b0-0000-7000-8000-000000000002`
-  (`--account <id> --role owner`).
+  `0193a8b0-0000-7000-8000-000000000001`, Demo Clinic `0193a8b0-0000-7000-8000-000000000002`,
+  Demo Academy `0193a8b0-0000-7000-8000-000000000003` (`--account <id> --role owner`).
 - An invitation link works once, for 7 days, and only for the address it was sent to.
 - `pnpm replyo accounts --email you@example.com` lists the accounts someone is in.
 - After pulling new code, rebuild first: `docker compose build migrate api dashboard`.
@@ -243,7 +243,7 @@ The first run needs a browser for Playwright: `pnpm --filter @replyo/dashboard e
 
 ## Measure the answers
 
-`pnpm eval` asks the two demo bots 163 golden questions — in English, Hinglish and Hindi,
+`pnpm eval` asks Demo Store and Demo Clinic 163 golden questions — in English, Hinglish and Hindi,
 including prompt-injection attempts, health questions and things the content doesn't cover —
 and reports pass rates by category, language and bot. It needs `docker compose up -d postgres`
 and uses the test database. With the mock AI it mostly checks search; with a real key
@@ -341,6 +341,11 @@ http://localhost:3000/c/demo-store (a QR code beside it on a computer, full scre
 [examples/shop](examples/shop/README.md) is a small Next.js shop built on the kit: the bubble on
 every page, an inline panel on /help, and a pretend login whose server signs the customer, so
 their chat follows them to any device.
+
+It also shows orders without a phone step. Log in as Asha Verma and ask the bubble "where is my
+order?": the shop vouches for her phone and email, so the bot answers with her orders (#1042 and
+#1044, in the demo data). Logged out, the same question gets "please log in, or continue on
+WhatsApp", never someone's order.
 
 ## Skills: tools, orders and leads
 
@@ -445,8 +450,13 @@ pnpm replyo handoffs demo-store
 ```
 
 ```bash
-pnpm replyo leads:export my-lead-bot > leads.csv
+pnpm replyo leads:export demo-academy > leads.csv
 ```
+
+**Try a lead from a link page.** Demo Academy is a lead-capture bot. Open
+http://localhost:3000/c/demo-academy, say you're interested in the free demo class, and answer
+with a name and a 10-digit mobile number. `pnpm replyo leads demo-academy` shows the lead, and
+within a minute its email to owner@demoacademy.example is in Mailpit.
 
 The team inbox and the leads list on screen come with the dashboard, after Phase 4.
 

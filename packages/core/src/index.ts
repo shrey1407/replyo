@@ -337,7 +337,13 @@ export {
 } from './skills/toolbox.js';
 export { BUILT_IN_TOOLS } from './skills/tools/index.js';
 export { ANSWER_BUDGET_MS, TOOL_ROUNDS } from './ai/answer.js';
-export { DEMO_HOURS, DEMO_PRODUCTS_CSV, seedDemoSkills } from './skills/demo.js';
+export {
+  DEMO_ALERT_EMAIL,
+  DEMO_HOURS,
+  DEMO_ORDERS_CSV,
+  DEMO_PRODUCTS_CSV,
+  seedDemoSkills,
+} from './skills/demo.js';
 export { isCallablePhone, normalizeEmail, normalizePhone } from './skills/contact-details.js';
 export {
   CsvError,

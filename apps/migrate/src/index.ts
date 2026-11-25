@@ -165,8 +165,9 @@ async function runSeed(): Promise<void> {
       logger.info({ sources: content.length, queued }, 'demo content added');
     }
     await seedFakeWhatsApp(db);
-    // What the demo bots' skills need: opening hours (Phase 5).
-    const skills = await seedDemoSkills(db);
+    // What the demo bots' skills need (Phase 5): opening hours, Demo Store's catalog and the
+    // example shop's orders, and where Demo Academy's leads are emailed.
+    const skills = await seedDemoSkills(db, { pepper: config.IDENTITY_HASH_PEPPER });
     if (skills.length > 0) logger.info({ bots: skills }, 'demo skills set up');
 
     const real = config.DEV_TELEGRAM_BOT_TOKENS;

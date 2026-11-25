@@ -2,9 +2,9 @@ import { DEMO_BOTS, type Db } from '@replyo/db';
 import { addFaqs, addTextSource, listSources, type Source } from './sources.js';
 
 /**
- * Content for the two demo bots, so a fresh `docker compose up` has bots that answer from
- * real-looking content, and the eval set (eval/) has something to test against. Everything is
- * made up: names, numbers, addresses and links.
+ * Content for the demo bots, so a fresh `docker compose up` has bots that answer from
+ * real-looking content, and the eval set (eval/) has something to test against (the store and
+ * the clinic). Everything is made up: names, numbers, addresses and links.
  */
 
 export interface DemoContent {
@@ -211,7 +211,41 @@ Bring your previous prescriptions and test reports, and a list of the medicines 
   ],
 };
 
-export const DEMO_CONTENT = { store, clinic } as const;
+const academy: DemoContent = {
+  texts: [
+    {
+      title: 'About Demo Academy',
+      text: `# About us
+Demo Academy teaches spoken English to adults and college students in Koramangala, Bengaluru, and online. Batches are small: at most 12 people.
+
+# Courses
+Spoken English Basics (8 weeks, Rs 6,000) is for people who understand English but hesitate to speak. Fluency Plus (12 weeks, Rs 9,500) is for confident speakers who want to sound natural at work. Interview Ready (4 weeks, Rs 4,000) prepares you for job interviews in English.
+
+# Batches
+Weekday evening batches meet on Monday, Wednesday and Friday, 7 to 8:30 pm. Weekend batches meet on Saturday and Sunday, 10 am to 12:30 pm. Every course runs in class and online.
+
+# Free demo class
+A free demo class runs every Saturday at 11 am, in class and online. Say you're interested in the chat, and the team will call you to book a seat.`,
+    },
+  ],
+  faqs: [
+    {
+      question: 'Can I pay in instalments?',
+      answer:
+        'Yes: Fluency Plus can be paid in two parts, half at the start and half after 6 weeks.',
+    },
+    {
+      question: 'Do you give a certificate?',
+      answer: 'Yes, a Demo Academy certificate when you finish a course with 80% attendance.',
+    },
+    {
+      question: 'What if I miss a class?',
+      answer: 'Join the same lesson in another batch that week, or watch its recording online.',
+    },
+  ],
+};
+
+export const DEMO_CONTENT = { store, clinic, academy } as const;
 export type DemoBot = keyof typeof DEMO_CONTENT;
 
 /** Adds one demo bot's content to a bot. Returns the new sources, to be read by the worker. */
@@ -235,6 +269,7 @@ export async function seedDemoContent(db: Db): Promise<Source[]> {
   for (const [which, bot] of [
     ['store', DEMO_BOTS[0]],
     ['clinic', DEMO_BOTS[1]],
+    ['academy', DEMO_BOTS[2]],
   ] as const) {
     if ((await listSources(db, bot.tenantId, bot.id)).length > 0) continue;
     created.push(...(await addDemoContent(db, { tenantId: bot.tenantId, botId: bot.id }, which)));
