@@ -766,14 +766,20 @@ without consent · Playwright: customer asks → handoff → agent replies → r
 - [ ] On Telegram: "where's my order?" → one tap to share the phone → the right order status.
       *(Built, and proven on the fake Telegram. To tick: on your phone, after importing an order
       CSV with your number — README, "Orders".)*
-- [ ] In the example shop (the kit, logged in): order status with no phone step. *(The order
-      tools match the identity the web writes — tested with a verified email; needs track A's
-      example shop.)*
+- [x] In the example shop (the kit, logged in): order status with no phone step. *(Playwright: a
+      customer logged in on the example shop asks the bubble "where is my order?" and sees
+      their orders' status, matched by the phone and the email the shop's token vouched for; an
+      anonymous visitor is asked to log in, and sees no order. An integration test runs it
+      through the worker's queues, with someone else's order "not found". Locally: README, "The
+      example shop".)*
 - [ ] An agent can run a full day of support from the inbox. *(After Phase 4: the engine records
       handoffs, summaries and waits; the inbox comes with the dashboard.)*
-- [ ] A lead-capture bot on a link page saves a lead, and the owner gets the email. *(The engine
-      saves leads with consent and emails the owner, tested on Telegram and WhatsApp; needs
-      track A's link page.)*
+- [x] A lead-capture bot on a link page saves a lead, and the owner gets the email.
+      *(Playwright: on a lead-capture bot's link page, the consent line under the ask, then the
+      details → the lead saved in the database and the owner's email sent by the worker's
+      housekeeping job. An integration test runs it through the worker's queues: nothing is
+      kept before the person answers the line, and after a "no" a number is never saved.
+      Locally: `/c/demo-academy`, README "Handoffs and leads".)*
 - [x] A sample plugin adds a tool without touching the core; a sample store with its own API
       answers "where's my order?" end to end. *(Tests: `plugins/delivery-pincode` on the fake
       Telegram; the sample store in `apps/mock-channels`, signed requests and all.)*
