@@ -385,12 +385,12 @@ export async function runSkillsHousekeeping(
   const { limit = 50, waitMinutes = HANDOFF_ALERT_MINUTES, onlyTenants } = options;
   const now = options.now?.() ?? new Date();
   const { rows } = await deps.pool.query<{ kind: string; tenant_id: string; id: string }>(
-    'SELECT kind, tenant_id, id FROM skills_work($1, make_interval(mins => $2))',
-    [limit, waitMinutes],
+    // Some accounts only (tests, or a scoped run): filtered before the limit (migration 0019).
+    'SELECT kind, tenant_id, id FROM skills_work($1, make_interval(mins => $2), $3::uuid[])',
+    [limit, waitMinutes, onlyTenants ? [...onlyTenants] : null],
   );
   const done = { summarized: 0, alerted: 0, emailed: 0 };
   for (const row of rows) {
-    if (onlyTenants && !onlyTenants.includes(row.tenant_id)) continue;
     try {
       if (row.kind === 'summarize' && (await summarize(deps, row.tenant_id, row.id))) {
         done.summarized += 1;
