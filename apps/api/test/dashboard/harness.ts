@@ -118,7 +118,9 @@ export interface TestMember {
 
 export type DashboardHarness = Awaited<ReturnType<typeof startDashboard>>;
 
-export async function startDashboard(options: { fetcher?: SafeFetcher } = {}) {
+export async function startDashboard(
+  options: { fetcher?: SafeFetcher; verifyBotCheck?: (token: string) => Promise<boolean> } = {},
+) {
   const telegram: FakeTelegramServer = await startFakeTelegram();
   const pool = createPool(testUrls.app, {
     applicationName: 'test-dashboard',
@@ -165,6 +167,8 @@ export async function startDashboard(options: { fetcher?: SafeFetcher } = {}) {
     mailer,
     socketRecheckMs: 300,
     ...(options.fetcher ? { fetcher: options.fetcher } : {}),
+    // Sign-up's bot check: "pass" passes (Cloudflare's test keys would pass everything).
+    verifyBotCheck: options.verifyBotCheck ?? ((token) => Promise.resolve(token === 'pass')),
   });
   const app = createApp({ logger, readinessChecks: [], routers: [dashboard.router] });
   const server = await new Promise<Server>((resolve) => {

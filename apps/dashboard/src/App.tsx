@@ -14,6 +14,7 @@ import { Conversations } from './pages/conversations';
 import { Inbox, Leads } from './pages/inbox';
 import { Layout, NotFound } from './pages/layout';
 import { PrivacyPage } from './pages/privacy';
+import { SignUp, VerifyEmail } from './pages/sign-up';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,6 +29,8 @@ const queryClient = new QueryClient({
 
 const router = createBrowserRouter([
   { path: '/sign-in', element: <SignIn /> },
+  { path: '/sign-up', element: <SignUp /> },
+  { path: '/verify-email', element: <VerifyEmail /> },
   { path: '/forgot-password', element: <ForgotPassword /> },
   { path: '/reset-password', element: <ResetPassword /> },
   { path: '/invite', element: <Invite /> },

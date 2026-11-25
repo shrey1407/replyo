@@ -118,10 +118,50 @@ export function passwordResetEmail(input: { to: string; name: string; link: stri
 }
 
 /** Links carry their secret after `#`: browsers never send it to a server or a Referer. */
+/** Confirms a new address from open sign-up (Phase 6): the link works for a day. */
+export function verifyEmailMessage(input: { to: string; name: string; link: string }): MailMessage {
+  const lines = [
+    `Hi ${input.name}, welcome to Replyo. Confirm this is your email address to finish signing up.`,
+    'The link works for 24 hours.',
+    "If you didn't sign up, ignore this email: no account is made without this step.",
+  ];
+  return {
+    to: input.to,
+    subject: 'Confirm your email for Replyo',
+    text: [...lines.slice(0, 1), '', input.link, '', ...lines.slice(1)].join('\n'),
+    html: layout(lines, { label: 'Confirm my email', url: input.link }),
+  };
+}
+
+/**
+ * Someone signed up with an address that already has an account. The form answers the same
+ * either way (no account discovery), so the address's owner hears about it here instead.
+ */
+export function existingAccountMessage(input: {
+  to: string;
+  name: string;
+  signInLink: string;
+}): MailMessage {
+  const lines = [
+    `Hi ${input.name}, someone tried to sign up for Replyo with this email address, which already has an account.`,
+    'If it was you, sign in instead (or use "Forgot your password?" on that page).',
+    "If it wasn't you, you can ignore this email: nothing changed.",
+  ];
+  return {
+    to: input.to,
+    subject: 'You already have a Replyo account',
+    text: [...lines.slice(0, 1), '', input.signInLink, '', ...lines.slice(1)].join('\n'),
+    html: layout(lines, { label: 'Sign in', url: input.signInLink }),
+  };
+}
+
 export const dashboardLinks = (dashboardUrl: string) => {
   const base = dashboardUrl.replace(/\/+$/, '');
   return {
     invitation: (token: string) => `${base}/invite#token=${token}`,
     passwordReset: (token: string) => `${base}/reset-password#token=${token}`,
+    // After the #, so the token never reaches a server log or a Referer (like the others).
+    verifyEmail: (token: string) => `${base}/verify-email#token=${token}`,
+    signIn: () => `${base}/sign-in`,
   };
 };

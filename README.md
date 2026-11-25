@@ -202,8 +202,10 @@ Photos customers send show in the chat; other files download. "Notify me" turns 
 browser notification when someone new is waiting. **Leads** lists the
 details people gave a lead-capture bot, with a CSV download (owners and admins).
 
-**Sign in locally.** Accounts are by invitation, so first invite yourself as the owner of a new
-account. With the stack up (`docker compose up -d --wait`):
+**Sign up locally.** Open http://localhost:5173, choose "Create an account", and confirm your
+email with the link Mailpit shows at http://localhost:8025; then start your account and follow
+the checklist. Or invite yourself as the owner of a new account. With the stack up
+(`docker compose up -d --wait`):
 
 ```bash
 pnpm replyo invite --email you@example.com --new-account "My Shop"

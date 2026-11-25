@@ -6,6 +6,7 @@ import { channelName, TEMPLATES, templateLabel } from '../format';
 import { useCan } from '../session';
 import type { Bot, BotSummary, Template } from '../types';
 import { Badge, BotAvatar, Empty, ErrorNotice, Field, Loading } from '../ui';
+import { OnboardingChecklist } from './sign-up';
 
 export const STATUS_TONE = { live: 'ok', draft: 'warn', paused: '' } as const;
 export const STATUS_LABEL = { live: 'Live', draft: 'Draft', paused: 'Paused' } as const;
@@ -31,6 +32,7 @@ export function Bots() {
           </Link>
         ) : null}
       </div>
+      {can('bots:write') ? <OnboardingChecklist /> : null}
       <ErrorNotice error={error} />
       {isPending ? <Loading what="your bots" /> : null}
       {data && data.bots.length === 0 ? (

@@ -5,8 +5,10 @@ import {
   createSafeFetcher,
   createSmtpMailer,
   dashboardLinks,
+  existingAccountMessage,
   FILE_LIMITS,
   passwordResetEmail,
+  verifyEmailMessage,
   type Mailer,
   type SafeFetcher,
 } from '@replyo/core';
@@ -28,6 +30,7 @@ import { conversationRoutes } from './routes/conversations.js';
 import { privacyRoutes } from './routes/privacy.js';
 import { sessionRoutes, type SignInLimiter } from './routes/session.js';
 import { teamRoutes } from './routes/team.js';
+import { createTurnstileVerifier } from '../chat/turnstile.js';
 import { inboxRoutes } from './routes/inbox.js';
 import { webRoutes } from './routes/web.js';
 
@@ -51,6 +54,8 @@ export interface DashboardDependencies {
   socketRecheckMs?: number;
   /** Defaults to the SSRF-safe fetcher. Tests let a local page through. */
   fetcher?: SafeFetcher;
+  /** Sign-up's bot check (Cloudflare Turnstile). Tests pass their own. */
+  verifyBotCheck?: (token: string) => Promise<boolean>;
 }
 
 export interface Dashboard {
@@ -63,6 +68,8 @@ export interface Dashboard {
 }
 
 const PER_USER = { max: 600, windowSeconds: 60 };
+/** Sign-ups from one address in an hour before the bot check switches on (D-106). */
+const SIGN_UPS_BEFORE_CHECK = 3;
 
 export function createDashboard(deps: DashboardDependencies): Dashboard {
   const config = deps.config ?? loadOrExit(() => loadDashboardConfig());
@@ -97,6 +104,23 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     },
     // Every session already ended; their live connections end too.
     onPasswordReset: (user) => live.events.disconnect({ user: user.id }),
+    // Open sign-up (Phase 6): the same "not awaited" rule, for the same reason.
+    sendVerificationEmail: ({ user, token }) => {
+      void mailer
+        .send(
+          verifyEmailMessage({ to: user.email, name: user.name, link: links.verifyEmail(token) }),
+        )
+        .catch((err: unknown) => logger.warn({ err }, 'verification email failed'));
+      return Promise.resolve();
+    },
+    sendExistingAccountNotice: ({ user }) => {
+      void mailer
+        .send(
+          existingAccountMessage({ to: user.email, name: user.name, signInLink: links.signIn() }),
+        )
+        .catch((err: unknown) => logger.warn({ err }, 'existing-account email failed'));
+      return Promise.resolve();
+    },
     logger,
   });
 
@@ -160,6 +184,11 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     },
     live: live.events,
     fetcher: deps.fetcher ?? createSafeFetcher(),
+    botCheck: {
+      siteKey: config.TURNSTILE_SITE_KEY,
+      verify:
+        deps.verifyBotCheck ?? createTurnstileVerifier({ secretKey: config.TURNSTILE_SECRET_KEY }),
+    },
     logger,
   };
 
@@ -181,6 +210,23 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     failed: (email, attempt) =>
       quietly(undefined, () => limiter.failedAttempt('sign-in', email, attempt))(),
     succeeded: (email) => quietly(undefined, () => limiter.clearFailures('sign-in', email))(),
+    signUpNeedsCheck: (ip) =>
+      quietly(
+        false,
+        async () =>
+          !(
+            await limiter.hit('sign-up-check', ip, {
+              max: SIGN_UPS_BEFORE_CHECK,
+              windowSeconds: 3_600,
+            })
+          ).ok,
+      )(),
+    allowResendVerification: (email) =>
+      quietly(
+        true,
+        async () =>
+          (await limiter.hit('verify-resend', email, { max: 3, windowSeconds: 3_600 })).ok,
+      )(),
     allowResetEmail: (email) =>
       quietly(
         true,

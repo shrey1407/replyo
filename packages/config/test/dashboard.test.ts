@@ -27,6 +27,9 @@ const production = {
   APP_BASE_URL: 'https://api.replyo.example',
   DASHBOARD_ORIGINS: 'https://app.replyo.example',
   DASHBOARD_URL: 'https://app.replyo.example',
+  // Sign-up's bot check (Phase 6): production refuses Cloudflare's public test keys.
+  TURNSTILE_SITE_KEY: ['0x4AAAAAAA', 'B'.repeat(12)].join(''),
+  TURNSTILE_SECRET_KEY: ['0x4AAAAAAA', 'C'.repeat(24)].join(''),
   AUTH_SECRET: 'a-real-secret-0123456789-0123456789-xyz',
   SMTP_URL: 'smtps://email-smtp.ap-south-1.amazonaws.com:465',
   IDENTITY_HASH_PEPPER: 'a-real-pepper-0123456789-0123456789-xyz',

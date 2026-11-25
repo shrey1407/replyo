@@ -11,6 +11,7 @@ import {
   handleIsLocked,
   listBotChannels,
   listBotSummaries,
+  onboardingSteps,
   recordAudit,
   TEMPLATE_PRESETS,
   updateBot,
@@ -59,6 +60,15 @@ export function botRoutes(ctx: DashboardContext): RouteSpec[] {
   };
 
   return [
+    {
+      // The getting-started checklist (Phase 6): read from what the account really has.
+      method: 'get',
+      path: '/api/onboarding',
+      access: 'bots:read',
+      async handler(_req, res) {
+        res.json(await onboardingSteps(db, member(res).tenantId));
+      },
+    },
     {
       method: 'get',
       path: '/api/bots',

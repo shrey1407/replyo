@@ -62,6 +62,24 @@ export async function inviteFirstOwner(email: string, accountName: string): Prom
   throw new Error('the invitation email never arrived');
 }
 
+/** The first link matching `pattern` in the newest email to `email` (Mailpit). */
+export async function linkFromEmail(email: string, pattern: RegExp): Promise<string> {
+  for (let i = 0; i < 40; i += 1) {
+    const found = (await fetch(
+      `${E2E.mailpit}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}`,
+    ).then((r) => r.json())) as { messages: { ID: string }[] };
+    for (const item of found.messages) {
+      const message = (await fetch(`${E2E.mailpit}/api/v1/message/${item.ID}`).then((r) =>
+        r.json(),
+      )) as { Text: string };
+      const link = pattern.exec(message.Text)?.[0];
+      if (link) return link;
+    }
+    await pause(250);
+  }
+  throw new Error(`no email with a link like ${String(pattern)} reached ${email}`);
+}
+
 interface SentMessage {
   params: {
     chat_id: number | string;

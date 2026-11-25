@@ -819,6 +819,14 @@ owners see how well their bots do and what they cost: how many questions were an
 a person, how fast people get answers, what people ask most, what the bots couldn't answer, and
 rupees spent per day — per bot and per channel.
 
+**Progress, in three steps (approved 25 Nov 2026)**
+- **Step 1a — open sign-up: built 25 Nov 2026.** Sign up with a name, email and password;
+  confirm the email by link before the first sign-in; one answer for new and taken addresses
+  (the owner of a taken one is emailed); a bot check from an address's fourth sign-up in an
+  hour; start an account of your own (three at most) and follow a getting-started checklist to
+  a live bot (D-106). Playwright: a stranger goes from sign-up to a bot chatting on its link
+  page.
+
 **We build**
 - Open sign-up, email verification, 2FA for owners and admins, an onboarding checklist (create
   a bot → add content → test → publish).

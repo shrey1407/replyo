@@ -12,6 +12,8 @@ import { createAuthService, PasswordRuleError, type AuthUser } from '../src/inde
 const pool = createPool(testUrls.app, { applicationName: 'test-auth', max: 2, onError: () => {} });
 const ORIGIN = 'http://localhost:3200';
 const resets: { user: AuthUser; token: string }[] = [];
+const verifications: { user: AuthUser; token: string }[] = [];
+const existingNotices: AuthUser[] = [];
 const silent = { error: () => {}, warn: () => {}, debug: () => {} };
 
 const auth = createAuthService({
@@ -22,6 +24,14 @@ const auth = createAuthService({
   secureCookies: false,
   sendPasswordReset: (reset) => {
     resets.push(reset);
+    return Promise.resolve();
+  },
+  sendVerificationEmail: (verification) => {
+    verifications.push(verification);
+    return Promise.resolve();
+  },
+  sendExistingAccountNotice: ({ user }) => {
+    existingNotices.push(user);
     return Promise.resolve();
   },
   logger: silent,
@@ -160,5 +170,62 @@ describe('password reset (EC-I09)', () => {
       "UPDATE auth_verifications SET expires_at = now() - interval '1 minute' WHERE expires_at > now()",
     );
     await expect(auth.resetPassword(reset.token, 'new password 5', browser())).resolves.toBe(false);
+  });
+});
+
+describe('open sign-up (Phase 6)', () => {
+  const freshEmail = () => `new-${randomBytes(5).toString('hex')}@example.com`;
+  const password = 'a-long-enough-password';
+
+  it('confirms the address by email before anyone can sign in with it', async () => {
+    const email = freshEmail();
+    await auth.signUp({ name: 'Nia', email, password, headers: browser() });
+    const sent = verifications.find((v) => v.user.email === email);
+    expect(sent?.token).toBeTruthy();
+    // Not yet: the same generic "no" as a wrong password.
+    expect(await auth.signIn({ email, password, headers: browser() })).toBeNull();
+    expect(await auth.verifyEmail(sent!.token, browser())).toBe(true);
+    const signedIn = await auth.signIn({ email, password, headers: browser() });
+    expect(signedIn?.user).toMatchObject({ email, name: 'Nia' });
+    // Confirming twice is harmless.
+    expect(await auth.verifyEmail(sent!.token, browser())).toBe(true);
+  });
+
+  it('answers a taken address exactly like a new one, and tells its owner instead', async () => {
+    const email = freshEmail();
+    await auth.signUp({ name: 'First', email, password, headers: browser() });
+    const before = verifications.length;
+    await expect(
+      auth.signUp({ name: 'Second', email, password: 'another-password-123', headers: browser() }),
+    ).resolves.toBeUndefined();
+    expect(verifications.length).toBe(before); // no second account, no second link
+    expect(existingNotices.map((u) => u.email)).toContain(email);
+    const { rows } = await pool.query(
+      'SELECT count(*)::int AS n FROM auth_users WHERE email = $1',
+      [email],
+    );
+    expect(rows[0]).toEqual({ n: 1 });
+  });
+
+  it('refuses a forged or bent link, and resends a link only to an unconfirmed address', async () => {
+    expect(await auth.verifyEmail('not-a-token', browser())).toBe(false);
+    const email = freshEmail();
+    await auth.signUp({ name: 'Ravi', email, password, headers: browser() });
+    const token = verifications.find((v) => v.user.email === email)!.token;
+    expect(await auth.verifyEmail(`${token.slice(0, -2)}xx`, browser())).toBe(false);
+
+    const before = verifications.length;
+    await auth.resendVerification(email, browser());
+    expect(verifications.length).toBe(before + 1);
+    await auth.verifyEmail(token, browser());
+    await auth.resendVerification(email, browser());
+    await auth.resendVerification('nobody-here@example.com', browser());
+    expect(verifications.length).toBe(before + 1);
+  });
+
+  it('refuses passwords outside the rules at sign-up too', async () => {
+    await expect(
+      auth.signUp({ name: 'X', email: freshEmail(), password: 'short', headers: browser() }),
+    ).rejects.toBeInstanceOf(PasswordRuleError);
   });
 });

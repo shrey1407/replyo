@@ -222,8 +222,10 @@ export {
   createMemoryMailer,
   createSmtpMailer,
   dashboardLinks,
+  existingAccountMessage,
   invitationEmail,
   passwordResetEmail,
+  verifyEmailMessage,
   type MailMessage,
   type Mailer,
 } from './mail.js';
@@ -479,3 +481,4 @@ export {
   type MediaErrorCode,
   type MediaFile,
 } from './inbox/media.js';
+export { onboardingSteps, type OnboardingSteps } from './dashboard/onboarding.js';

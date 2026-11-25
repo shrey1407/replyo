@@ -1,7 +1,15 @@
 import type { AuthSession, AuthUser } from '@replyo/auth';
-import { acceptInvitation, accountsOfUser, findInvitation, recordAudit } from '@replyo/core';
+import {
+  acceptInvitation,
+  accountsOfUser,
+  addMember,
+  createAccount,
+  findInvitation,
+  recordAudit,
+} from '@replyo/core';
+import { withTenant } from '@replyo/db';
 import { z } from 'zod';
-import { ROLE_PERMISSIONS, signedIn } from '../access.js';
+import { clientIp, ROLE_PERMISSIONS, signedIn } from '../access.js';
 import type { DashboardContext, RouteSpec } from '../context.js';
 import { HttpError, webHeaders } from '../http.js';
 import { Email, readBody } from '../input.js';
@@ -22,6 +30,20 @@ const lockedError = (seconds: number) =>
     seconds,
   );
 const Password = z.string().min(1).max(1_000);
+
+/** Open sign-up (Phase 6, D-106). The token is Cloudflare Turnstile's, when the check is on. */
+const SignUp = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    email: Email,
+    password: Password,
+    botCheck: z.string().min(1).max(2_048).optional(),
+  })
+  .strict();
+/** Confirmation links carry a signed token (a JWT): longer than the other links' tokens. */
+const VerifyToken = z.string().regex(/^[A-Za-z0-9_.-]{20,2000}$/, 'is not a valid link');
+/** How many accounts one person may start on their own (abuse; invitations don't count). */
+export const MAX_OWNED_ACCOUNTS = 3;
 
 export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): RouteSpec[] {
   const { auth, access, pool, db } = ctx;
@@ -78,6 +100,119 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
         await limiter.succeeded(email);
         for (const cookie of result.setCookies) res.append('set-cookie', cookie);
         res.json(await me(result.user, result.session));
+      },
+    },
+    {
+      method: 'post',
+      path: '/api/session/sign-up',
+      access: 'public',
+      body: 'json',
+      limit: { bucket: 'sign-up-ip', by: 'ip', rule: { max: 20, windowSeconds: 3_600 } },
+      async handler(req, res) {
+        const input = readBody(req, SignUp);
+        // Several sign-ups from one address this hour: show you're a person first (D-106).
+        if (await limiter.signUpNeedsCheck(clientIp(req, ctx.config.TRUSTED_PROXY_HOPS))) {
+          const siteKey = { siteKey: ctx.botCheck.siteKey };
+          if (!input.botCheck) {
+            throw new HttpError(
+              428,
+              'bot_check_required',
+              'Please show you are a person first.',
+              undefined,
+              siteKey,
+            );
+          }
+          if (!(await ctx.botCheck.verify(input.botCheck))) {
+            throw new HttpError(
+              403,
+              'bot_check_failed',
+              "That check didn't pass. Please try again.",
+              undefined,
+              siteKey,
+            );
+          }
+        }
+        await auth.signUp({
+          name: input.name,
+          email: input.email,
+          password: input.password,
+          headers: webHeaders(req),
+        });
+        // The same answer for a new address and a taken one: no account discovery.
+        res.status(202).json({ ok: true });
+      },
+    },
+    {
+      method: 'post',
+      path: '/api/session/verify-email',
+      access: 'public',
+      body: 'json',
+      limit: { bucket: 'verify-ip', by: 'ip', rule: { max: 30, windowSeconds: 3_600 } },
+      async handler(req, res) {
+        const { token } = readBody(req, z.object({ token: VerifyToken }).strict());
+        if (!(await auth.verifyEmail(token, webHeaders(req)))) {
+          throw new HttpError(
+            400,
+            'invalid_link',
+            'This link is not valid any more. Ask for a new one.',
+          );
+        }
+        res.json({ ok: true });
+      },
+    },
+    {
+      method: 'post',
+      path: '/api/session/resend-verification',
+      access: 'public',
+      body: 'json',
+      limit: { bucket: 'resend-ip', by: 'ip', rule: { max: 10, windowSeconds: 3_600 } },
+      async handler(req, res) {
+        const { email } = readBody(req, z.object({ email: Email }).strict());
+        if (await limiter.allowResendVerification(email)) {
+          await auth.resendVerification(email, webHeaders(req));
+        }
+        // Says nothing either way.
+        res.status(202).json({ ok: true });
+      },
+    },
+    {
+      method: 'post',
+      path: '/api/accounts',
+      access: 'session',
+      body: 'json',
+      limit: { bucket: 'new-account', by: 'user', rule: { max: 5, windowSeconds: 3_600 } },
+      async handler(req, res) {
+        const { user, session } = signedIn(res);
+        const input = readBody(
+          req,
+          z
+            .object({
+              name: z.string().trim().min(1).max(120),
+              timezone: z.string().trim().min(1).max(64).optional(),
+            })
+            .strict(),
+        );
+        const owned = (await accountsOfUser(pool, user.id)).filter((a) => a.role === 'owner');
+        if (owned.length >= MAX_OWNED_ACCOUNTS) {
+          throw new HttpError(
+            409,
+            'too_many_accounts',
+            `You can start up to ${MAX_OWNED_ACCOUNTS} accounts of your own.`,
+          );
+        }
+        const account = await createAccount(db, input);
+        await withTenant(db, account.id, (tx) => addMember(tx, account.id, user.id, 'owner'));
+        await recordAudit(db, {
+          tenantId: account.id,
+          actorUserId: user.id,
+          action: 'account.created',
+          targetType: 'account',
+          targetId: account.id,
+          details: {},
+        });
+        await access.setActiveAccount(session.id, account.id);
+        ctx.live.disconnect({ session: session.id });
+        res.status(201).json(await me(user, { ...session, activeTenantId: account.id }));
       },
     },
     {
@@ -305,6 +440,10 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
 
 /** Sign-in lockouts and reset-email limits, keyed by (a hash of) the email address. */
 export interface SignInLimiter {
+  /** Open sign-up: true once an address has signed up a few times this hour (the bot check). */
+  signUpNeedsCheck(ip: string): Promise<boolean>;
+  /** A new confirmation link: a few an hour per address. */
+  allowResendVerification(email: string): Promise<boolean>;
   /** Claims a password check before it happens (EC-I08); refused while the address is locked. */
   begin(email: string): Promise<{ allowed: boolean; retryAfter: number; attempt: number }>;
   failed(email: string, attempt: number): Promise<void>;

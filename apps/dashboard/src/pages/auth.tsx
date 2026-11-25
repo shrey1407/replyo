@@ -5,6 +5,7 @@ import { post } from '../api';
 import { useMe, useResetSession } from '../session';
 import type { Me, Role } from '../types';
 import { ErrorNotice, Field, Loading } from '../ui';
+import { StartAccount } from './sign-up';
 
 /** Reads a secret from the link's fragment (#token=…): never sent to any server or Referer. */
 function tokenFromHash(): string {
@@ -71,7 +72,9 @@ export function SignIn() {
         </div>
       </form>
       <p className="muted small">
-        Replyo accounts are by invitation. Ask the owner of your account to invite you.
+        New to Replyo? <Link to="/sign-up">Create an account</Link>. Joining your team's account?
+        Ask its owner to invite you. Just signed up? Confirm your email first: we've sent you a
+        link.
       </p>
     </AuthCard>
   );
@@ -309,7 +312,10 @@ export function ChooseAccount() {
         <h1>Choose an account</h1>
         <ErrorNotice error={choose.error} />
         {me.accounts.length === 0 ? (
-          <p>You are not in any account yet. Ask an owner to invite you.</p>
+          <>
+            <p>You are not in any account yet: start your own, or ask an owner to invite you.</p>
+            <StartAccount />
+          </>
         ) : (
           <ul className="list">
             {me.accounts.map((a) => (

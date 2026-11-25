@@ -8,6 +8,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Extra facts the server added (e.g. the bot check's site key). */
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = 'ApiError';
@@ -63,6 +65,7 @@ export async function api<T>(
       res.status,
       data.error ?? 'error',
       data.message ?? 'Something went wrong. Please try again.',
+      data,
     );
   }
   return data as T;

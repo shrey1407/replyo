@@ -36,6 +36,8 @@ export interface DashboardContext {
   live: LiveEvents;
   /** Fetches public pages only (SSRF-safe): the script tag's install check. */
   fetcher: SafeFetcher;
+  /** Open sign-up's bot check, asked for only after several sign-ups from one address. */
+  botCheck: { siteKey: string; verify(token: string): Promise<boolean> };
   logger: Logger;
 }
 

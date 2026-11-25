@@ -19,6 +19,7 @@ import { createMockChannelsApp } from '../../mock-channels/src/app.js';
 import { bootstrap, credentialsFromUrl, migrate } from '../../../packages/db/src/index.js';
 import { createLogger } from '../../../packages/observability/src/index.js';
 import { E2E, e2eEnv } from './env.js';
+import { createProducerConnection } from '../../../packages/queue/src/index.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const quiet = { info: () => undefined };
@@ -86,6 +87,14 @@ process.on('SIGINT', () => stop());
 process.on('SIGTERM', () => stop());
 
 await prepareDatabase(process.argv.includes('--fresh'));
+if (process.argv.includes('--fresh')) {
+  // Rate limits and queues from earlier runs go too: Redis database 12 is this stack's own
+  // (docs/TRACKS.md), so sign-ups in every run start without the bot check.
+  const redis = createProducerConnection(E2E.redis);
+  await new Promise((resolve) => redis.once('ready', resolve));
+  await redis.flushdb();
+  redis.disconnect();
+}
 
 // The fakes run in this process, bound to localhost only.
 const fakeChannels = await new Promise<Server>((resolve) => {

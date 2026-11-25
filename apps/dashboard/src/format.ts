@@ -75,6 +75,7 @@ export function plainText(html: string): string {
 }
 
 const ACTION_WORDS: Record<string, string> = {
+  'account.created': 'started the account',
   'account.updated': 'changed the account settings',
   'member.invited': 'invited someone',
   'member.joined': 'joined the account',

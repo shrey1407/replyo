@@ -22,6 +22,8 @@ export class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly retryAfterSeconds?: number,
+    /** A few more facts for the page (e.g. the bot check's site key). Never anything secret. */
+    readonly extra?: Record<string, string>,
   ) {
     super(message);
     this.name = 'HttpError';
@@ -88,6 +90,7 @@ export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, ne
   if (mapped.retryAfterSeconds) res.setHeader('retry-after', String(mapped.retryAfterSeconds));
   if (mapped.status >= 500) res.locals.log?.warn({ code: mapped.code }, 'dashboard request failed');
   res.status(mapped.status).json({
+    ...(mapped.extra ?? {}),
     error: mapped.code,
     message: mapped.message,
     request_id: res.locals.requestId,

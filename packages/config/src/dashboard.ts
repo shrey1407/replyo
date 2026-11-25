@@ -12,6 +12,7 @@ import {
   metaSection,
   privacySection,
   telegramSection,
+  webChatSection,
   withEnvironmentRules,
 } from './schema.js';
 
@@ -48,7 +49,9 @@ const dashboardSchema = dashboardRules(
       // Connecting Telegram and WhatsApp from the builder (D-029, D-032).
       .extend(telegramSection.shape)
       .extend(metaSection.shape)
-      .extend(cryptoSection.shape),
+      .extend(cryptoSection.shape)
+      // Open sign-up's bot check, the same Turnstile keys as the web chat's (Phase 6).
+      .extend(webChatSection.pick({ TURNSTILE_SITE_KEY: true, TURNSTILE_SECRET_KEY: true }).shape),
   ),
 );
 

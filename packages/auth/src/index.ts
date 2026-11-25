@@ -60,6 +60,16 @@ export interface AuthService {
   ): Promise<{ ok: boolean; setCookies: SetCookies; session: AuthSession | null }>;
   findUserByEmail(email: string): Promise<AuthUser | null>;
   /**
+   * Open sign-up (Phase 6): a new user whose email is confirmed by a link before they can sign
+   * in. An address that already has an account gets the same answer (no account discovery);
+   * its owner is emailed instead.
+   */
+  signUp(input: { name: string; email: string; password: string; headers: Headers }): Promise<void>;
+  /** False for a bad or expired link. Confirming twice is harmless. */
+  verifyEmail(token: string, headers: Headers): Promise<boolean>;
+  /** Sends a new confirmation link to an unconfirmed address; says nothing either way. */
+  resendVerification(email: string, headers: Headers): Promise<void>;
+  /**
    * A new user with a password, for an accepted invitation: the link went to this address, so
    * the address counts as verified (EC-I10).
    */
@@ -77,6 +87,12 @@ export const SESSION_LIMITS = {
 
 /** Reset links work for 30 minutes, once. */
 export const RESET_TOKEN_SECONDS = 30 * 60;
+
+/** Confirmation links from open sign-up work for a day. */
+export const VERIFY_EMAIL_SECONDS = 24 * 3_600;
+
+/** Log lines never carry an email address (D-023): Better Auth puts some in its messages. */
+const maskEmails = (message: string) => message.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '[email]');
 
 export class PasswordRuleError extends Error {
   constructor() {
@@ -98,6 +114,10 @@ export interface AuthServiceOptions {
   sendPasswordReset(input: { user: AuthUser; token: string }): Promise<void>;
   /** A password was reset (every session already ended): e.g. close live connections. */
   onPasswordReset?(user: AuthUser): void;
+  /** Sends the confirmation email for open sign-up; the link is built by the caller. */
+  sendVerificationEmail(input: { user: AuthUser; token: string }): Promise<void>;
+  /** Someone signed up with an address that already has an account: tell its owner. */
+  sendExistingAccountNotice(input: { user: AuthUser }): Promise<void>;
   logger: {
     error(obj: object, msg?: string): void;
     warn(obj: object, msg?: string): void;
@@ -179,8 +199,14 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
     },
     emailAndPassword: {
       enabled: true,
-      // Invitation only until Phase 6's open sign-up.
-      disableSignUp: true,
+      // Open sign-up (Phase 6), reached only through our own route: an address is confirmed
+      // by email before its owner can sign in. Invited people's addresses count as confirmed.
+      disableSignUp: false,
+      requireEmailVerification: true,
+      autoSignIn: false,
+      onExistingUserSignUp: async ({ user }) => {
+        await options.sendExistingAccountNotice({ user: toUser(user) });
+      },
       minPasswordLength: PASSWORD_RULES.minLength,
       maxPasswordLength: PASSWORD_RULES.maxLength,
       resetPasswordTokenExpiresIn: RESET_TOKEN_SECONDS,
@@ -196,6 +222,17 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
         });
       },
     },
+    emailVerification: {
+      sendOnSignUp: true,
+      // An unconfirmed address that tries to sign in gets a fresh link (the answer stays generic).
+      sendOnSignIn: true,
+      // Confirming doesn't sign anyone in: a link in an email is not a password.
+      autoSignInAfterVerification: false,
+      expiresIn: VERIFY_EMAIL_SECONDS,
+      sendVerificationEmail: async ({ user, token }) => {
+        await options.sendVerificationEmail({ user: toUser(user), token });
+      },
+    },
     advanced: {
       cookiePrefix: 'replyo',
       useSecureCookies: options.secureCookies,
@@ -206,9 +243,10 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       log: (level, message, ...args) => {
         // Messages only: arguments can hold user records.
         const err = args.find((arg): arg is Error => arg instanceof Error);
-        if (level === 'error') logger.error({ err }, `auth: ${message}`);
-        else if (level === 'warn') logger.warn({}, `auth: ${message}`);
-        else logger.debug({}, `auth: ${message}`);
+        const text = maskEmails(message);
+        if (level === 'error') logger.error({ err }, `auth: ${text}`);
+        else if (level === 'warn') logger.warn({}, `auth: ${text}`);
+        else logger.debug({}, `auth: ${text}`);
       },
     },
   });
@@ -366,6 +404,40 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
         password: await ctx.password.hash(password),
       });
       return toUser(user);
+    },
+
+    async signUp({ name, email, password, headers }) {
+      if (!passwordOk(password)) throw new PasswordRuleError();
+      try {
+        await auth.api.signUpEmail({
+          body: { name: name.trim(), email: email.trim().toLowerCase(), password },
+          headers,
+        });
+      } catch (err) {
+        // A refusal says nothing a caller should pass on: the form answers the same anyway.
+        if (!isRefusal(err)) throw err;
+      }
+    },
+
+    async verifyEmail(token, headers) {
+      try {
+        await auth.api.verifyEmail({ query: { token }, headers });
+        return true;
+      } catch (err) {
+        if (isRefusal(err)) return false;
+        throw err;
+      }
+    },
+
+    async resendVerification(email, headers) {
+      try {
+        await auth.api.sendVerificationEmail({
+          body: { email: email.trim().toLowerCase() },
+          headers,
+        });
+      } catch (err) {
+        if (!isRefusal(err)) throw err;
+      }
     },
   };
 }

@@ -10,6 +10,7 @@ const { auditLogs, authUsers } = schema;
  */
 
 export type AuditAction =
+  | 'account.created'
   | 'account.updated'
   | 'member.invited'
   | 'member.joined'

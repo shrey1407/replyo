@@ -24,7 +24,7 @@
 | F. Tools (orders, hours, products, tickets) | 19 |
 | G. Handoff and inbox | 25 |
 | H. Sending and WhatsApp rules | 11 |
-| I. Multi-tenancy and accounts | 27 |
+| I. Multi-tenancy and accounts | 31 |
 | J. Privacy (DPDP) | 21 |
 | K. Analytics and cost | 11 |
 | L. Infrastructure failures | 15 |
@@ -34,7 +34,7 @@
 | P. Web chat: the bubble and link pages | 17 |
 | Q. Bots and bot types | 21 |
 | R. Chat API and developer kit | 26 |
-| **Total** | **358** |
+| **Total** | **362** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -485,6 +485,10 @@ New cases found while building the dashboard, numbered from 70 within their sect
 | EC-I77 | A request comes from another site with the victim's cookie | `403`: wrong Origin, cross-site Fetch Metadata, or no CSRF token | 4 | Auto |
 | EC-I78 | Twenty wrong passwords for one address arrive at once | Each is counted before it's checked: at most six are checked, the rest get `429` | 4 | Auto |
 | EC-I79 | An admin re-invites an address that has an open owner invitation | Refused; only an owner can change or cancel an owner invitation | 4 | Auto |
+| EC-I100 | Someone signs up with an address that already has an account | Same answer as a new address; the address's owner gets an email saying so, with a sign-in link | 6 | `dashboard/sign-up.int.test.ts` |
+| EC-I101 | Many sign-ups from one address | From the fourth in an hour, a bot check; 20 an hour at most | 6 | `dashboard/sign-up.int.test.ts` |
+| EC-I102 | One person starts account after account | Three of their own at most (invitations don't count) | 6 | `dashboard/sign-up.int.test.ts` |
+| EC-I103 | A confirmation link is old, bent or used twice | Old or bent: "this link didn't work", with a new one a click away; twice: harmless | 6 | `auth.int.test.ts`, `dashboard/sign-up.int.test.ts` |
 | EC-J70 | DELETE EVERYTHING on WhatsApp without being asked first | An ordinary message: nothing is deleted | 4 | Auto |
 | EC-J71 | "Cancel" is tapped, then "Delete everything" on the same question | The first tap uses the nonce up; the second does nothing | 4 | Auto |
 | EC-J72 | The erasure job runs while the goodbye is still queued | It waits (up to 10 minutes) for the goodbye to go out, then deletes | 4 | Auto |

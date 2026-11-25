@@ -106,6 +106,7 @@
 | [D-103](#d-103--the-team-inbox-works-on-handoffs-claim-reply-hand-back-resolve) | The team inbox works on handoffs: claim, reply, hand back, resolve | 5 |
 | [D-104](#d-104--who-may-be-written-to-is-decided-in-code-before-anything-is-queued) | Who may be written to is decided in code, before anything is queued | 5 |
 | [D-105](#d-105--customers-photos-and-files-stay-with-the-app-until-someone-opens-them) | Customers' photos and files stay with the app until opened | 5 |
+| [D-106](#d-106--open-sign-up-confirm-the-email-first-never-say-who-has-an-account) | Open sign-up: confirm the email first, never say who has an account | 6 |
 
 ---
 
@@ -2132,3 +2133,24 @@ D-030.*
   opened later; the inbox says so.
 - **Say it like this:** "We store references, not customers' files: media is fetched on demand
   with the channel's credentials and served with strict headers, so we hold less personal data."
+
+### D-106 · Open sign-up: confirm the email first, never say who has an account
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 1.*
+
+- **Problem:** Until now accounts were by invitation. Anyone should be able to start, without
+  letting strangers learn who uses Replyo or fill the database with bots.
+- **Options:** (a) sign up and sign in at once; (b) confirm the address by email before the
+  first sign-in, with one answer for new and taken addresses; plus (c) a CAPTCHA on every
+  sign-up, or (d) a bot check only for an address that signs up a lot.
+- **Decision:** (b) and (d). Sign-up goes through our own route to Better Auth (D-071):
+  `requireEmailVerification`, a confirmation link valid for 24 hours, and a taken address gets
+  the same `202` while its owner is emailed "you already have an account". Signing in before
+  confirming gets the generic "invalid email or password", and a fresh link is sent. From an
+  address's fourth sign-up in an hour, Cloudflare Turnstile (the web chat's, D-065) is asked
+  for; 20 an hour is the hard cap. A signed-in person with no account starts one and becomes
+  its owner (three of their own at most), then a checklist leads to a live bot.
+- **Why:** no account discovery, no unconfirmed addresses, and no CAPTCHA for real people.
+- **Trade-off:** someone who mistypes their address waits for an email that never comes; the
+  "send it again" button and the sign-in hint cover it.
+- **Say it like this:** "Sign-up never reveals whether an address exists, verifies email before
+  the first session, and only challenges traffic that looks automated."
