@@ -2,6 +2,7 @@ import type { ChannelType } from '@replyo/channels';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { isUuid } from '@replyo/shared';
 import { and, desc, eq, lt, or, sql, type SQL } from 'drizzle-orm';
+import { mediaInfo } from '../inbox/media.js';
 
 const { bots, channels, contacts, conversations, messages } = schema;
 
@@ -225,6 +226,8 @@ export interface MessageView {
   forwarded: boolean;
   /** Who from the team wrote it (the inbox). */
   agentName: string | null;
+  /** A photo or file they sent: what to show, never the app's reference (D-105). */
+  media: ReturnType<typeof mediaInfo>;
   editedAt: Date | null;
   createdAt: Date;
 }
@@ -279,6 +282,7 @@ export async function listMessages(
       errorCode: m.errorCode,
       sources: sourcesOf(m.payload),
       forwarded: m.payload.forwarded === true,
+      media: mediaInfo(m.payload),
       agentName:
         typeof (m.payload.agent as { name?: unknown } | undefined)?.name === 'string'
           ? (m.payload.agent as { name: string }).name

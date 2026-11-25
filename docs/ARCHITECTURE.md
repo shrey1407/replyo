@@ -1595,6 +1595,7 @@ anywhere, and a deleted bot keeps its row and handle for good (D-074).
 | Inbox (after the merge) | `GET inbox?filter&botId`, `GET inbox/counts`, `GET conversations/:id/work` | everyone |
 | | `POST conversations/:id/{claim,reply,notes,hand-back,resolve}`, `POST messages/:id/retry` | everyone (D-103, D-104) |
 | | `POST conversations/:id/assign` | owner, admin |
+| | `GET messages/:id/media` (D-105) | everyone |
 | Leads | `GET leads?botId`, `GET leads/export` (CSV) | owner, admin |
 | Public | `GET public/bots/:handle/privacy` | anyone |
 
@@ -1630,6 +1631,16 @@ and queued for the send worker. "Back to the AI" ends the handoff; "Resolve" als
 `resolved`, and the customer's next message sets it `open` again (process-event). Notes are
 `conversation_notes`, deleted with the chat. The live hints refetch the inbox, and the
 dashboard raises a content-free browser notification when the waiting count grows.
+
+**Customers' photos and files (D-105).** The channel adapters keep a file's reference in
+`InboundMessage.media` (Telegram: the largest photo size or the document's `file_id`;
+WhatsApp: the media ID), and process-event saves it as `payload.media`. The dashboard sees
+only `{ picture, fileName, size }`. `GET /api/messages/:id/media` opens the channel's token,
+asks Telegram `getFile` and downloads it, or looks the media ID up on the Graph API and
+downloads from Meta's file host, 20 MB at most, counted while reading. A picture is a JPEG,
+PNG, WebP or GIF whose bytes match; it is sent `inline`, anything else as an attachment of
+type `application/octet-stream`, always with `nosniff` and a sandboxing content policy.
+Nothing is stored, so erasure and retention have nothing extra to do.
 
 **Live updates (D-020, D-073).** Socket.IO on the api, WebSocket only, Redis adapter under
 `DASHBOARD_REDIS_PREFIX`. The handshake needs the session cookie and an allowed Origin; the

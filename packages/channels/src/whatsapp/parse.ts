@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { InboundEvent, InboundMessage } from '../events.js';
+import type { InboundEvent, InboundMedia, InboundMessage } from '../events.js';
 
 /**
  * WhatsApp Cloud API webhooks → Replyo events (ARCHITECTURE §2 Step 2).
@@ -109,7 +109,13 @@ const profile = z.object({
   profile: lenient(z.object({ name: z.string().optional(), username: z.string().optional() })),
 });
 
-const caption = z.object({ caption: z.string().optional() });
+/** A photo, video, document, voice note or sticker: Meta keeps it; its ID fetches it (D-105). */
+const media = z.object({
+  id: z.string().min(1).max(256).optional(),
+  caption: z.string().optional(),
+  mime_type: z.string().max(100).optional(),
+  filename: z.string().max(255).optional(),
+});
 const choice = z.object({ id: z.string(), title: z.string() });
 
 const message = z.object({
@@ -126,9 +132,11 @@ const message = z.object({
     }),
   ),
   text: lenient(z.object({ body: z.string() })),
-  image: lenient(caption),
-  video: lenient(caption),
-  document: lenient(caption),
+  image: lenient(media),
+  video: lenient(media),
+  document: lenient(media),
+  audio: lenient(media),
+  sticker: lenient(media),
   interactive: lenient(
     z.object({
       type: z.string(),
@@ -240,23 +248,33 @@ function sharedContact(m: Message, senderWaId: string | undefined): InboundMessa
   return phone ? { phone, isSendersOwn: own !== undefined } : undefined;
 }
 
+/** The file's reference, never its bytes (D-105). */
+function mediaRef(value: z.infer<typeof media> | undefined): InboundMedia | undefined {
+  if (!value?.id) return undefined;
+  return {
+    ref: value.id,
+    ...(value.mime_type ? { mimeType: value.mime_type } : {}),
+    ...(value.filename ? { fileName: value.filename } : {}),
+  };
+}
+
 function contentOf(
   m: Message,
   senderWaId: string | undefined,
-): Pick<InboundMessage, 'kind' | 'text' | 'contact'> {
+): Pick<InboundMessage, 'kind' | 'text' | 'contact' | 'media'> {
   switch (m.type) {
     case 'text':
       return m.text ? { kind: 'text', text: m.text.body } : { kind: 'unsupported' };
     case 'image':
-      return { kind: 'image', text: m.image?.caption };
+      return { kind: 'image', text: m.image?.caption, media: mediaRef(m.image) };
     case 'video':
-      return { kind: 'video', text: m.video?.caption };
+      return { kind: 'video', text: m.video?.caption, media: mediaRef(m.video) };
     case 'document':
-      return { kind: 'document', text: m.document?.caption };
+      return { kind: 'document', text: m.document?.caption, media: mediaRef(m.document) };
     case 'audio': // voice notes and audio files alike
-      return { kind: 'voice' };
+      return { kind: 'voice', media: mediaRef(m.audio) };
     case 'sticker': // WhatsApp sends no emoji with a sticker
-      return { kind: 'sticker' };
+      return { kind: 'sticker', media: mediaRef(m.sticker) };
     case 'location':
       return { kind: 'location' };
     case 'contacts':

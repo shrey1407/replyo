@@ -4,6 +4,7 @@ import {
   assignConversation,
   claimConversation,
   conversationWork,
+  fetchMessageMedia,
   handBackToAi,
   inboxCounts,
   leadsCsv,
@@ -35,7 +36,16 @@ const Assign = z.object({ userId: z.string().uuid() }).strict();
 const FILTERS = ['waiting', 'mine', 'open', 'done'] as const;
 
 export function inboxRoutes(ctx: DashboardContext): RouteSpec[] {
-  const { db } = ctx;
+  const { db, config } = ctx;
+  const mediaDeps = {
+    db,
+    keyring: ctx.keyring,
+    telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
+    whatsapp: {
+      graphBaseUrl: config.META_GRAPH_BASE_URL,
+      apiVersion: config.META_GRAPH_API_VERSION,
+    },
+  };
   const changed = (tenantId: string, conversationId: string) =>
     ctx.live.toAccount(tenantId, 'conversation.updated', { conversationId });
   const botFilter = (value: unknown) => {
@@ -180,6 +190,32 @@ export function inboxRoutes(ctx: DashboardContext): RouteSpec[] {
         await ctx.queueSend(tenantId, retried.messageId);
         changed(tenantId, retried.conversationId);
         res.json({ ok: true });
+      },
+    },
+    {
+      // A photo or file a customer sent, fetched from the app now (D-105): nothing is stored.
+      method: 'get',
+      path: '/api/messages/:messageId/media',
+      access: 'conversations:read',
+      limit: { bucket: 'media', by: 'user', rule: { max: 120, windowSeconds: 60 } },
+      async handler(req, res) {
+        const { tenantId } = member(res);
+        const file = await fetchMessageMedia(
+          mediaDeps,
+          tenantId,
+          idParam(req, 'messageId', 'That message'),
+        );
+        const ascii = file.fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+        res.setHeader('Content-Type', file.contentType);
+        res.setHeader(
+          'Content-Disposition',
+          `${file.picture ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`,
+        );
+        // Never run as a page, whatever is inside (T-106).
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.send(file.body);
       },
     },
     {

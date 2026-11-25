@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ChatRef, InboundEvent, MessageKind, Sender } from '../events.js';
+import type { ChatRef, InboundEvent, InboundMedia, MessageKind, Sender } from '../events.js';
 
 /**
  * Telegram updates → Replyo events. Only the fields we use are read; unknown fields and
@@ -46,6 +46,38 @@ const message = z.object({
   venue: z.unknown().optional(),
   contact: z.object({ phone_number: z.string(), user_id: z.number().int().optional() }).optional(),
 });
+
+/** A file Telegram keeps for us: its file_id is how the bot fetches it (Bot API getFile). */
+const file = z.object({
+  file_id: z.string().min(1).max(256),
+  file_name: z.string().max(255).optional(),
+  mime_type: z.string().max(100).optional(),
+  file_size: z.number().int().nonnegative().optional(),
+});
+const photoSizes = z.array(file).min(1);
+
+/** The file a message carries, by reference (D-105). Photos: the largest size Telegram made. */
+function mediaOf(m: TelegramMessage): InboundMedia | undefined {
+  const sizeOf = (f: z.infer<typeof file>) =>
+    f.file_size !== undefined ? { size: f.file_size } : {};
+  const photo = photoSizes.safeParse(m.photo);
+  if (photo.success) {
+    const largest = photo.data.at(-1)!;
+    return { ref: largest.file_id, mimeType: 'image/jpeg', ...sizeOf(largest) };
+  }
+  for (const value of [m.document, m.voice, m.audio, m.video, m.video_note, m.animation]) {
+    const parsed = file.safeParse(value);
+    if (!parsed.success) continue;
+    const f = parsed.data;
+    return {
+      ref: f.file_id,
+      ...(f.mime_type ? { mimeType: f.mime_type } : {}),
+      ...(f.file_name ? { fileName: f.file_name } : {}),
+      ...sizeOf(f),
+    };
+  }
+  return undefined;
+}
 
 const update = z.object({
   update_id: z.number().int(),
@@ -147,6 +179,7 @@ export function parseTelegramUpdate(payload: unknown): InboundEvent[] {
         command: commandOf(m),
         forwarded: m.forward_origin !== undefined,
         mediaGroupId: m.media_group_id,
+        media: mediaOf(m),
         contact: m.contact && {
           phone: m.contact.phone_number,
           isSendersOwn: m.contact.user_id === m.from.id,

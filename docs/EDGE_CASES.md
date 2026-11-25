@@ -17,7 +17,7 @@
 | Section | Rows |
 |---|---|
 | A. Webhooks and delivery from Meta | 19 |
-| B. Message types and content | 18 |
+| B. Message types and content | 22 |
 | C. Conversation flow and timing | 13 |
 | D. AI behaviour | 29 |
 | E. Knowledge-base ingestion | 19 |
@@ -34,7 +34,7 @@
 | P. Web chat: the bubble and link pages | 17 |
 | Q. Bots and bot types | 21 |
 | R. Chat API and developer kit | 26 |
-| **Total** | **354** |
+| **Total** | **358** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -82,6 +82,10 @@
 | EC-B16 | Group messages | Out of scope; ignored safely (Telegram: the bot leaves the group — EC-N17) | 1 | Auto |
 | EC-B17 | Mixed scripts, emoji, right-to-left characters | Stored as UTF-8; displayed safely | 1 | Auto |
 | EC-B18 | A WhatsApp customer is known only by a username-based ID (BSUID) because Meta hid the number, and the number appears later | Today: the BSUID is the contact's ID, no phone is recorded, and order lookups fail safe. Phase 5 (customer care, where identity unlocks orders) decides whether to key contacts on the BSUID, as Meta recommends | 5 | Manual |
+| EC-B100 | A customer sends a photo or a document | Its reference is kept (never the bytes); the inbox shows the photo, or offers the file to download | 5 | core `media.int.test.ts` |
+| EC-B101 | The app no longer has the file (WhatsApp keeps them about 30 days) | The inbox says the app no longer has it | 5 | core `media.int.test.ts` |
+| EC-B102 | A file over 20 MB | Not fetched; the inbox says to open it in the app | 5 | core `media.int.test.ts` |
+| EC-B103 | A "photo" that is really a web page, or an SVG | Never shown as a picture: offered as a download that can't run | 5 | core `media.int.test.ts` |
 
 ## C. Conversation flow and timing
 

@@ -141,6 +141,8 @@ export interface Message {
   forwarded: boolean;
   /** Who from the team wrote it. */
   agentName: string | null;
+  /** A photo or file they sent, fetched from the app when shown (D-105). */
+  media: { picture: boolean; fileName?: string; size?: number } | null;
   editedAt: string | null;
   createdAt: string;
 }

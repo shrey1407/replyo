@@ -456,6 +456,7 @@ the §5 checklist now has behind it.
 | T-103 | Two people answer one customer at once, or someone takes a chat over from another | A claim locks the chat: exactly one person wins and the other is told who has it; only owners and admins give a chat to someone else, and only to a member of the same account | 5 | core `inbox.int.test.ts`, `dashboard/inbox.int.test.ts` |
 | T-104 | A browser notification shows a customer's name or words on a locked screen | Notifications say only "A customer is waiting", nothing from the chat | 5 | review (`apps/dashboard/src/pages/inbox.tsx`) |
 | T-105 | Leads (personal data given for one stated purpose) seen or exported by everyone on the team | Owners and admins only (`leads:read`); the CSV is a download with `no-store`, and cells that would run as spreadsheet formulas are defused (T-86) | 5 | `dashboard/inbox.int.test.ts` |
+| T-106 | A customer's file used against the team: an HTML page or SVG that runs script in the dashboard, a huge file, or our WhatsApp token sent to some other host | Only JPEG, PNG, WebP and GIF whose bytes match are shown as pictures; everything else is an attachment with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; 20 MB at most, counted while reading; file names reduced to letters, digits and a few marks; WhatsApp downloads only from Meta's file host; nothing is stored | 5 | core `media.int.test.ts`, `dashboard/inbox.int.test.ts` |
 
 **The §5 checklist, as of Phase 4** (the boxes above are left for the merge; this is what now
 has code and tests behind it):

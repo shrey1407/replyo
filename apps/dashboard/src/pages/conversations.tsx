@@ -116,6 +116,43 @@ export function Conversations() {
   );
 }
 
+/**
+ * A photo or file a customer sent (D-105): fetched from the app through our API only when
+ * shown. Pictures appear inline; anything else is a download, never opened in the page.
+ */
+function MediaView(props: {
+  messageId: string;
+  kind: string;
+  media: NonNullable<Message['media']>;
+}) {
+  const [failed, setFailed] = useState(false);
+  const url = `/api/messages/${props.messageId}/media`;
+  const size = props.media.size ? ` (${Math.max(1, Math.round(props.media.size / 1024))} KB)` : '';
+  if (props.media.picture && !failed) {
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer" className="media">
+        <img
+          src={url}
+          alt={`A ${props.kind === 'sticker' ? 'sticker' : 'photo'} they sent`}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          data-testid="media-photo"
+        />
+      </a>
+    );
+  }
+  return (
+    <span className="media">
+      {failed ? <span className="muted small">The app no longer has this photo. </span> : null}
+      <a href={url} download data-testid="media-file">
+        Download{' '}
+        {props.media.fileName ?? (props.kind === 'image' ? 'the photo' : `the ${props.kind}`)}
+        {size}
+      </a>
+    </span>
+  );
+}
+
 /** Delivery, as each app reports it ("read" only where the app says so). */
 const DELIVERY: Record<string, string> = {
   queued: 'sending…',
@@ -211,7 +248,8 @@ export function ConversationView(props: { id: string; children?: ReactNode; canR
             return (
               <div key={m.id} className={`bubble ${side}`} data-testid="message">
                 {m.forwarded ? <span className="muted small">Forwarded · </span> : null}
-                {text}
+                {m.media ? <MediaView messageId={m.id} kind={m.kind} media={m.media} /> : null}
+                {m.media && m.text === null ? null : text}
                 {m.sources.length > 0 ? (
                   <span className="meta">
                     From:{' '}

@@ -166,7 +166,11 @@ describe('parseWhatsAppWebhook', () => {
     [
       'image',
       { image: { ...media, caption: 'is this in stock?' } },
-      { kind: 'image', text: 'is this in stock?' },
+      {
+        kind: 'image',
+        text: 'is this in stock?',
+        media: { ref: '1908647269898587', mimeType: 'image/jpeg' },
+      },
     ],
     [
       'audio',
@@ -177,7 +181,11 @@ describe('parseWhatsAppWebhook', () => {
     [
       'document',
       { document: { ...media, filename: 'bill.pdf', caption: 'bill' } },
-      { kind: 'document', text: 'bill' },
+      {
+        kind: 'document',
+        text: 'bill',
+        media: { ref: '1908647269898587', fileName: 'bill.pdf' },
+      },
     ],
     ['sticker', { sticker: { ...media, animated: false } }, { kind: 'sticker' }],
     [

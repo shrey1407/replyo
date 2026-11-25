@@ -1,3 +1,5 @@
+import { readLimited } from '../read-limited.js';
+
 /**
  * A small Telegram Bot API client (D-035).
  *
@@ -72,6 +74,10 @@ export interface TelegramApi {
   ): Promise<void>;
   setMyDescription(description: string, languageCode?: string): Promise<void>;
   setMyShortDescription(description: string, languageCode?: string): Promise<void>;
+  /** A file someone sent, by its file_id: where to download it (bots can fetch up to 20 MB). */
+  getFile(fileId: string): Promise<{ filePath: string; fileSize?: number }>;
+  /** Downloads a file by its path; anything over `maxBytes` is refused, not truncated. */
+  downloadFile(filePath: string, maxBytes: number): Promise<Buffer>;
 }
 
 /** Telegram answered with ok: false. */
@@ -234,6 +240,41 @@ export function createTelegramClient({
         short_description: description,
         language_code: languageCode,
       });
+    },
+
+    getFile: async (fileId) => {
+      const result = await call<{ file_path?: unknown; file_size?: unknown }>('getFile', {
+        file_id: fileId,
+      });
+      if (typeof result.file_path !== 'string' || !result.file_path) {
+        throw new TelegramApiError('getFile', 400, 'the file is not available');
+      }
+      return {
+        filePath: result.file_path,
+        ...(typeof result.file_size === 'number' ? { fileSize: result.file_size } : {}),
+      };
+    },
+
+    downloadFile: async (filePath, maxBytes) => {
+      const timeout = AbortSignal.timeout(timeoutMs * 3);
+      const path = filePath.split('/').map(encodeURIComponent).join('/');
+      let response: Response;
+      try {
+        response = await fetch(`${root}/file/bot${token}/${path}`, { signal: timeout });
+      } catch {
+        throw new TelegramNetworkError(
+          'downloadFile',
+          timeout.aborted ? 'timed out' : 'network error',
+        );
+      }
+      if (!response.ok) {
+        throw new TelegramApiError('downloadFile', response.status, 'the download failed');
+      }
+      return readLimited(
+        response,
+        maxBytes,
+        (status) => new TelegramApiError('downloadFile', status, 'the file is too big'),
+      );
     },
   };
 }

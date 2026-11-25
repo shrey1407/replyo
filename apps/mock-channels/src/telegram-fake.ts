@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Logger } from '@replyo/observability';
 import express, { Router, type Request, type Response } from 'express';
 
@@ -34,6 +35,8 @@ interface FakeBot {
   failures: InjectedFailure[];
   waiters: Set<() => void>;
   lastWebhookError?: { date: number; message: string };
+  /** Files customers "sent" (getFile and downloads): file_id → path and bytes. */
+  files: Map<string, { path: string; body: Buffer }>;
 }
 
 const BOT_SEGMENT = /^bot(\d{5,16}):[A-Za-z0-9_-]{30,64}$/;
@@ -98,6 +101,7 @@ export class FakeTelegram {
         calls: [],
         failures: [],
         waiters: new Set(),
+        files: new Map(),
       };
       this.bots.set(id, bot);
     }
@@ -125,6 +129,20 @@ export class FakeTelegram {
     if (bot.webhook) void this.deliver(bot);
     for (const wake of bot.waiters) wake();
     return update;
+  }
+
+  /** A file a customer sends: put it in an update's photo or document by its file_id. */
+  addFile(botId: number, body: Buffer, name = 'file.bin'): { file_id: string; file_size: number } {
+    const fileId = `fake-${randomBytes(12).toString('base64url')}`;
+    const folder = name.endsWith('.jpg') ? 'photos' : 'documents';
+    this.bot(botId).files.set(fileId, { path: `${folder}/${fileId}-${name}`, body });
+    return { file_id: fileId, file_size: body.length };
+  }
+
+  /** A download by path, as https://api.telegram.org/file/bot<token>/<path> serves it. */
+  fileAt(botId: number, path: string): Buffer | undefined {
+    for (const file of this.bot(botId).files.values()) if (file.path === path) return file.body;
+    return undefined;
   }
 
   injectFailure(botId: number, failure: Omit<InjectedFailure, 'remaining'> & { times?: number }) {
@@ -232,6 +250,16 @@ export class FakeTelegram {
       [code, { ok: false, error_code: code, description }] as const;
 
     switch (method) {
+      case 'getFile': {
+        const file = bot.files.get(String(params.file_id));
+        if (!file) return bad(400, 'Bad Request: invalid file_id');
+        return ok({
+          file_id: params.file_id,
+          file_unique_id: String(params.file_id).slice(-8),
+          file_size: file.body.length,
+          file_path: file.path,
+        });
+      }
       case 'getMe':
         return ok({
           id: bot.id,
@@ -329,6 +357,18 @@ export function telegramFakeRouter(fake: FakeTelegram): Router {
   const router = Router();
   router.use(express.json({ limit: '1mb' }));
 
+  // Downloads (Bot API getFile → https://api.telegram.org/file/bot<token>/<file_path>).
+  router.get('/telegram/file/:botSegment/*path', (req, res) => {
+    const match = BOT_SEGMENT.exec(String(req.params.botSegment));
+    const path = ([] as string[]).concat(req.params.path).join('/');
+    const body = match ? fake.fileAt(Number(match[1]), path) : undefined;
+    if (!body) {
+      res.status(404).json({ ok: false, error_code: 404, description: 'Not Found' });
+      return;
+    }
+    res.type('application/octet-stream').send(body);
+  });
+
   router.all('/telegram/:botSegment/:method', async (req, res) => {
     const match = BOT_SEGMENT.exec(String(req.params.botSegment));
     if (!match) {
@@ -367,6 +407,25 @@ export function telegramFakeRouter(fake: FakeTelegram): Router {
     if (botId === undefined) return;
     const method = typeof req.query.method === 'string' ? req.query.method : undefined;
     res.json(fake.calls(botId, method));
+  });
+
+  router.post('/_control/telegram/:botId/files', (req, res) => {
+    const botId = botIdFrom(req, res);
+    if (botId === undefined) return;
+    const body = (req.body ?? {}) as { content_base64?: unknown; file_name?: unknown };
+    if (typeof body.content_base64 !== 'string') {
+      res.status(400).json({ error: 'content_base64 is required' });
+      return;
+    }
+    res
+      .status(201)
+      .json(
+        fake.addFile(
+          botId,
+          Buffer.from(body.content_base64, 'base64'),
+          typeof body.file_name === 'string' ? body.file_name : undefined,
+        ),
+      );
   });
 
   router.post('/_control/telegram/:botId/failures', (req, res) => {

@@ -54,6 +54,8 @@ export interface WhatsAppInboundInput {
   filename?: string;
   /** Audio only: false for an audio file instead of a voice note. */
   voice?: boolean;
+  /** Media only: the file's bytes, base64 (served by GET /{media-id}'s URL); a stand-in if absent. */
+  content_base64?: string;
   /** Quote one of our messages (context.from/id). */
   replyTo?: string;
   forwarded?: boolean;
@@ -230,7 +232,11 @@ export class FakeWhatsApp {
   reset(): void {
     this.epoch += 1;
     this.numbers.clear();
+    this.media.clear();
   }
+
+  /** Files customers "sent", by media ID: what GET /{media-id} and its download URL serve. */
+  readonly media = new Map<string, { body: Buffer; mimeType: string }>();
 
   /** Resolves once every webhook delivery started so far (receipts included) has finished. */
   async settled(): Promise<void> {
@@ -595,6 +601,14 @@ export class FakeWhatsApp {
       message.text = { body: input.text };
     } else if (MEDIA_MIME[type]) {
       const mediaId = digits(16);
+      // The file itself, for the inbox to fetch: given by the test, or a stand-in.
+      this.media.set(mediaId, {
+        body:
+          typeof input.content_base64 === 'string'
+            ? Buffer.from(input.content_base64, 'base64')
+            : Buffer.from(`fake ${type} ${mediaId}`),
+        mimeType: MEDIA_MIME[type],
+      });
       message[type] = {
         ...(typeof input.caption === 'string' ? { caption: input.caption } : {}),
         ...(type === 'document' && typeof input.filename === 'string'
@@ -759,6 +773,23 @@ export function whatsAppFakeRouter(fake: FakeWhatsApp): Router {
 
   const graph = (req: Request, res: Response) => {
     const phoneNumberId = String(req.params.phoneNumberId);
+    // GET /{media-id}: where to download a file a customer sent (D-105).
+    const media = req.method === 'GET' ? fake.media.get(phoneNumberId) : undefined;
+    if (media) {
+      if (!BEARER.test(req.get('authorization') ?? '')) {
+        const [status, body] = graphError(401, 190, 'Invalid OAuth access token');
+        res.status(status).json(body);
+        return;
+      }
+      res.json({
+        messaging_product: 'whatsapp',
+        url: `${req.protocol}://${req.get('host')}/graph/_media/${phoneNumberId}`,
+        mime_type: media.mimeType,
+        file_size: media.body.length,
+        id: phoneNumberId,
+      });
+      return;
+    }
     if (!PHONE_NUMBER_ID.test(phoneNumberId)) {
       const [status, body] = graphError(
         400,
@@ -779,6 +810,15 @@ export function whatsAppFakeRouter(fake: FakeWhatsApp): Router {
     });
     res.status(status).json(body);
   };
+  // The download itself, with the same bearer token (before the route that would take it).
+  router.get('/graph/_media/:mediaId', (req, res) => {
+    const media = fake.media.get(String(req.params.mediaId));
+    if (!BEARER.test(req.get('authorization') ?? '') || !media) {
+      res.status(404).end();
+      return;
+    }
+    res.type(media.mimeType).send(media.body);
+  });
   router.get('/graph/:version/:phoneNumberId', graph);
   router.post('/graph/:version/:phoneNumberId/messages', json, graph);
 

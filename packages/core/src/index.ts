@@ -469,3 +469,13 @@ export {
   type InboxFilter,
   type InboxItem,
 } from './inbox/inbox.js';
+export {
+  fetchMessageMedia,
+  MEDIA_MAX_BYTES,
+  MediaError,
+  mediaInfo,
+  safeFileName,
+  type MediaDependencies,
+  type MediaErrorCode,
+  type MediaFile,
+} from './inbox/media.js';

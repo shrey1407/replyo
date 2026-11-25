@@ -6,6 +6,7 @@
 import { schema, withTenant } from '@replyo/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fakeBotToken, newBotId } from '../../../../test/fake-telegram.js';
 import { startDashboard, type DashboardHarness, type TestMember } from './harness.js';
 
 let h: DashboardHarness;
@@ -184,5 +185,65 @@ describe('the inbox through the API', () => {
     expect(csv.headers.get('content-type')).toMatch(/^text\/csv/);
     expect(csv.headers.get('content-disposition')).toMatch(/^attachment; filename="leads-/);
     expect(csv.body.raw).toContain(`"'=cmd|calc"`);
+  });
+
+  it("serves a customer's photo safely, to this account only (D-105, T-106)", async () => {
+    const telegramBotId = newBotId();
+    const connected = await owner.client.post<{ channelId?: string }>(
+      `/api/bots/${botId}/channels/telegram`,
+      { token: fakeBotToken(telegramBotId) },
+    );
+    expect(connected.status).toBe(201);
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+    const { file_id } = h.telegram.fake.addFile(telegramBotId, jpeg, 'photo.jpg');
+    const messageId = await withTenant(h.db, tenantId, async (tx) => {
+      const [channel] = await tx
+        .select({ id: schema.channels.id })
+        .from(schema.channels)
+        .where(eq(schema.channels.type, 'telegram'));
+      const [contact] = await tx
+        .insert(schema.contacts)
+        .values({ tenantId, channelId: channel!.id, externalId: '555001' })
+        .returning();
+      const [conversation] = await tx
+        .insert(schema.conversations)
+        .values({
+          tenantId,
+          channelId: channel!.id,
+          botId,
+          contactId: contact!.id,
+          externalChatId: '555001',
+        })
+        .returning();
+      const [message] = await tx
+        .insert(schema.messages)
+        .values({
+          tenantId,
+          conversationId: conversation!.id,
+          channelId: channel!.id,
+          direction: 'inbound',
+          author: 'customer',
+          kind: 'image',
+          payload: { media: { ref: file_id, mimeType: 'image/jpeg' } },
+          status: 'received',
+        })
+        .returning({ id: schema.messages.id });
+      return message!.id;
+    });
+
+    const photo = await fetch(`${h.baseUrl}/api/messages/${messageId}/media`, {
+      headers: { cookie: agent.client.cookieHeader(), 'x-forwarded-for': '203.0.113.9' },
+    });
+    expect(photo.status).toBe(200);
+    expect(photo.headers.get('content-type')).toBe('image/jpeg');
+    expect(photo.headers.get('content-disposition')).toMatch(/^inline; filename="photo.jpg"/);
+    expect(photo.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(photo.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
+
+    // Another account's owner can't reach it: the same 404 as no such message.
+    const otherAccount = await h.newAccount('Someone Else');
+    const stranger = await h.member(otherAccount, 'owner');
+    expect((await stranger.client.get(`/api/messages/${messageId}/media`)).status).toBe(404);
   });
 });

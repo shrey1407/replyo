@@ -67,6 +67,32 @@ describe('parseTelegramUpdate', () => {
     ).toMatchObject({ forwarded: true });
   });
 
+  it("keeps the file's reference, never its bytes: the largest photo, or the document (D-105)", () => {
+    const [photo] = parseTelegramUpdate(
+      msg({
+        photo: [
+          { file_id: 'small', file_size: 900 },
+          { file_id: 'large', file_size: 90_000 },
+        ],
+      }),
+    );
+    expect(photo).toMatchObject({
+      kind: 'image',
+      media: { ref: 'large', mimeType: 'image/jpeg', size: 90_000 },
+    });
+    const [document] = parseTelegramUpdate(
+      msg({
+        document: { file_id: 'doc', file_name: 'bill.pdf', mime_type: 'application/pdf' },
+      }),
+    );
+    expect(document).toMatchObject({
+      kind: 'document',
+      media: { ref: 'doc', fileName: 'bill.pdf', mimeType: 'application/pdf' },
+    });
+    // A photo Telegram gave no file_id for stays a photo, without a file.
+    expect(parseTelegramUpdate(msg({ photo: [{}] }))[0]).not.toHaveProperty('media.ref');
+  });
+
   it("only treats a shared contact as the sender's own when the IDs match (D-036)", () => {
     const own = parseTelegramUpdate(
       msg({ contact: { phone_number: '+919876543210', user_id: 555 } }),

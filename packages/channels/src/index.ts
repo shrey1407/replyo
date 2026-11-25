@@ -76,7 +76,14 @@ export interface RejectedWebhook {
   readonly reason: string;
 }
 
-export type { ChatRef, InboundEvent, InboundMessage, MessageKind, Sender } from './events.js';
+export type {
+  ChatRef,
+  InboundEvent,
+  InboundMedia,
+  InboundMessage,
+  MessageKind,
+  Sender,
+} from './events.js';
 import type { InboundEvent } from './events.js';
 
 /** Errors are classified once, by the adapter, so the send worker knows what to do (ARCHITECTURE §4.5). */

@@ -198,7 +198,8 @@ shown once) and the identity secret for logged-in customers.
 The **Inbox** has every chat handed to a person: someone asked, the AI wasn't sure, or a
 lookup kept failing. Take one, reply (the box says when an app's rules don't allow it, like
 WhatsApp after 24 hours), keep notes for the team, then hand it back to the AI or resolve it.
-"Notify me" turns on a browser notification when someone new is waiting. **Leads** lists the
+Photos customers send show in the chat; other files download. "Notify me" turns on a
+browser notification when someone new is waiting. **Leads** lists the
 details people gave a lead-capture bot, with a CSV download (owners and admins).
 
 **Sign in locally.** Accounts are by invitation, so first invite yourself as the owner of a new

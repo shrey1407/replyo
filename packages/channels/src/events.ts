@@ -28,6 +28,18 @@ export interface ChatRef {
   kind: 'private' | 'group' | 'channel';
 }
 
+/**
+ * A file the person sent, by the app's own reference (Telegram's file_id, WhatsApp's media ID).
+ * The bytes stay with the app: the inbox fetches them only when the team opens one (D-105).
+ */
+export interface InboundMedia {
+  ref: string;
+  mimeType?: string;
+  fileName?: string;
+  /** Bytes, when the app says. */
+  size?: number;
+}
+
 export interface InboundMessage {
   type: 'message';
   chat: ChatRef;
@@ -51,6 +63,8 @@ export interface InboundMessage {
   forwarded: boolean;
   /** Albums arrive as several messages sharing this ID (EC-N21). */
   mediaGroupId?: string;
+  /** A photo, document, voice note or video: its reference, never its bytes. */
+  media?: InboundMedia;
   /** A shared contact card. Only counts as the sender's phone if the IDs match (D-036). */
   contact?: { phone: string; isSendersOwn: boolean };
 }

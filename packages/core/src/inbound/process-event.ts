@@ -347,6 +347,8 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
       payload: {
         forwarded: event.forwarded,
         ...(event.mediaGroupId ? { media_group_id: event.mediaGroupId } : {}),
+        // A photo or file: the app's reference only, fetched when the team opens it (D-105).
+        ...(event.media ? { media: event.media } : {}),
         ...(event.threadId !== undefined ? { thread_id: event.threadId } : {}),
       },
       providerMessageId: event.providerMessageId,

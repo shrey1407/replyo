@@ -2,6 +2,7 @@ import {
   AccountError,
   BotError,
   InboxError,
+  MediaError,
   SourceError,
   TelegramConnectError,
   webChat,
@@ -50,7 +51,10 @@ function statusOf(code: string): number {
   ) {
     return 409;
   }
-  if (code === 'meta_unreachable' || code === 'telegram_setup_failed') return 502;
+  if (code === 'meta_unreachable' || code === 'telegram_setup_failed' || code === 'unavailable') {
+    return 502;
+  }
+  if (code === 'too_big') return 413;
   return 400;
 }
 
@@ -65,7 +69,8 @@ export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, ne
     err instanceof TelegramConnectError ||
     err instanceof WhatsAppConnectError ||
     err instanceof webChat.WebChatError ||
-    err instanceof InboxError
+    err instanceof InboxError ||
+    err instanceof MediaError
   ) {
     mapped = new HttpError(statusOf(err.code), err.code, err.message);
   } else if (err instanceof PasswordRuleError) {

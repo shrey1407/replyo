@@ -105,6 +105,7 @@
 | [D-102](#d-102--the-install-check-reads-the-page-through-the-ssrf-safe-fetcher) | The install check reads the page, through the SSRF-safe fetcher | 4 |
 | [D-103](#d-103--the-team-inbox-works-on-handoffs-claim-reply-hand-back-resolve) | The team inbox works on handoffs: claim, reply, hand back, resolve | 5 |
 | [D-104](#d-104--who-may-be-written-to-is-decided-in-code-before-anything-is-queued) | Who may be written to is decided in code, before anything is queued | 5 |
+| [D-105](#d-105--customers-photos-and-files-stay-with-the-app-until-someone-opens-them) | Customers' photos and files stay with the app until opened | 5 |
 
 ---
 
@@ -2111,3 +2112,23 @@ D-030.*
 - **Trade-off:** WhatsApp templates (the only way to write after 24 hours) aren't supported yet.
 - **Say it like this:** "Channel policy is enforced server-side before enqueueing, and the UI
   renders the same rule, so the composer never lets you write a message that can't be sent."
+
+### D-105 · Customers' photos and files stay with the app until someone opens them
+**Phase 5 · Accepted** · *25 Nov 2026.*
+
+- **Problem:** The team needs to see what customers send — a photo of a broken item, a bill —
+  but storing everyone's files means more personal data to keep safe, retain and erase.
+- **Options:** (a) download every file when it arrives, into the `blobs` table (S3 in Phase 7);
+  (b) keep the app's own reference (Telegram's `file_id`, WhatsApp's media ID) and fetch the
+  file through our API when someone opens it.
+- **Decision:** (b). Messages keep `payload.media` (reference, type, name, size); the inbox asks
+  `GET /api/messages/:id/media`, which fetches with the channel's own token, up to 20 MB
+  (Telegram's bot limit), and stores nothing. Only JPEG, PNG, WebP and GIF whose bytes really
+  start like one are shown as pictures; everything else — SVG and anything claiming to be an
+  image but isn't — is a download, sent with `nosniff` and a sandboxing content policy.
+  WhatsApp downloads go only to Meta's file host with our token.
+- **Why:** nothing extra to retain or erase, and no file can run as a page in the dashboard.
+- **Trade-off:** a file the app has dropped (WhatsApp keeps them for about 30 days) can't be
+  opened later; the inbox says so.
+- **Say it like this:** "We store references, not customers' files: media is fetched on demand
+  with the channel's credentials and served with strict headers, so we hold less personal data."

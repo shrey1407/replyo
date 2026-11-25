@@ -746,6 +746,10 @@ asks for their name and phone with a clear consent line, saves the lead and emai
   browser notification (D-103). A person replying to a chat the AI has takes it over. The leads
   list with a CSV download (owners and admins). Playwright: a customer asks for a person on
   Telegram → it waits in the inbox → taken → replied to → resolved.
+- **Joined work — customers' photos and files: built 25 Nov 2026.** A photo, document, voice
+  note or video keeps only the app's reference; the inbox fetches it through our API when it's
+  opened, up to 20 MB, and stores nothing. Real pictures show inline; anything else, SVG
+  included, is a download that can't run (D-105).
 
 **We build**
 - **Tools** (D-015): `get_order_status` (Shopify, order CSV or the owner's own API; the order's
@@ -788,8 +792,11 @@ without consent · Playwright: customer asks → handoff → agent replies → r
       anonymous visitor is asked to log in, and sees no order. An integration test runs it
       through the worker's queues, with someone else's order "not found". Locally: README, "The
       example shop".)*
-- [ ] An agent can run a full day of support from the inbox. *(After Phase 4: the engine records
-      handoffs, summaries and waits; the inbox comes with the dashboard.)*
+- [x] An agent can run a full day of support from the inbox. *(Waiting, mine, all open and
+      done across bots and channels; claim, give to someone, reply under each app's rules,
+      notes, back to the AI, resolve; delivery ticks and "Send again"; the AI's summary; a
+      browser notification; customers' photos and files (D-103 – D-105). Playwright: a customer
+      asks for a person → taken → replied to → resolved.)*
 - [x] A lead-capture bot on a link page saves a lead, and the owner gets the email.
       *(Playwright: on a lead-capture bot's link page, the consent line under the ask, then the
       details → the lead saved in the database and the owner's email sent by the worker's

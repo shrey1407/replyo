@@ -1,3 +1,4 @@
+import { readLimited } from '../read-limited.js';
 import { BSUID_PATTERN } from './parse.js';
 
 /**
@@ -46,6 +47,11 @@ export interface WhatsAppApi {
   markRead(params: { messageId: string; typing?: boolean }): Promise<void>;
   /** Checks the credentials while connecting a number. */
   getPhoneNumber(): Promise<PhoneNumberInfo>;
+  /**
+   * A file someone sent, by its media ID: looked up, then downloaded with our token — only from
+   * Meta's own file host (or the configured base, for the fake). Over `maxBytes` is refused.
+   */
+  downloadMedia(mediaId: string, maxBytes: number): Promise<{ body: Buffer; mimeType?: string }>;
 }
 
 /** Meta answered with an error (or with something we couldn't read). */
@@ -91,6 +97,8 @@ interface GraphErrorBody {
 
 const API_VERSION = /^v\d{1,3}\.\d{1,2}$/;
 const PHONE_NUMBER_ID = /^\d{1,32}$/;
+/** Meta's media IDs are digits: anything else could reach another Graph object with our token. */
+const MEDIA_ID = /^\d{1,64}$/;
 
 const asInt = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isInteger(value)
@@ -110,28 +118,38 @@ export function createWhatsAppClient({
   if (!API_VERSION.test(apiVersion)) throw new Error(`invalid Graph API version: ${apiVersion}`);
   if (!PHONE_NUMBER_ID.test(phoneNumberId)) throw new Error('invalid WhatsApp phone number ID');
   if (!accessToken) throw new Error('missing WhatsApp access token');
-  const root = `${baseUrl.replace(/\/+$/, '')}/${apiVersion}/${phoneNumberId}`;
+  const base = baseUrl.replace(/\/+$/, '');
+  const root = `${base}/${apiVersion}/${phoneNumberId}`;
 
   // Defence in depth: nothing Meta echoes back may carry the token into an error.
   const scrub = (text: string) => text.split(accessToken).join('[redacted]');
 
   async function call(
     method: string,
-    request: { verb: 'GET' | 'POST'; path: string; body?: Record<string, unknown> },
+    request: {
+      verb: 'GET' | 'POST';
+      path: string;
+      body?: Record<string, unknown>;
+      /** A Graph object other than the phone number (a media ID): the path follows the version. */
+      graphObject?: boolean;
+    },
   ): Promise<{ status: number; data: Record<string, unknown> }> {
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
     let data: unknown;
     try {
-      response = await fetch(root + request.path, {
-        method: request.verb,
-        headers: {
-          authorization: `Bearer ${accessToken}`,
-          ...(request.body ? { 'content-type': 'application/json' } : {}),
+      response = await fetch(
+        (request.graphObject ? `${base}/${apiVersion}` : root) + request.path,
+        {
+          method: request.verb,
+          headers: {
+            authorization: `Bearer ${accessToken}`,
+            ...(request.body ? { 'content-type': 'application/json' } : {}),
+          },
+          body: request.body ? JSON.stringify(request.body) : undefined,
+          signal: timeout,
         },
-        body: request.body ? JSON.stringify(request.body) : undefined,
-        signal: timeout,
-      });
+      );
     } catch (err) {
       if (timeout.aborted) throw new WhatsAppNetworkError(method, 'timed out');
       const code = (err as { cause?: { code?: unknown } }).cause?.code;
@@ -202,6 +220,75 @@ export function createWhatsAppClient({
         },
       });
       if (data.success !== true) throw unexpected('markRead', status, 'success flag');
+    },
+
+    async downloadMedia(mediaId, maxBytes) {
+      if (!MEDIA_ID.test(mediaId)) throw new Error('invalid WhatsApp media ID');
+      const { status, data } = await call('downloadMedia', {
+        verb: 'GET',
+        path: `/${mediaId}`,
+        graphObject: true,
+      });
+      const url = typeof data.url === 'string' ? data.url : undefined;
+      if (!url) throw unexpected('downloadMedia', status, 'url');
+      if (typeof data.file_size === 'number' && data.file_size > maxBytes) {
+        throw new WhatsAppApiError(
+          'downloadMedia',
+          413,
+          undefined,
+          undefined,
+          'the file is too big',
+        );
+      }
+      // Our token goes only to Meta's file host, or to the fake behind the configured base.
+      let target: URL;
+      try {
+        target = new URL(url);
+      } catch {
+        throw unexpected('downloadMedia', status, 'valid url');
+      }
+      const metaHost = target.protocol === 'https:' && /(^|\.)fbsbx\.com$/.test(target.hostname);
+      if (!metaHost && target.origin !== new URL(base).origin) {
+        throw new WhatsAppApiError(
+          'downloadMedia',
+          502,
+          undefined,
+          undefined,
+          'unexpected file host',
+        );
+      }
+      const timeout = AbortSignal.timeout(timeoutMs * 3);
+      let response: Response;
+      try {
+        response = await fetch(target, {
+          headers: { authorization: `Bearer ${accessToken}` },
+          signal: timeout,
+        });
+      } catch {
+        throw new WhatsAppNetworkError(
+          'downloadMedia',
+          timeout.aborted ? 'timed out' : 'network error',
+        );
+      }
+      if (!response.ok) {
+        throw new WhatsAppApiError(
+          'downloadMedia',
+          response.status,
+          undefined,
+          undefined,
+          'the download failed',
+        );
+      }
+      const body = await readLimited(
+        response,
+        maxBytes,
+        (code) =>
+          new WhatsAppApiError('downloadMedia', code, undefined, undefined, 'the file is too big'),
+      );
+      return {
+        body,
+        ...(typeof data.mime_type === 'string' ? { mimeType: data.mime_type } : {}),
+      };
     },
 
     async getPhoneNumber() {
