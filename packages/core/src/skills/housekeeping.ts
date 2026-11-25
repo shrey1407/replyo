@@ -253,6 +253,7 @@ const REASONS: Record<schema.HandoffReason, string> = {
   angry: 'they seemed upset',
   tool_failing: 'a lookup kept failing',
   budget: "the bot's daily AI budget was used up",
+  taken_over: 'someone from the team took the chat over',
 };
 
 const CHANNEL_NAMES: Record<string, string> = {

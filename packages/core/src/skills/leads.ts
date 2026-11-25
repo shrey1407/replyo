@@ -280,6 +280,7 @@ export const captureLeadTool = defineCoreTool({
 
 export interface LeadRow {
   id: string;
+  botId: string;
   name: string | null;
   phone: string | null;
   email: string | null;
@@ -289,17 +290,18 @@ export interface LeadRow {
   consentedAt: Date;
 }
 
-/** A bot's saved leads, newest first (the command line, until the leads list after Phase 4). */
+/** Saved leads, newest first: one bot's, or (no bot) the whole account's for the dashboard. */
 export async function listLeads(
   db: Db,
   tenantId: string,
-  botId: string,
+  botId: string | undefined,
   options: { since?: Date; limit?: number } = {},
 ): Promise<LeadRow[]> {
   const rows = await withTenant(db, tenantId, (tx) =>
     tx
       .select({
         id: leads.id,
+        botId: leads.botId,
         name: leads.name,
         phone: leads.phoneE164,
         email: leads.email,
@@ -313,7 +315,7 @@ export async function listLeads(
       .innerJoin(channels, eq(channels.id, conversations.channelId))
       .where(
         and(
-          eq(leads.botId, botId),
+          botId ? eq(leads.botId, botId) : undefined,
           eq(leads.status, 'saved'),
           ...(options.since ? [gte(leads.consentedAt, options.since)] : []),
         ),

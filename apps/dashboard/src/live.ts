@@ -11,8 +11,8 @@ const REFRESH: Record<string, string[]> = {
   'source.updated': ['sources', 'bots', 'faqs'],
   'bot.updated': ['bots', 'bot', 'channels'],
   'gap.updated': ['gaps'],
-  'conversation.updated': ['conversations', 'messages', 'conversation'],
-  'message.updated': ['messages', 'conversations'],
+  'conversation.updated': ['conversations', 'messages', 'conversation', 'inbox', 'work', 'leads'],
+  'message.updated': ['messages', 'conversations', 'inbox', 'work'],
 };
 
 export function connectLive(

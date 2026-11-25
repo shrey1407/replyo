@@ -13,7 +13,7 @@ import {
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
 import type { Logger } from '@replyo/observability';
-import { createPrivacyQueue, enqueueIngest, type Queues } from '@replyo/queue';
+import { createPrivacyQueue, enqueueIngest, enqueueSend, type Queues } from '@replyo/queue';
 import express, { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
@@ -28,6 +28,7 @@ import { conversationRoutes } from './routes/conversations.js';
 import { privacyRoutes } from './routes/privacy.js';
 import { sessionRoutes, type SignInLimiter } from './routes/session.js';
 import { teamRoutes } from './routes/team.js';
+import { inboxRoutes } from './routes/inbox.js';
 import { webRoutes } from './routes/web.js';
 
 /**
@@ -147,6 +148,16 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
         return false;
       }
     },
+    async queueSend(tenantId, messageId) {
+      try {
+        await enqueueSend(deps.queues, { tenantId, messageId });
+        return true;
+      } catch (err) {
+        // Saved as queued: the reconciler sends it within about two minutes.
+        logger.warn({ err, message_id: messageId }, 'reply saved but not queued');
+        return false;
+      }
+    },
     live: live.events,
     fetcher: deps.fetcher ?? createSafeFetcher(),
     logger,
@@ -185,6 +196,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...conversationRoutes(ctx),
     ...privacyRoutes(ctx, privacyQueue),
     ...webRoutes(ctx),
+    ...inboxRoutes(ctx),
   ];
 
   const parsers: Record<NonNullable<RouteSpec['body']>, RequestHandler> = {

@@ -18,6 +18,7 @@ import {
   vector,
 } from 'drizzle-orm/pg-core';
 import {
+  conversationNotes,
   handoffs,
   importedOrders,
   leads,
@@ -465,6 +466,7 @@ export const tenantTables = {
   handoffs,
   leads,
   notifications,
+  conversationNotes,
 };
 
 // ---- Phase 4: the dashboard (sign-in, roles, audit log) ----

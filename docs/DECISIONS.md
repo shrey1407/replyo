@@ -103,6 +103,8 @@
 | [D-100](#d-100--the-builders-test-chat-is-the-kit-on-a-session-the-dashboard-starts) | The builder's test chat is the kit, on a session the dashboard starts | 4 |
 | [D-101](#d-101--the-dashboard-reaches-the-chat-api-on-its-own-origin) | The dashboard reaches the chat API on its own origin | 4 |
 | [D-102](#d-102--the-install-check-reads-the-page-through-the-ssrf-safe-fetcher) | The install check reads the page, through the SSRF-safe fetcher | 4 |
+| [D-103](#d-103--the-team-inbox-works-on-handoffs-claim-reply-hand-back-resolve) | The team inbox works on handoffs: claim, reply, hand back, resolve | 5 |
+| [D-104](#d-104--who-may-be-written-to-is-decided-in-code-before-anything-is-queued) | Who may be written to is decided in code, before anything is queued | 5 |
 
 ---
 
@@ -2071,3 +2073,41 @@ D-030.*
 - **Trade-off:** a tag added later by a tag manager can't be seen; the result says so.
 - **Say it like this:** "The install check re-uses our SSRF-hardened fetcher, so a feature that
   fetches user-supplied URLs can't be turned against the internal network."
+
+### D-103 · The team inbox works on handoffs: claim, reply, hand back, resolve
+**Phase 5 · Accepted** · *25 Nov 2026, the joined work after merging tracks B and C.*
+
+- **Problem:** Track B's engine hands chats to a person (a `handoffs` row, the chat in `human`
+  mode); the team needs somewhere to pick them up, without two people answering one customer.
+- **Options:** (a) a shared list everyone answers from; (b) assignment only by an admin;
+  (c) claims on the open handoff — anyone takes a waiting chat, owners and admins give one to
+  someone.
+- **Decision:** (c). `handoffs.claimed_by` says who has it; a claim locks the chat, so of two
+  people claiming at once exactly one wins and the other is told who has it. Replying claims a
+  waiting chat, and replying to a chat the AI is having takes it over (a `taken_over` handoff;
+  an AI message written meanwhile is never sent, D-017). "Back to the AI" ends the handoff;
+  "Resolve" also marks the chat done, and the customer's next message opens it again, answered
+  by the AI. Team notes live in `conversation_notes`, deleted with the chat (contract 5).
+- **Why:** one owner per chat at a time, with no extra workflow to learn.
+- **Trade-off:** no queues, skills-based routing or SLAs yet — a small team doesn't need them.
+- **Say it like this:** "Handoffs are claimed under a row lock, so two agents can never both
+  own a conversation."
+
+### D-104 · Who may be written to is decided in code, before anything is queued
+**Phase 5 · Accepted** · *25 Nov 2026.*
+
+- **Problem:** An agent's reply must follow each app's rules: WhatsApp allows free-form
+  messages only within 24 hours of the customer's last one, nobody should be written to after
+  blocking the bot, and a switched-off channel sends nothing.
+- **Options:** (a) let the send job fail and show the error; (b) check before queuing, and show
+  the same rule in the composer.
+- **Decision:** (b). One function (`replyRule`) answers "may we write now, and if not, why"; the
+  API refuses a reply with `409` and that reason, and the composer shows it before anyone types.
+  A customer who sent STOP still gets a person's reply to their own question (STOP turns off
+  automated replies). Browser notifications say only "A customer is waiting": no names or
+  messages on a locked screen. Leads (personal data given for a stated purpose) are for owners
+  and admins only, and their CSV defuses formulas (T-86).
+- **Why:** the agent learns the rule before writing, not after the message bounces.
+- **Trade-off:** WhatsApp templates (the only way to write after 24 hours) aren't supported yet.
+- **Say it like this:** "Channel policy is enforced server-side before enqueueing, and the UI
+  renders the same rule, so the composer never lets you write a message that can't be sent."

@@ -223,6 +223,8 @@ export interface MessageView {
   /** Only what the dashboard shows: never button data (it holds single-use nonces). */
   sources: { title: string; url?: string; page?: number }[];
   forwarded: boolean;
+  /** Who from the team wrote it (the inbox). */
+  agentName: string | null;
   editedAt: Date | null;
   createdAt: Date;
 }
@@ -277,6 +279,10 @@ export async function listMessages(
       errorCode: m.errorCode,
       sources: sourcesOf(m.payload),
       forwarded: m.payload.forwarded === true,
+      agentName:
+        typeof (m.payload.agent as { name?: unknown } | undefined)?.name === 'string'
+          ? (m.payload.agent as { name: string }).name
+          : null,
       editedAt: m.editedAt,
       createdAt: m.createdAt,
     })),

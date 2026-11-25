@@ -440,3 +440,26 @@ export {
   type LeadRow,
 } from './skills/leads.js';
 export type { PromptMessage } from './ai/prompt.js';
+
+// ---- The team inbox (Phase 5's screens on Phase 4's dashboard) ----
+export {
+  addNote,
+  AGENT_REPLY_MAX,
+  assignConversation,
+  claimConversation,
+  conversationWork,
+  handBackToAi,
+  inboxCounts,
+  InboxError,
+  listInbox,
+  NOTE_MAX,
+  replyAsAgent,
+  replyRule,
+  resolveConversation,
+  retryFailedMessage,
+  WHATSAPP_WINDOW_MS,
+  type ConversationNote,
+  type InboxErrorCode,
+  type InboxFilter,
+  type InboxItem,
+} from './inbox/inbox.js';

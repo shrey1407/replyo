@@ -22,7 +22,7 @@
 | D. AI behaviour | 29 |
 | E. Knowledge-base ingestion | 19 |
 | F. Tools (orders, hours, products, tickets) | 19 |
-| G. Handoff and inbox | 20 |
+| G. Handoff and inbox | 25 |
 | H. Sending and WhatsApp rules | 11 |
 | I. Multi-tenancy and accounts | 27 |
 | J. Privacy (DPDP) | 21 |
@@ -34,7 +34,7 @@
 | P. Web chat: the bubble and link pages | 17 |
 | Q. Bots and bot types | 21 |
 | R. Chat API and developer kit | 26 |
-| **Total** | **349** |
+| **Total** | **354** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -207,6 +207,11 @@
 | EC-G82 | The daily AI budget is used up when a chat is handed over | No AI summary ("read the chat"); the handover itself costs nothing | 5 | Auto |
 | EC-G83 | The mail server refuses the owner's email | Retried by the minute job, 5 tries, then marked failed; the reason in the log, never the address or content | 5 | Auto |
 | EC-G84 | Two runs of the minute job overlap (two workers, a slow mail server) | Each email is leased to one sender first: sent once | 5 | Auto |
+| EC-G100 | Two people claim the same waiting chat at the same moment | One gets it; the other is told who has it | 5 | core `inbox.int.test.ts` |
+| EC-G101 | An agent replies to someone who blocked the bot, or on a switched-off channel | Refused before anything is queued, with the reason; the composer shows it first | 5 | core `inbox.int.test.ts` |
+| EC-G102 | An agent replies on WhatsApp more than 24 hours after the customer's last message | Refused with the reason (templates aren't supported yet); the composer says so before anyone types | 5 | `dashboard/inbox.int.test.ts` |
+| EC-G103 | A resolved chat gets a new message | It opens again, and the AI answers it | 5 | core `inbox.int.test.ts` |
+| EC-G104 | Someone from the team writes into a chat the AI is having | Their reply takes the chat over (a "taken over" handoff), and the AI stays quiet until it's handed back | 5 | core `inbox.int.test.ts` |
 
 ## H. Sending and WhatsApp rules
 

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { onSignedOut, post } from '../api';
 import { connectLive } from '../live';
+import { useInboxCounts } from './inbox';
 import { signOut, useCan, useMe, useResetSession } from '../session';
 import type { Me } from '../types';
 import { ErrorNotice, Loading } from '../ui';
@@ -17,6 +18,7 @@ export function Layout() {
   const location = useLocation();
   const [live, setLive] = useState(false);
   const accountId = me?.account?.id;
+  const counts = useInboxCounts(Boolean(accountId) && can('inbox:work'));
 
   // The server ended the session (expired, signed out elsewhere, removed from the team).
   useEffect(() => {
@@ -56,7 +58,13 @@ export function Layout() {
 
   const links = [
     { to: '/', label: 'Bots', end: true, show: can('bots:read') },
+    {
+      to: '/inbox',
+      label: counts?.waiting ? `Inbox (${counts.waiting})` : 'Inbox',
+      show: can('inbox:work'),
+    },
     { to: '/conversations', label: 'Conversations', show: can('conversations:read') },
+    { to: '/leads', label: 'Leads', show: can('leads:read') },
     { to: '/costs', label: 'Costs', show: can('costs:read') },
     { to: '/team', label: 'Team', show: can('team:read') },
     { to: '/audit', label: 'Audit log', show: can('audit:read') },

@@ -105,6 +105,7 @@ describe('the leads CSV', () => {
     const csv = leadsCsv([
       {
         id: '1',
+        botId: '2',
         name: 'आशा',
         phone: '+919876543210',
         email: null,

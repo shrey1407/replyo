@@ -31,6 +31,8 @@ export interface DashboardContext {
   keyring: Keyring;
   /** Queues a source's reading; false when Redis is down (the reconciler catches up). */
   queueRead(source: Source): Promise<boolean>;
+  /** Queues a saved reply for sending; false when Redis is down (the reconciler catches up). */
+  queueSend(tenantId: string, messageId: string): Promise<boolean>;
   live: LiveEvents;
   /** Fetches public pages only (SSRF-safe): the script tag's install check. */
   fetcher: SafeFetcher;

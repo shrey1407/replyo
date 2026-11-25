@@ -314,7 +314,13 @@ async function upsertConversation(
     })
     .onConflictDoUpdate({
       target: [conversations.tenantId, conversations.contactId],
-      set: { externalChatId: event.chat.externalId, lastInboundAt: now, lastMessageAt: now },
+      // A resolved chat opens again when they write (the inbox's "Done" list).
+      set: {
+        externalChatId: event.chat.externalId,
+        lastInboundAt: now,
+        lastMessageAt: now,
+        status: 'open',
+      },
     })
     .returning();
   return conversation!;

@@ -1,6 +1,7 @@
 import {
   AccountError,
   BotError,
+  InboxError,
   SourceError,
   TelegramConnectError,
   webChat,
@@ -32,7 +33,21 @@ const NOT_FOUND = new Set(['not_found', 'unknown_bot', 'bot_not_found']);
 function statusOf(code: string): number {
   if (NOT_FOUND.has(code)) return 404;
   if (code === 'forbidden') return 403;
-  if (['handle_taken', 'already_member', 'already_connected', 'last_owner'].includes(code)) {
+  if (
+    [
+      'handle_taken',
+      'already_member',
+      'already_connected',
+      'last_owner',
+      // The inbox: someone else has the chat, or the chat can't take a reply now.
+      'claimed_by_other',
+      'blocked',
+      'window_closed',
+      'channel_off',
+      'not_with_team',
+      'not_failed',
+    ].includes(code)
+  ) {
     return 409;
   }
   if (code === 'meta_unreachable' || code === 'telegram_setup_failed') return 502;
@@ -49,7 +64,8 @@ export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, ne
     err instanceof AccountError ||
     err instanceof TelegramConnectError ||
     err instanceof WhatsAppConnectError ||
-    err instanceof webChat.WebChatError
+    err instanceof webChat.WebChatError ||
+    err instanceof InboxError
   ) {
     mapped = new HttpError(statusOf(err.code), err.code, err.message);
   } else if (err instanceof PasswordRuleError) {

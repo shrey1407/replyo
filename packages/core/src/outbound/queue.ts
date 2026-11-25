@@ -20,6 +20,8 @@ export interface QueueReplyInput {
   replyKeyboard?: telegram.ReplyKeyboard;
   /** The AI said it wasn't sure: twice in a row hands the chat to a person (Phase 5). */
   notSure?: boolean;
+  /** Who from the team wrote it (the inbox): shown to the team, never to the customer. */
+  agent?: { id: string; name: string };
 }
 
 /**
@@ -45,6 +47,7 @@ export async function queueReply(tx: TenantTx, input: QueueReplyInput): Promise<
         ...(input.sources ? { sources: input.sources } : {}),
         ...(input.replyKeyboard ? { reply_keyboard: input.replyKeyboard } : {}),
         ...(input.notSure ? { not_sure: true } : {}),
+        ...(input.agent ? { agent: input.agent } : {}),
       },
       status: 'queued',
       sourceEventId: input.sourceEventId,

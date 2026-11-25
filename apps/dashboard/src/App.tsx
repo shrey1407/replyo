@@ -11,6 +11,7 @@ import { Publish } from './pages/bot-publish';
 import { Settings } from './pages/bot-settings';
 import { Bots, NewBot } from './pages/bots';
 import { Conversations } from './pages/conversations';
+import { Inbox, Leads } from './pages/inbox';
 import { Layout, NotFound } from './pages/layout';
 import { PrivacyPage } from './pages/privacy';
 
@@ -49,6 +50,9 @@ const router = createBrowserRouter([
           { path: 'gaps', element: <Gaps /> },
         ],
       },
+      { path: 'inbox', element: <Inbox /> },
+      { path: 'inbox/:conversationId', element: <Inbox /> },
+      { path: 'leads', element: <Leads /> },
       { path: 'conversations', element: <Conversations /> },
       { path: 'conversations/:conversationId', element: <Conversations /> },
       { path: 'costs', element: <Costs /> },

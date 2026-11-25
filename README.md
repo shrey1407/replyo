@@ -195,6 +195,12 @@ even while the bot is a draft (only your team can reach it; "Start over" clears 
 on, the script tag with a "Check my site" button, the React snippet, API keys (a secret key is
 shown once) and the identity secret for logged-in customers.
 
+The **Inbox** has every chat handed to a person: someone asked, the AI wasn't sure, or a
+lookup kept failing. Take one, reply (the box says when an app's rules don't allow it, like
+WhatsApp after 24 hours), keep notes for the team, then hand it back to the AI or resolve it.
+"Notify me" turns on a browser notification when someone new is waiting. **Leads** lists the
+details people gave a lead-capture bot, with a CSV download (owners and admins).
+
 **Sign in locally.** Accounts are by invitation, so first invite yourself as the owner of a new
 account. With the stack up (`docker compose up -d --wait`):
 

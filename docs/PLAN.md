@@ -738,6 +738,14 @@ asks for their name and phone with a clear consent line, saves the lead and emai
   `leads:export`, `handoffs`.
 - *Not this round:* every screen (team inbox, leads list, composer, browser notifications,
   photos in the inbox) — after Phase 4's dashboard.
+- **Joined work after the merge — the inbox and the leads list: built 25 Nov 2026.** The team
+  inbox in the dashboard: chats waiting for a person, mine, all open and done, across bots and
+  channels; claim (two at once: one wins), give to someone (owners and admins), reply under each
+  app's rules (D-104), notes, back to the AI, resolve (the next message reopens it with the AI),
+  delivery ticks and "Send again" for a failed reply, the AI's summary, a waiting count and a
+  browser notification (D-103). A person replying to a chat the AI has takes it over. The leads
+  list with a CSV download (owners and admins). Playwright: a customer asks for a person on
+  Telegram → it waits in the inbox → taken → replied to → resolved.
 
 **We build**
 - **Tools** (D-015): `get_order_status` (Shopify, order CSV or the owner's own API; the order's

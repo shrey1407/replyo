@@ -1587,6 +1587,10 @@ anywhere, and a deleted bot keeps its row and handle for good (D-074).
 | Web (after the merge) | `GET bots/:id/web` (all); `POST …/web/check` (all, 10 a minute) | everyone |
 | | `PATCH bots/:id/web`, `POST …/keys`, `DELETE …/keys/:id`, `POST …/identity-secret` | owner |
 | | `POST bots/:id/test-chat` (D-100) | owner, admin |
+| Inbox (after the merge) | `GET inbox?filter&botId`, `GET inbox/counts`, `GET conversations/:id/work` | everyone |
+| | `POST conversations/:id/{claim,reply,notes,hand-back,resolve}`, `POST messages/:id/retry` | everyone (D-103, D-104) |
+| | `POST conversations/:id/assign` | owner, admin |
+| Leads | `GET leads?botId`, `GET leads/export` (CSV) | owner, admin |
 | Public | `GET public/bots/:handle/privacy` | anyone |
 
 Another account's IDs answer `404`, exactly like IDs that don't exist (EC-I01). Messages are
@@ -1609,6 +1613,18 @@ option: the dashboard's API starts a web session for `test:<user id>`, pinned to
 dashboard's origin, and the AI turn, delivery and the chat API answer it while the bot is a
 draft or its web chat is off. "Start over" deletes that contact and its chat. Deleting a bot
 revokes its keys, ends its web sessions and removes its identity secrets.
+
+**The team inbox (after the merge; D-103, D-104).** It lists open handoffs (waiting, mine, all
+open) and those ended in the last week, oldest waiting first. A claim takes a row lock on the
+chat and sets `handoffs.claimed_by`; replying claims a waiting chat, and replying to a chat the
+AI is having opens a `taken_over` handoff first. `replyRule()` decides before anything is
+queued: not after a block, not on a switched-off channel, and on WhatsApp only within 24 hours
+of the customer's last message. A reply is escaped like our own HTML replies, saved with
+`author: 'agent'` and `payload.agent` (shown to the team, never to the customer, contract 3),
+and queued for the send worker. "Back to the AI" ends the handoff; "Resolve" also sets the chat
+`resolved`, and the customer's next message sets it `open` again (process-event). Notes are
+`conversation_notes`, deleted with the chat. The live hints refetch the inbox, and the
+dashboard raises a content-free browser notification when the waiting count grows.
 
 **Live updates (D-020, D-073).** Socket.IO on the api, WebSocket only, Redis adapter under
 `DASHBOARD_REDIS_PREFIX`. The handshake needs the session cookie and an allowed Origin; the

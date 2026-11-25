@@ -139,6 +139,8 @@ export interface Message {
   errorCode: string | null;
   sources: { title: string; url?: string; page?: number }[];
   forwarded: boolean;
+  /** Who from the team wrote it. */
+  agentName: string | null;
   editedAt: string | null;
   createdAt: string;
 }
@@ -235,3 +237,58 @@ export interface WebView {
 export type InstallCheck =
   | { status: 'installed' | 'not_allowed' | 'wrong_key' | 'missing'; origin: string }
   | { status: 'unreachable'; reason: string };
+
+/** The team inbox (Phase 5's screens). */
+export type InboxFilter = 'waiting' | 'mine' | 'open' | 'done';
+
+export type HandoffReason =
+  'asked' | 'ai' | 'unsure' | 'repeated' | 'angry' | 'tool_failing' | 'budget' | 'taken_over';
+
+export interface InboxItem {
+  conversationId: string;
+  handoffId: string;
+  botId: string;
+  botName: string;
+  channelType: ChannelType;
+  contactName: string | null;
+  reason: HandoffReason;
+  summary: string | null;
+  waitingSince: string;
+  claimedBy: { id: string; name: string } | null;
+  endedAt: string | null;
+  lastMessage: { text: string | null; author: string; at: string } | null;
+}
+
+export interface ConversationWork {
+  mode: 'ai' | 'human';
+  status: 'open' | 'resolved';
+  handoff: {
+    id: string;
+    reason: HandoffReason;
+    note: string | null;
+    summary: string | null;
+    createdAt: string;
+    endedAt: string | null;
+    claimedBy: { id: string; name: string } | null;
+  } | null;
+  notes: {
+    id: string;
+    text: string;
+    author: { id: string; name: string } | null;
+    createdAt: string;
+  }[];
+  reply: { allowed: true } | { allowed: false; code: string; message: string };
+  team: { id: string; name: string }[];
+}
+
+export interface Lead {
+  id: string;
+  botId: string;
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  interest: string | null;
+  channel: string;
+  consentVersion: number;
+  consentedAt: string;
+}

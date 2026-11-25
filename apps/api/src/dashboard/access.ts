@@ -34,7 +34,11 @@ export type Permission =
   | 'account:read'
   | 'account:manage'
   | 'audit:read'
-  | 'privacy:manage';
+  | 'privacy:manage'
+  // The team inbox and the leads list (Phase 5's screens).
+  | 'inbox:work'
+  | 'inbox:assign'
+  | 'leads:read';
 
 /**
  * The role matrix (ARCHITECTURE §11). Owners do everything; admins everything except
@@ -57,6 +61,9 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'account:manage',
     'audit:read',
     'privacy:manage',
+    'inbox:work',
+    'inbox:assign',
+    'leads:read',
   ],
   admin: [
     'bots:read',
@@ -71,8 +78,12 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'account:manage',
     'audit:read',
     'privacy:manage',
+    'inbox:work',
+    'inbox:assign',
+    'leads:read',
   ],
-  agent: ['bots:read', 'conversations:read', 'account:read'],
+  // Agents work the inbox: claim, reply, note, hand back, resolve. Leads are for owners and admins.
+  agent: ['bots:read', 'conversations:read', 'account:read', 'inbox:work'],
 };
 
 export const can = (role: Role, permission: Permission) =>

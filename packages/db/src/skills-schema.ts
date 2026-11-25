@@ -154,6 +154,8 @@ export const HANDOFF_REASONS = [
   'angry',
   'tool_failing',
   'budget',
+  // Someone from the team took the chat from the AI themselves (the inbox).
+  'taken_over',
 ] as const;
 export type HandoffReason = (typeof HANDOFF_REASONS)[number];
 
@@ -168,6 +170,8 @@ export const handoffs = pgTable('handoffs', {
   summary: text('summary'),
   summarizedAt: timestamp('summarized_at', { withTimezone: true }),
   claimedAt: timestamp('claimed_at', { withTimezone: true }),
+  /** The dashboard user handling it; null while it waits (the inbox). */
+  claimedBy: uuid('claimed_by'),
   alertedAt: timestamp('alerted_at', { withTimezone: true }),
   endedAt: timestamp('ended_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -207,5 +211,15 @@ export const notifications = pgTable('notifications', {
   lockedUntil: timestamp('locked_until', { withTimezone: true }),
   lastError: text('last_error'),
   sentAt: timestamp('sent_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** The team's own notes on a chat (the inbox): never sent to the customer. */
+export const conversationNotes = pgTable('conversation_notes', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  conversationId: uuid('conversation_id').notNull(),
+  authorUserId: uuid('author_user_id'),
+  text: text('text').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,7 +1,7 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { get } from '../api';
+import { get, post } from '../api';
 import { channelLabel, plainText, when } from '../format';
 import type { ConversationDetail, ConversationItem, Message, Page } from '../types';
 import { Badge, Empty, ErrorNotice, Loading, SafeLink } from '../ui';
@@ -116,6 +116,17 @@ export function Conversations() {
   );
 }
 
+/** Delivery, as each app reports it ("read" only where the app says so). */
+const DELIVERY: Record<string, string> = {
+  queued: 'sending…',
+  sending: 'sending…',
+  sent: '✓ sent',
+  delivered: '✓✓ delivered',
+  read: '✓✓ read',
+  failed: 'not delivered',
+  cancelled: 'not sent',
+};
+
 const AUTHOR_LABEL: Record<Message['author'], string> = {
   customer: 'Customer',
   ai: 'Bot',
@@ -123,7 +134,13 @@ const AUTHOR_LABEL: Record<Message['author'], string> = {
   system: 'Replyo',
 };
 
-function ConversationView(props: { id: string }) {
+/** One chat's messages. The inbox adds its work panel below them (`children`). */
+export function ConversationView(props: { id: string; children?: ReactNode; canRetry?: boolean }) {
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: (messageId: string) => post(`/api/messages/${messageId}/retry`),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['messages', props.id] }),
+  });
   const detail = useQuery({
     queryKey: ['conversation', props.id],
     queryFn: () => get<ConversationDetail>(`/api/conversations/${props.id}`),
@@ -208,16 +225,32 @@ function ConversationView(props: { id: string }) {
                   </span>
                 ) : null}
                 <span className="meta">
-                  {AUTHOR_LABEL[m.author]} · {when(m.createdAt)}
+                  {m.agentName ? `${m.agentName} (team)` : AUTHOR_LABEL[m.author]} ·{' '}
+                  {when(m.createdAt)}
                   {m.editedAt ? ' · edited' : ''}
-                  {m.status === 'failed' ? ` · not delivered (${m.errorCode ?? 'error'})` : ''}
-                  {m.status === 'cancelled' ? ' · not sent' : ''}
+                  {m.direction === 'outbound' ? ` · ${DELIVERY[m.status] ?? m.status}` : ''}
+                  {m.status === 'failed' ? ` (${m.errorCode ?? 'error'})` : ''}
+                  {m.status === 'failed' && m.direction === 'outbound' && props.canRetry ? (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        className="link"
+                        disabled={retry.isPending}
+                        onClick={() => retry.mutate(m.id)}
+                      >
+                        Send again
+                      </button>
+                    </>
+                  ) : null}
                 </span>
               </div>
             );
           })}
         </div>
       </div>
+      <ErrorNotice error={retry.error} />
+      {props.children}
       <ContactPrivacy conversation={c} />
     </div>
   );
