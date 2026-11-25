@@ -144,6 +144,8 @@ Left as they are, on purpose:
 - Two SMTP senders: the dashboard's (invitations, password resets) and the worker's (owner
   alerts). Same `SMTP_URL` and `EMAIL_FROM`; they can share one later.
 
-Still to do, each needing two tracks: Phase 4's test chat and web publish options, Phase 5's
-team inbox and leads list, order status for a logged-in customer in the example shop, and a
-lead from a link page.
+The parts that needed two tracks were built right after the merge, on 25 Nov 2026: Phase 4's
+test chat and web publish options (D-100 – D-102), Phase 5's team inbox, leads list and
+customers' photos (D-103 – D-105), order status for a logged-in customer in the example shop,
+and a lead from a link page. Each phase's "done when" list in [PLAN.md](PLAN.md) says what is
+proven, and what only you can still do.
