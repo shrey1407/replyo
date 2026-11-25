@@ -33,6 +33,8 @@ export type Permission =
   | 'team:manage'
   | 'account:read'
   | 'account:manage'
+  // Only owners (Phase 6, D-108): export everything, delete the account, change the plan.
+  | 'account:own'
   | 'audit:read'
   | 'privacy:manage'
   // The team inbox and the leads list (Phase 5's screens).
@@ -59,6 +61,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'team:manage',
     'account:read',
     'account:manage',
+    'account:own',
     'audit:read',
     'privacy:manage',
     'inbox:work',

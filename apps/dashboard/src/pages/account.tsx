@@ -11,6 +11,7 @@ import type {
   Role,
   Team as TeamData,
 } from '../types';
+import { CloseAccountCard, ExportCard } from './account-lifecycle';
 import {
   ConfirmFields,
   confirmBody,
@@ -358,6 +359,7 @@ const ZONES: string[] = (() => {
 
 /** The account's own settings, and your password. */
 export function AccountPage() {
+  const { data: me } = useMe();
   const can = useCan();
   const queryClient = useQueryClient();
   const settings = useQuery({
@@ -493,6 +495,12 @@ export function AccountPage() {
         </button>
       </form>
       <TwoStepCard />
+      {me?.account?.role === 'owner' ? (
+        <>
+          <ExportCard />
+          <CloseAccountCard />
+        </>
+      ) : null}
     </div>
   );
 }

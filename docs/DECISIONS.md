@@ -108,6 +108,8 @@
 | [D-105](#d-105--customers-photos-and-files-stay-with-the-app-until-someone-opens-them) | Customers' photos and files stay with the app until opened | 5 |
 | [D-106](#d-106--open-sign-up-confirm-the-email-first-never-say-who-has-an-account) | Open sign-up: confirm the email first, never say who has an account | 6 |
 | [D-107](#d-107--two-step-sign-in-is-optional-and-nudged-dangerous-actions-ask-again) | Two-step sign-in is optional and nudged; dangerous actions ask again | 6 |
+| [D-108](#d-108--an-account-ends-in-two-steps-closed-at-once-deleted-after-30-days) | An account ends in two steps: closed at once, deleted after 30 days | 6 |
+| [D-109](#d-109--operators-work-from-the-command-line-and-every-use-is-written-down) | Operators work from the command line, and every use is written down | 6 |
 
 ---
 
@@ -2190,3 +2192,55 @@ D-030.*
 - **Say it like this:** "Two-step sign-in is TOTP with one-time backup codes, nothing by email
   or SMS; the password step never creates a session, and anything that grants ownership or
   removes a protection re-checks the password and the second factor on the spot."
+
+### D-108 · An account ends in two steps: closed at once, deleted after 30 days
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 1c.*
+
+- **Problem:** An owner must be able to take everything out and to leave, for good — without
+  a mistake, a stolen session or a bug being able to wipe a business in one click.
+- **Options:** delete (a) at once, (b) after a waiting period, (c) after a period the database
+  itself enforces. Export as (d) a JSON dump of every column, (e) chosen columns of chosen
+  tables, as files people can open, with the uploaded files.
+- **Decision:** (c) and (e). Deleting asks for the account's name and "confirm it's you"
+  (D-107). The account closes at once — `tenants.closes_at` is set, its bots answer no one
+  (the AI turn, the web chat, the link page and API keys all see "paused"), the team can send
+  nothing — and every owner is emailed. Any owner can keep it until then. The nightly job then
+  disconnects its channels (Telegram is told to stop) and calls `delete_closed_account()`, a
+  database function that deletes only an account whose date has passed; every table cascades
+  from `tenants`. The app's role still can't delete an account itself (0001). "Export
+  everything" is a ZIP streamed a page at a time: JSON Lines per kind of thing, `account.json`
+  with the team, the uploaded files as they were, and a README. Only listed columns leave; a
+  test fails on any new column or table until someone decides, and secrets never leave.
+- **Why:** 30 days turns a mistake into an email and a click. The database's own refusal means
+  even our own bugs can't delete early. An allowlist with a test keeps "everything" from
+  quietly including tomorrow's secret column.
+- **Trade-off:** for 30 days the data stays, though the bots are silent; that is the point,
+  and the export is there for anyone who wants a copy first. The ZIP is built while it
+  downloads, so a very large account takes as long as its data does; a background job with an
+  emailed link would be the next step.
+- **Say it like this:** "Deletion is soft for 30 days and then enforced by a SECURITY DEFINER
+  function that only deletes accounts past their date; exports are allowlisted, streamed, and
+  tested so a new column can't leak by default."
+
+### D-109 · Operators work from the command line, and every use is written down
+**Phase 6 · Accepted** · *25 Nov 2026, Phase 6 step 1c.*
+
+- **Problem:** Someone at Replyo must be able to see accounts and their usage, pause an
+  abusive one, and help a person locked out of two-step sign-in — without that power becoming
+  the easiest way in.
+- **Options:** (a) an admin page in the dashboard; (b) commands run by an operator, as the
+  operator database role, with a log.
+- **Decision:** (b). `pnpm replyo admin:accounts | admin:usage | admin:suspend |
+  admin:unsuspend | admin:two-step-off`, as `replyo_ops` (it reads every account through
+  explicit policies, D-039). Every command needs `--as <name>`, and changing anything needs a
+  `--reason`. Each use, reading too, adds a line to `operator_actions`: global, and append-only
+  (the operator role can't change or delete a line; the app's role can't even read it).
+  Suspending sets `tenants.status`, stops the bots like closing does, emails the owners with
+  the reason and writes "Replyo" into the account's own audit log.
+- **Why:** an admin page is one more login to steal and one more set of routes to get wrong;
+  a command needs access to the servers, which is already the most guarded thing there is.
+- **Trade-off:** no buttons for support work; a resume project needs few, and each one is
+  easy to add as a command.
+- **Say it like this:** "There is no admin UI: operator actions are CLI commands on a
+  separate least-privilege role, each with a required reason, logged append-only and visible
+  to the affected account."

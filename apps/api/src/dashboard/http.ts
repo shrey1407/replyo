@@ -49,6 +49,8 @@ function statusOf(code: string): number {
       'channel_off',
       'not_with_team',
       'not_failed',
+      // Suspended or waiting to be deleted (D-108).
+      'account_paused',
     ].includes(code)
   ) {
     return 409;

@@ -832,6 +832,12 @@ rupees spent per day — per bot and per channel.
   before turning it off, making new backup codes or making someone an owner (D-107). Every
   dashboard API answer is now `no-store`. Playwright: an owner turns it on, signs in with a
   code and with a backup code, invites a second owner, and turns it off.
+- **Step 1c — the end of an account, and operators: built 25 Nov 2026.** Export everything
+  as a ZIP; delete the account (closed at once, deleted for good after 30 days unless an owner
+  keeps it, by a database function that refuses early); suspended and closing accounts answer
+  no one (D-108). Operator commands, as the operator role, each use logged append-only:
+  accounts, usage, suspend, unsuspend, two-step reset (D-109). Playwright: an owner exports,
+  deletes and keeps the account.
 
 **We build**
 - Open sign-up, email verification, 2FA for owners and admins, an onboarding checklist (create

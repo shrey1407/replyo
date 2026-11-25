@@ -77,6 +77,11 @@ export function plainText(html: string): string {
 const ACTION_WORDS: Record<string, string> = {
   'account.created': 'started the account',
   'account.updated': 'changed the account settings',
+  'account.exported': 'exported everything',
+  'account.close_scheduled': 'set the account to be deleted',
+  'account.kept': 'kept the account (deletion called off)',
+  'account.suspended': 'paused the account',
+  'account.unsuspended': 'unpaused the account',
   'member.invited': 'invited someone',
   'member.joined': 'joined the account',
   'member.role_changed': 'changed a role',

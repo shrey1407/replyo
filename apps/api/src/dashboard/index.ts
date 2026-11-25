@@ -26,6 +26,7 @@ import { dashboardErrors } from './http.js';
 import { createLive } from './live.js';
 import { createMe } from './me.js';
 import { createRateLimiter } from './rate-limit.js';
+import { accountLifecycleRoutes } from './routes/account-lifecycle.js';
 import { botRoutes } from './routes/bots.js';
 import { contentRoutes } from './routes/content.js';
 import { conversationRoutes } from './routes/conversations.js';
@@ -248,6 +249,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
   const routes: RouteSpec[] = [
     ...sessionRoutes(ctx, signInLimiter),
     ...twoStepRoutes(ctx, signInLimiter, createMe(ctx)),
+    ...accountLifecycleRoutes(ctx),
     ...teamRoutes(ctx),
     ...botRoutes(ctx),
     ...contentRoutes(ctx),

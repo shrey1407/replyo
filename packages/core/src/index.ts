@@ -219,6 +219,30 @@ export {
   type AuditView,
 } from './accounts/audit.js';
 export {
+  accountAnswers,
+  accountState,
+  closeAccountNow,
+  closeDueAccounts,
+  CLOSE_AFTER_DAYS,
+  keepAccount,
+  ownersOf,
+  scheduleClosing,
+  type AccountState,
+  type CloseDependencies,
+  type Owner,
+} from './accounts/lifecycle.js';
+export {
+  EXPORT_DATASETS,
+  NOT_EXPORTED,
+  writeAccountExport,
+  type ExportSummary,
+} from './accounts/export.js';
+export {
+  accountClosingMessage,
+  accountDeletedMessage,
+  accountExportedMessage,
+  accountKeptMessage,
+  accountPausedByReplyoMessage,
   createMemoryMailer,
   createSmtpMailer,
   dashboardLinks,

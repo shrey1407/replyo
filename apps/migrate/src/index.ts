@@ -34,6 +34,7 @@ import {
 import { createOpenAiProvider, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
 import { createLogger } from '@replyo/observability';
 import { plugins } from '@replyo/plugins';
+import { ADMIN_COMMANDS, AdminUsageError, isAdminCommand, runAdminCommand } from './admin.js';
 import {
   isManageCommand,
   MANAGE_COMMANDS,
@@ -55,6 +56,8 @@ import {
  *   connect-whatsapp  connects a WhatsApp number (bring-your-own, D-029); the access token and
  *                     app secret come from WHATSAPP_ACCESS_TOKEN and WHATSAPP_APP_SECRET
  *   bots, bot:…, content:…   bots and their content, until the dashboard (manage.ts, D-055)
+ *   admin:…           Replyo's operators: accounts, usage, suspending, two-step resets — as
+ *                     the operator role, every use logged (admin.ts, D-109)
  */
 
 const COMMANDS = [
@@ -66,6 +69,7 @@ const COMMANDS = [
   'connect-telegram',
   'connect-whatsapp',
   ...MANAGE_COMMANDS,
+  ...ADMIN_COMMANDS,
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -97,6 +101,22 @@ async function withAppDb<T>(work: (db: Db, pool: pg.Pool) => Promise<T>): Promis
   });
   try {
     return await work(createDb(pool), pool);
+  } finally {
+    await pool.end();
+  }
+}
+
+/** The operator role (D-039, D-109): sees every account; only the admin commands use it. */
+async function withOpsPool<T>(work: (pool: pg.Pool) => Promise<T>): Promise<T> {
+  if (!config.DATABASE_OPS_URL)
+    throw new Error(`${command} needs DATABASE_OPS_URL (the operator role)`);
+  const pool = createPool(config.DATABASE_OPS_URL, {
+    applicationName: `replyo-${command}`,
+    max: 1,
+    onError: (err) => logger.error({ err }, 'database pool error'),
+  });
+  try {
+    return await work(pool);
   } finally {
     await pool.end();
   }
@@ -373,6 +393,13 @@ try {
       if (seedAllowed) await runSeed();
       break;
     default:
+      if (isAdminCommand(command)) {
+        await runAdminCommand(command, process.argv.slice(3), {
+          withOpsPool,
+          out: (line) => void process.stdout.write(`${line}\n`),
+        });
+        break;
+      }
       if (isManageCommand(command)) {
         await runManageCommand(command, process.argv.slice(3), {
           withAppDb,
@@ -421,6 +448,7 @@ try {
   const parseError = (err as { code?: unknown }).code;
   if (
     err instanceof UsageError ||
+    err instanceof AdminUsageError ||
     err instanceof SourceError ||
     (err instanceof BotError && isManageCommand(command)) ||
     (typeof parseError === 'string' && parseError.startsWith('ERR_PARSE_ARGS'))

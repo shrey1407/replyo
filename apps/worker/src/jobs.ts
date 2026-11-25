@@ -249,6 +249,12 @@ export function startJobWorkers(options: {
     // Imported orders keep keyed hashes of customers' phones and emails (Phase 5): erasure
     // matches them with the same pepper.
     pepper: core.pepper,
+    // Accounts whose owners deleted them 30 days ago go for good (Phase 6, D-108).
+    closing: {
+      keyring: core.keyring,
+      telegramBaseUrl: core.telegramBaseUrl,
+      ...(core.mailer ? { mailer: core.mailer } : {}),
+    },
     logger,
   });
 

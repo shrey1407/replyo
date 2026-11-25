@@ -53,9 +53,14 @@ export const tenants = pgTable('tenants', {
   name: text('name').notNull(),
   timezone: text('timezone').notNull().default('Asia/Kolkata'),
   settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default({}),
-  status: text('status', { enum: ['active', 'suspended', 'deleted'] })
+  /** Suspended: paused by Replyo's operators (D-109); its bots answer no one. */
+  status: text('status', { enum: ['active', 'suspended'] })
     .notNull()
     .default('active'),
+  suspendedReason: text('suspended_reason'),
+  /** Set while an owner's deletion waits (D-108): the account goes for good at this moment. */
+  closesAt: timestamp('closes_at', { withTimezone: true }),
+  closeRequestedBy: uuid('close_requested_by'),
   ...timestamps,
 });
 
@@ -533,6 +538,18 @@ export const authTwoFactors = pgTable('auth_two_factors', {
   failedVerificationCount: integer('failed_verification_count').notNull().default(0),
   lockedUntil: timestamp('locked_until', { withTimezone: true }),
   ...timestamps,
+});
+
+/** Every operator command, who ran it and why (D-109). Global and append-only. */
+export const operatorActions = pgTable('operator_actions', {
+  id: id(),
+  operator: text('operator').notNull(),
+  action: text('action').notNull(),
+  accountId: uuid('account_id'),
+  targetUserId: uuid('target_user_id'),
+  reason: text('reason'),
+  details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const ROLES = ['owner', 'admin', 'agent'] as const;

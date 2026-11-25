@@ -32,6 +32,9 @@ export function createMe(ctx: Pick<DashboardContext, 'pool' | 'access'>) {
             name: active.name,
             role: active.role,
             permissions: ROLE_PERMISSIONS[active.role],
+            // Suspended by Replyo, or waiting to be deleted (D-108, D-109): every page says so.
+            status: active.status,
+            closesAt: active.closesAt,
           }
         : null,
       csrfToken: access.csrfTokenFor(session.id),

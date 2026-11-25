@@ -1,6 +1,7 @@
 import { telegram, type ChannelType } from '@replyo/channels';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { accountAnswers } from '../accounts/lifecycle.js';
 import { queueReply } from '../outbound/queue.js';
 
 const {
@@ -13,6 +14,7 @@ const {
   handoffs,
   memberships,
   messages,
+  tenants,
 } = schema;
 
 /**
@@ -34,6 +36,7 @@ export type InboxErrorCode =
   | 'channel_off'
   | 'not_with_team'
   | 'not_failed'
+  | 'account_paused'
   | 'invalid_input';
 
 export class InboxError extends Error {
@@ -74,8 +77,17 @@ export function replyRule(row: {
   channelStatus: string;
   blockedAt: Date | null;
   lastInboundAt: Date | null;
+  /** The account's state: nothing is sent while it is suspended or closing (D-108). */
+  account?: { status: string; closesAt: Date | null };
   now?: Date;
 }): { allowed: true } | { allowed: false; code: InboxErrorCode; message: string } {
+  if (row.account && !accountAnswers(row.account)) {
+    return {
+      allowed: false,
+      code: 'account_paused',
+      message: 'This account is paused or being deleted: nothing can be sent from it.',
+    };
+  }
   if (row.blockedAt) {
     return {
       allowed: false,
@@ -212,10 +224,12 @@ async function lockChat(tx: TenantTx, conversationId: string) {
       channelType: channels.type,
       channelStatus: channels.status,
       blockedAt: contacts.blockedAt,
+      account: { status: tenants.status, closesAt: tenants.closesAt },
     })
     .from(conversations)
     .innerJoin(channels, eq(channels.id, conversations.channelId))
     .innerJoin(contacts, eq(contacts.id, conversations.contactId))
+    .innerJoin(tenants, eq(tenants.id, conversations.tenantId))
     .where(eq(conversations.id, conversationId))
     .for('update', { of: conversations });
   if (!row) throw new InboxError('not_found', 'That conversation was not found.');
@@ -445,10 +459,12 @@ export async function conversationWork(db: Db, tenantId: string, conversationId:
         channelType: channels.type,
         channelStatus: channels.status,
         blockedAt: contacts.blockedAt,
+        account: { status: tenants.status, closesAt: tenants.closesAt },
       })
       .from(conversations)
       .innerJoin(channels, eq(channels.id, conversations.channelId))
       .innerJoin(contacts, eq(contacts.id, conversations.contactId))
+      .innerJoin(tenants, eq(tenants.id, conversations.tenantId))
       .where(eq(conversations.id, conversationId));
     if (!chat) throw new InboxError('not_found', 'That conversation was not found.');
     const [handoff] = await tx

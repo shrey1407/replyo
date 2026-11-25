@@ -1,4 +1,12 @@
-import { findPendingErasures, processErasure, purgeRetention } from '@replyo/core';
+import {
+  accountDeletedMessage,
+  closeDueAccounts,
+  findPendingErasures,
+  processErasure,
+  purgeRetention,
+  type AlertMailer,
+} from '@replyo/core';
+import type { Keyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
 import type { Logger } from '@replyo/observability';
 import {
@@ -28,6 +36,11 @@ export function startPrivacyJobs(options: {
   pool?: pg.Pool;
   /** IDENTITY_HASH_PEPPER, to find imported orders by keyed hashes (processErasure). */
   pepper?: string;
+  /**
+   * Deleting accounts whose 30 days are up (D-108), after the nightly purge: Telegram is told
+   * to stop with each bot's own token, and the owners are emailed. Off when not given.
+   */
+  closing?: { keyring: Keyring; telegramBaseUrl: string; mailer?: AlertMailer };
   logger: Logger;
 }): { close(): Promise<void> } {
   const { db, pool, logger } = options;
@@ -66,6 +79,25 @@ export function startPrivacyJobs(options: {
         { accounts: result.accounts, sessions: result.sessions, ...result.totals },
         'retention purge finished',
       );
+      if (options.closing) {
+        const { mailer, ...cleanup } = options.closing;
+        const closed = await closeDueAccounts({ db, pool, logger, ...cleanup });
+        for (const account of closed) {
+          // IDs only in the logs (D-023); the owners hear by email.
+          logger.info({ tenant_id: account.tenantId }, 'account deleted after 30 days');
+          for (const owner of account.owners) {
+            await mailer
+              ?.send(
+                accountDeletedMessage({
+                  to: owner.email,
+                  name: owner.name,
+                  accountName: account.name,
+                }),
+              )
+              .catch((err: unknown) => logger.warn({ err }, 'account deleted email failed'));
+          }
+        }
+      }
       return result.totals;
     },
     { connection: options.connection, prefix: options.prefix, concurrency: 2 },

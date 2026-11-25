@@ -24,7 +24,7 @@
 | F. Tools (orders, hours, products, tickets) | 19 |
 | G. Handoff and inbox | 25 |
 | H. Sending and WhatsApp rules | 11 |
-| I. Multi-tenancy and accounts | 36 |
+| I. Multi-tenancy and accounts | 43 |
 | J. Privacy (DPDP) | 21 |
 | K. Analytics and cost | 11 |
 | L. Infrastructure failures | 15 |
@@ -34,7 +34,7 @@
 | P. Web chat: the bubble and link pages | 17 |
 | Q. Bots and bot types | 21 |
 | R. Chat API and developer kit | 26 |
-| **Total** | **367** |
+| **Total** | **374** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -494,6 +494,13 @@ New cases found while building the dashboard, numbered from 70 within their sect
 | EC-I106 | A backup code is used twice, or typed with spaces or capitals | Twice: refused the second time. Spaces, dashes and capitals don't matter | 6 | `auth.int.test.ts`, `dashboard/two-step.int.test.ts` |
 | EC-I107 | Setting up is left halfway (the QR code shown, no code typed) | Sign-in doesn't change; setting up again replaces the unfinished secret | 6 | `auth.int.test.ts` |
 | EC-I108 | The phone's clock is off | Codes from 30 seconds either side still work; beyond that, the page says to check the phone's clock | 6 | review (`createOTP` window) |
+| EC-I109 | An owner deletes the account by mistake | It closes at once but stays 30 days: any owner presses "Keep this account" and the bots answer again | 6 | `dashboard/account-lifecycle.int.test.ts` |
+| EC-I110 | Customers write to a closing or suspended account's bot | Their messages are kept, unanswered; the link page and the bubble act as for a paused bot; the team can send nothing | 6 | core `account-lifecycle.int.test.ts` |
+| EC-I111 | One owner deletes the account, another wants it | Every owner is emailed each time; any owner can keep it | 6 | `dashboard/account-lifecycle.int.test.ts` |
+| EC-I112 | The nightly deletion runs as an owner presses "Keep" | The account's row is locked: one wins whole. The database deletes only an account still past its date, and a lost race undoes the disconnects | 6 | core `account-lifecycle.int.test.ts` |
+| EC-I113 | An export stops halfway | The download breaks rather than looking complete; the audit log and the owners' email already say it was taken | 6 | review (`routes/account-lifecycle.ts`) |
+| EC-I114 | An operator suspends an account | Its bots stop; owners are emailed the reason; the audit log says "Replyo"; the team can still sign in, read and export | 6 | migrate `admin.int.test.ts` |
+| EC-I115 | Someone loses their phone and their backup codes | An operator turns two-step sign-in off after checking it's them (`admin:two-step-off`, with the reason); they are emailed | 6 | migrate `admin.int.test.ts` |
 | EC-J70 | DELETE EVERYTHING on WhatsApp without being asked first | An ordinary message: nothing is deleted | 4 | Auto |
 | EC-J71 | "Cancel" is tapped, then "Delete everything" on the same question | The first tap uses the nonce up; the second does nothing | 4 | Auto |
 | EC-J72 | The erasure job runs while the goodbye is still queued | It waits (up to 10 minutes) for the goodbye to go out, then deletes | 4 | Auto |

@@ -40,7 +40,10 @@ export interface UserAccount {
   tenantId: string;
   name: string;
   role: Role;
+  /** active, or suspended by Replyo's operators (D-109). */
   status: string;
+  /** Set while the account waits to be deleted (D-108). */
+  closesAt: Date | null;
 }
 
 /** The accounts a signed-in user belongs to (EC-I11). `userId` comes from the session only. */
@@ -50,8 +53,15 @@ export async function accountsOfUser(pool: pg.Pool, userId: string): Promise<Use
     name: string;
     role: Role;
     status: string;
-  }>('SELECT tenant_id, name, role, status FROM user_accounts($1)', [userId]);
-  return rows.map((r) => ({ tenantId: r.tenant_id, name: r.name, role: r.role, status: r.status }));
+    closes_at: Date | null;
+  }>('SELECT tenant_id, name, role, status, closes_at FROM user_accounts($1)', [userId]);
+  return rows.map((r) => ({
+    tenantId: r.tenant_id,
+    name: r.name,
+    role: r.role,
+    status: r.status,
+    closesAt: r.closes_at,
+  }));
 }
 
 /** The user's role in one account, read inside that account's RLS scope. */

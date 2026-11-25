@@ -77,6 +77,52 @@ export const patch = <T>(path: string, body: unknown) => api<T>('PATCH', path, b
 export const del = <T>(path: string) => api<T>('DELETE', path);
 export const upload = <T>(path: string, file: File) => api<T>('POST', path, undefined, { file });
 
+/**
+ * A POST whose answer is a file to save (the account export): saved with the name the server
+ * gives. A "no" (wrong password, not allowed) comes back as JSON, like any other answer.
+ */
+export async function postForDownload(path: string, body: unknown): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
+      },
+      body: JSON.stringify(body),
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new ApiError(0, 'offline', "Couldn't reach Replyo. Check your connection and try again.");
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    if (res.status === 401) signedOutHandler();
+    throw new ApiError(
+      res.status,
+      data.error ?? 'error',
+      data.message ?? 'Something went wrong. Please try again.',
+      data,
+    );
+  }
+  const name =
+    /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'download';
+  let blob: Blob;
+  try {
+    blob = await res.blob();
+  } catch {
+    throw new ApiError(0, 'broken_download', 'The download stopped halfway. Please try again.');
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return name;
+}
+
 /** The message to show for any failure. */
 export const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : 'Something went wrong. Please try again.';

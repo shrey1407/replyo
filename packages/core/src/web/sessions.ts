@@ -2,10 +2,11 @@ import { randomToken, sha256 } from '@replyo/crypto';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import type pg from 'pg';
+import { accountAnswers } from '../accounts/lifecycle.js';
 import { WEB_TEST_PREFIX, WEB_USER_PREFIX, WEB_VISITOR_PREFIX } from '../identity.js';
 import type { VerifiedWebUser } from './identity-token.js';
 
-const { bots, channels, contacts, conversations, webSessions } = schema;
+const { bots, channels, contacts, conversations, tenants, webSessions } = schema;
 
 /**
  * Web chat sessions (D-063, ARCHITECTURE §18.10). Starting one finds (or creates) the bot's web
@@ -230,6 +231,13 @@ export async function startWebSession(
     const [bot] = await tx.select().from(bots).where(eq(bots.id, input.botId));
     if (!bot) throw new WebChatError('bot_not_found', 'No such bot.');
     if (input.requireLive && bot.status !== 'live') {
+      throw new WebChatError('bot_not_live', 'This bot is not live.');
+    }
+    // A suspended or closing account's bots look like any paused bot to the public (D-108).
+    const [account] = await tx
+      .select({ status: tenants.status, closesAt: tenants.closesAt })
+      .from(tenants);
+    if (input.requireLive && (!account || !accountAnswers(account))) {
       throw new WebChatError('bot_not_live', 'This bot is not live.');
     }
     const opened = await openWebConversation(tx, input);

@@ -225,6 +225,21 @@ password?" sends a reset link to Mailpit too.
 - `pnpm replyo accounts --email you@example.com` lists the accounts someone is in.
 - After pulling new code, rebuild first: `docker compose build migrate api dashboard`.
 
+**Your sign-in and your account (Phase 6).** On the Account page: turn on two-step sign-in
+(scan the QR code with an authenticator app; save the ten backup codes), download everything
+in the account as a ZIP, or delete the account — its bots stop at once, and any owner can keep
+it for 30 days. Each of these asks for your password again (and a code, with two-step on).
+
+**Operator commands.** Replyo's own operators work from the command line only, as the
+operator database role; every use is written to a log nobody can change (D-109):
+
+```bash
+pnpm replyo admin:accounts --as you
+pnpm replyo admin:usage --as you --account <account id>
+pnpm replyo admin:suspend --as you --account <account id> --reason "why"
+pnpm replyo admin:two-step-off --as you --email them@example.com --reason "how you checked"
+```
+
 **Connect Telegram from the dashboard.** Open a bot → Publish, follow the @BotFather steps, and
 paste the token into the password box. Locally the worker long-polls Telegram, as for the demo
 bots. The token is used once, kept encrypted, and never shown again. Then press "Go live": a

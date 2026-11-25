@@ -12,6 +12,13 @@ const { auditLogs, authUsers } = schema;
 export type AuditAction =
   | 'account.created'
   | 'account.updated'
+  // Phase 6, D-108, D-109: everything exported, a deletion set or called off, and Replyo's
+  // operators pausing the account (actor null: "Replyo").
+  | 'account.exported'
+  | 'account.close_scheduled'
+  | 'account.kept'
+  | 'account.suspended'
+  | 'account.unsuspended'
   | 'member.invited'
   | 'member.joined'
   | 'member.role_changed'

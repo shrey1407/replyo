@@ -17,6 +17,7 @@
     "@replyo/shared": "workspace:*",
     "csv-parse": "^7.0.3",
     "drizzle-orm": "^0.45.4",
+    "fflate": "^0.8.3",
     "linkedom": "^0.18.15",
     "mammoth": "^1.13.0",
     "nodemailer": "^10.6.1",

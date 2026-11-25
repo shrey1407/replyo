@@ -9,6 +9,14 @@
 //   pnpm replyo content:list demo-store
 //   pnpm replyo bot:set demo-clinic --type qa --contact "Call 98xxxxxx10"
 //
+// Replyo's operators (Phase 6, D-109), as the operator role, every use written down:
+//
+//   pnpm replyo admin:accounts --as <you> [--state active|suspended|closing]
+//   pnpm replyo admin:usage --as <you> --account <id> [--month 2026-11]
+//   pnpm replyo admin:suspend --as <you> --account <id> --reason "<why>"
+//   pnpm replyo admin:unsuspend --as <you> --account <id> --reason "<why>"
+//   pnpm replyo admin:two-step-off --as <you> --email <address> --reason "<how you checked>"
+//
 // Each command runs once in a throwaway `migrate` container (apps/migrate/src/manage.ts lists
 // them all). A file is piped in on stdin, so the container never sees your disk. After pulling
 // new code, rebuild it first: docker compose build migrate
@@ -22,7 +30,9 @@ if (!command || command === 'help' || command === '--help') {
     'usage: pnpm replyo <bots | bot:create | bot:set | content:list | content:text |\n' +
       '                    content:file | content:url | content:faq | content:resync |\n' +
       '                    content:remove | keys | keys:create | keys:revoke |\n' +
-      '                    identity:rotate | web:origins | web:on | web:off> …\n' +
+      '                    identity:rotate | web:origins | web:on | web:off |\n' +
+      '                    admin:accounts | admin:usage | admin:suspend |\n' +
+      '                    admin:unsuspend | admin:two-step-off> …\n' +
       'Examples: see the top of scripts/replyo.mjs, or the README.\n',
   );
   process.exit(command ? 0 : 2);

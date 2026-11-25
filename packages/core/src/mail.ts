@@ -163,24 +163,150 @@ export function twoStepChangedMessage(input: {
   name: string;
   on: boolean;
   accountLink: string;
+  /** Turned off by Replyo's operators, after the person lost their phone and codes (D-109). */
+  bySupport?: boolean;
 }): MailMessage {
-  const lines = input.on
+  const lines = input.bySupport
     ? [
-        `Hi ${input.name}, two-step sign-in is now on for your Replyo sign-in.`,
-        'Each time you sign in, Replyo asks for a code from your authenticator app after your password. Keep your backup codes somewhere safe.',
-        "If this wasn't you, reset your password now, then turn two-step sign-in off and on again.",
+        `Hi ${input.name}, Replyo support turned off two-step sign-in for your Replyo sign-in, as you asked.`,
+        'Signing in now needs only your password. Turn it on again from the Account page, with your new phone.',
+        "If you didn't ask for this, reset your password now and reply to this email.",
       ]
-    : [
-        `Hi ${input.name}, two-step sign-in was turned off for your Replyo sign-in.`,
-        'Signing in now needs only your password.',
-        "If this wasn't you, reset your password now and turn two-step sign-in back on.",
-      ];
+    : input.on
+      ? [
+          `Hi ${input.name}, two-step sign-in is now on for your Replyo sign-in.`,
+          'Each time you sign in, Replyo asks for a code from your authenticator app after your password. Keep your backup codes somewhere safe.',
+          "If this wasn't you, reset your password now, then turn two-step sign-in off and on again.",
+        ]
+      : [
+          `Hi ${input.name}, two-step sign-in was turned off for your Replyo sign-in.`,
+          'Signing in now needs only your password.',
+          "If this wasn't you, reset your password now and turn two-step sign-in back on.",
+        ];
   return {
     to: input.to,
     subject: input.on ? 'Two-step sign-in is on' : 'Two-step sign-in was turned off',
     text: [...lines, '', input.accountLink].join('\n'),
     html: layout(lines, { label: 'Open your account', url: input.accountLink }),
   };
+}
+
+/** A plain message, with a link when there is one: what every account notice below shares. */
+function notice(
+  to: string,
+  subject: string,
+  lines: string[],
+  link?: { label: string; url: string },
+): MailMessage {
+  return {
+    to,
+    subject,
+    text: [...lines, ...(link ? ['', link.url] : [])].join('\n'),
+    html: link
+      ? layout(lines, link)
+      : [
+          '<!doctype html><html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#1f2933">',
+          ...lines.map((p) => `<p>${escapeHtml(p)}</p>`),
+          '</body></html>',
+        ].join(''),
+  };
+}
+
+/** An owner set the account to be deleted (D-108): every owner hears, with the date. */
+export function accountClosingMessage(input: {
+  to: string;
+  name: string;
+  accountName: string;
+  byName: string;
+  closesAt: Date;
+  accountLink: string;
+}): MailMessage {
+  return notice(
+    input.to,
+    `${input.accountName} will be deleted on ${input.closesAt.toUTCString()}`,
+    [
+      `Hi ${input.name}, ${input.byName} set the Replyo account ${input.accountName} to be deleted.`,
+      `Its bots have stopped answering. On ${input.closesAt.toUTCString()} the account and everything in it — bots, content, chats, leads — will be deleted for good.`,
+      'To keep it, open the Account page and choose "Keep this account" before then.',
+    ],
+    { label: 'Open the account', url: input.accountLink },
+  );
+}
+
+export function accountKeptMessage(input: {
+  to: string;
+  name: string;
+  accountName: string;
+  byName: string;
+  accountLink: string;
+}): MailMessage {
+  return notice(
+    input.to,
+    `${input.accountName} will not be deleted`,
+    [
+      `Hi ${input.name}, ${input.byName} called off the deletion of the Replyo account ${input.accountName}.`,
+      'Its bots answer again.',
+    ],
+    { label: 'Open the account', url: input.accountLink },
+  );
+}
+
+/** Sent by the nightly job once the account is gone; there is nothing left to link to. */
+export function accountDeletedMessage(input: {
+  to: string;
+  name: string;
+  accountName: string;
+}): MailMessage {
+  return notice(input.to, `${input.accountName} was deleted`, [
+    `Hi ${input.name}, the Replyo account ${input.accountName} was deleted, as an owner asked 30 days ago.`,
+    'Its bots, content, chats and everything else in it are gone. Your own sign-in still works, for any other account you are in.',
+  ]);
+}
+
+/** Everything was exported (D-108): customers' data left Replyo, so every owner hears. */
+export function accountExportedMessage(input: {
+  to: string;
+  name: string;
+  accountName: string;
+  byName: string;
+  at: Date;
+  accountLink: string;
+}): MailMessage {
+  return notice(
+    input.to,
+    `Everything in ${input.accountName} was exported`,
+    [
+      `Hi ${input.name}, ${input.byName} downloaded an export of everything in the Replyo account ${input.accountName} on ${input.at.toUTCString()}: bots, content, chats, customers and leads.`,
+      "If that wasn't expected, check the account's audit log and talk to them.",
+    ],
+    { label: 'Open the account', url: input.accountLink },
+  );
+}
+
+/** Replyo's operators paused or unpaused the account (D-109). */
+export function accountPausedByReplyoMessage(input: {
+  to: string;
+  name: string;
+  accountName: string;
+  paused: boolean;
+  reason: string;
+  accountLink: string;
+}): MailMessage {
+  return notice(
+    input.to,
+    input.paused ? `Replyo paused ${input.accountName}` : `${input.accountName} is running again`,
+    input.paused
+      ? [
+          `Hi ${input.name}, Replyo paused the account ${input.accountName}: its bots don't answer anyone for now.`,
+          `The reason: ${input.reason}`,
+          'You can still sign in, read everything and export it. Reply to this email to talk about it.',
+        ]
+      : [
+          `Hi ${input.name}, Replyo unpaused the account ${input.accountName}: its bots answer again.`,
+          `Note: ${input.reason}`,
+        ],
+    { label: 'Open the account', url: input.accountLink },
+  );
 }
 
 /** Links carry their secret after `#`: browsers never send it to a server or a Referer. */

@@ -820,8 +820,8 @@ Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 | `subscriptions`, `payment_events` | Billing (P6) | Razorpay IDs; `payment_events.event_id` unique |
 
 **Global tables (no tenant):** `wa_rate_cards` (market, category, ₹ rate, `effective_from`),
-`llm_prices` (model, $ per million tokens, `effective_from`), `plans`, and the auth library's
-tables. The raw inbox, `webhook_events`, was planned as global; it is tenant-scoped (D-043).
+`llm_prices` (model, $ per million tokens, `effective_from`), `plans`, the auth library's
+tables, and `operator_actions` (every operator command, append-only, D-109). The raw inbox, `webhook_events`, was planned as global; it is tenant-scoped (D-043).
 
 **Important indexes:** `messages (tenant_id, conversation_id, created_at)` ·
 `conversations (tenant_id, status, mode, last_message_at DESC)` · HNSW on `kb_chunks.embedding`

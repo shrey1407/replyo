@@ -8,7 +8,16 @@ export interface Me {
   /** twoStep: two-step sign-in is on (D-107). */
   user: { id: string; name: string; email: string; twoStep: boolean };
   accounts: { id: string; name: string; role: Role }[];
-  account: { id: string; name: string; role: Role; permissions: string[] } | null;
+  account: {
+    id: string;
+    name: string;
+    role: Role;
+    permissions: string[];
+    /** suspended: paused by Replyo (D-109). */
+    status: 'active' | 'suspended';
+    /** Set while the account waits to be deleted (D-108). */
+    closesAt: string | null;
+  } | null;
   csrfToken: string;
 }
 

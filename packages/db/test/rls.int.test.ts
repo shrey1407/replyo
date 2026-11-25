@@ -28,6 +28,8 @@ const GLOBAL_TABLES = [
   'auth_accounts',
   'auth_verifications',
   'auth_two_factors',
+  // Operators' commands (D-109): an account may be deleted later; the record stays.
+  'operator_actions',
 ];
 
 const noop = () => undefined;

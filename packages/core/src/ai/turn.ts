@@ -16,6 +16,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import { accountAnswers } from '../accounts/lifecycle.js';
 import { botProfile, type BotSkills } from '../bots.js';
 import { hasConsent } from '../consent.js';
 import { isTestContact, verifiedIdentityOf } from '../identity.js';
@@ -201,7 +202,13 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   if (!leased) throw new AiTurnBusyError();
 
   const [row] = await tx
-    .select({ contact: contacts, channel: channels, bot: bots, timezone: tenants.timezone })
+    .select({
+      contact: contacts,
+      channel: channels,
+      bot: bots,
+      timezone: tenants.timezone,
+      account: { status: tenants.status, closesAt: tenants.closesAt },
+    })
     .from(contacts)
     .innerJoin(channels, eq(channels.id, leased.channelId))
     .innerJoin(bots, eq(bots.id, channels.botId))
@@ -214,7 +221,9 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
     return done('skipped', reason);
   };
   if (!row) return skip('missing');
-  const { contact, channel, bot, timezone } = row;
+  const { contact, channel, bot, timezone, account } = row;
+  // Suspended by Replyo, or waiting to be deleted: no one is answered, not even the test chat.
+  if (!accountAnswers(account)) return skip('account_paused');
   if (leased.mode !== 'ai') return skip('human_mode');
   // The builder's test chat is answered before the bot goes live (Phase 4): only the team can
   // reach it.
