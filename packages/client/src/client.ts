@@ -2,7 +2,7 @@ import { ReplyoError } from './errors.js';
 import { callApi, type HttpOptions } from './http.js';
 import { readEventStream, type SseEvent } from './sse.js';
 import { resolveStorage } from './storage.js';
-import type { BotInfo, ChatMessage, ChatState, StorageLike } from './types.js';
+import type { BotInfo, ChatMessage, ChatState, ServerSession, StorageLike } from './types.js';
 
 /**
  * The framework-free chat client (D-052): sessions, sending with retries, history, live events
@@ -18,6 +18,12 @@ export interface ReplyoClientOptions {
   publishableKey?: string;
   /** Replyo's own pages only (the shareable link): the bot's handle instead of a key. */
   bot?: string;
+  /**
+   * A session your own server started, instead of a key (Replyo's dashboard uses this for its
+   * test chat). Called whenever a session is needed: first, and again when one expires.
+   * Nothing is kept in storage.
+   */
+  getSession?: () => Promise<ServerSession>;
   /** A logged-in user: an identity token your server signed. */
   identityToken?: string | null;
   /**
@@ -137,7 +143,7 @@ const sortByTime = (a: ChatMessage, b: ChatMessage) =>
 
 export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
   if (!options.apiUrl) throw new Error('Replyo: apiUrl is required.');
-  if (!options.publishableKey && !options.bot) {
+  if (!options.publishableKey && !options.bot && !options.getSession) {
     throw new Error('Replyo: pass a publishableKey (pk_…).');
   }
   if (options.publishableKey?.startsWith('sk_')) {
@@ -156,7 +162,7 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
     typingMs: options.timing?.typingMs ?? 30_000,
   };
   const storage = resolveStorage(options.storage);
-  const scope = options.publishableKey ?? `bot:${options.bot}`;
+  const scope = options.publishableKey ?? (options.bot ? `bot:${options.bot}` : 'server-session');
   const keys = { visitor: `replyo:${scope}:visitor`, session: `replyo:${scope}:session` };
   const locale =
     options.locale ?? (typeof navigator !== 'undefined' ? navigator.language : undefined);
@@ -240,6 +246,13 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
   }
 
   async function createSession(): Promise<string> {
+    if (options.getSession) {
+      // Started by the app's own server: used as it is, never stored.
+      const started = await options.getSession();
+      session = { token: started.token, expiresAt: Date.parse(started.expiresAt) };
+      set({ bot: started.bot, identity: 'visitor', botCheck: null });
+      return started.token;
+    }
     if (!identityToken && options.getIdentityToken) identityToken = await freshIdentity();
     identitySubject = subjectOf(identityToken);
     if (!identityToken) {

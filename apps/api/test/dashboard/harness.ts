@@ -8,7 +8,13 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { loadDashboardConfig } from '@replyo/config';
-import { addMember, createAccount, createMemoryMailer, type Role } from '@replyo/core';
+import {
+  addMember,
+  createAccount,
+  createMemoryMailer,
+  type Role,
+  type SafeFetcher,
+} from '@replyo/core';
 import { createDb, createPool, withTenant } from '@replyo/db';
 import { createLogger } from '@replyo/observability';
 import { createQueues } from '@replyo/queue';
@@ -112,7 +118,7 @@ export interface TestMember {
 
 export type DashboardHarness = Awaited<ReturnType<typeof startDashboard>>;
 
-export async function startDashboard() {
+export async function startDashboard(options: { fetcher?: SafeFetcher } = {}) {
   const telegram: FakeTelegramServer = await startFakeTelegram();
   const pool = createPool(testUrls.app, {
     applicationName: 'test-dashboard',
@@ -158,6 +164,7 @@ export async function startDashboard() {
     config,
     mailer,
     socketRecheckMs: 300,
+    ...(options.fetcher ? { fetcher: options.fetcher } : {}),
   });
   const app = createApp({ logger, readinessChecks: [], routers: [dashboard.router] });
   const server = await new Promise<Server>((resolve) => {

@@ -5,11 +5,11 @@ import { useCan } from '../session';
 import type { Bot, Channel, Source } from '../types';
 import { Badge, ConfirmDialog, CopyButton, ErrorNotice, Field, Loading } from '../ui';
 import { useBot, useBotId } from './bot';
+import { TestChat, WebPublish } from './bot-web';
 
 /**
- * Publish: switch the bot on, and put it where people are. Telegram and WhatsApp are here now;
- * the test chat and the web options (script tag, link and QR code, React snippet, API keys)
- * arrive with the web kit (track A) and slot into the marked places below.
+ * Publish: try the bot, switch it on, and put it where people are: a website, its link, an
+ * app (bot-web.tsx), Telegram and WhatsApp.
  */
 export function Publish() {
   const botId = useBotId();
@@ -28,24 +28,12 @@ export function Publish() {
     <div className="stack" style={{ maxWidth: 820 }}>
       <GoLive bot={b} canChange={can('bots:write')} />
 
-      <section className="card placeholder" data-testid="test-chat-placeholder">
-        <h2>Test chat</h2>
-        <p>
-          Try the bot here before people see it. This arrives with the web kit (Phase 3): the kit's
-          chat panel will sit in this box.
-        </p>
-      </section>
+      {can('bots:write') ? <TestChat bot={b} /> : null}
 
       <TelegramCard bot={b} channel={telegram} canConnect={can('channels:manage')} />
       <WhatsAppCard bot={b} channel={whatsapp} canConnect={can('channels:manage')} />
 
-      <section className="card placeholder" data-testid="web-publish-placeholder">
-        <h2>Website, link and app</h2>
-        <p>
-          A script tag for any website (with an install check), a shareable link with its QR code,
-          the React snippet and API keys — these arrive with the web kit (Phase 3).
-        </p>
-      </section>
+      <WebPublish bot={b} canManage={can('channels:manage')} />
 
       <section className="card">
         <h2>Privacy notice</h2>

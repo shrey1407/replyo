@@ -3,6 +3,7 @@ import {
   BotError,
   SourceError,
   TelegramConnectError,
+  webChat,
   WhatsAppConnectError,
 } from '@replyo/core';
 import { PasswordRuleError } from '@replyo/auth';
@@ -25,7 +26,7 @@ export class HttpError extends Error {
   }
 }
 
-const NOT_FOUND = new Set(['not_found', 'unknown_bot']);
+const NOT_FOUND = new Set(['not_found', 'unknown_bot', 'bot_not_found']);
 
 /** The status for each kind of "no" the core can give. */
 function statusOf(code: string): number {
@@ -47,7 +48,8 @@ export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, ne
     err instanceof SourceError ||
     err instanceof AccountError ||
     err instanceof TelegramConnectError ||
-    err instanceof WhatsAppConnectError
+    err instanceof WhatsAppConnectError ||
+    err instanceof webChat.WebChatError
   ) {
     mapped = new HttpError(statusOf(err.code), err.code, err.message);
   } else if (err instanceof PasswordRuleError) {

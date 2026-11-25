@@ -24,5 +24,6 @@ export {
   type MessagePayload,
   type MessageStatus,
   type ReplyoClient,
+  type ServerSession,
   type Source,
 } from '@replyo/client';

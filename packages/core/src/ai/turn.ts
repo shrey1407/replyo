@@ -18,7 +18,7 @@ import {
 } from 'drizzle-orm';
 import { botProfile, type BotSkills } from '../bots.js';
 import { hasConsent } from '../consent.js';
-import { verifiedIdentityOf } from '../identity.js';
+import { isTestContact, verifiedIdentityOf } from '../identity.js';
 import { recordGap } from '../knowledge/gaps.js';
 import { queueReply, type QueueReplyInput } from '../outbound/queue.js';
 import * as texts from '../texts.js';
@@ -216,11 +216,14 @@ async function prepare(tx: TenantTx, job: AiTurnJob, owner: string): Promise<Pre
   if (!row) return skip('missing');
   const { contact, channel, bot, timezone } = row;
   if (leased.mode !== 'ai') return skip('human_mode');
+  // The builder's test chat is answered before the bot goes live (Phase 4): only the team can
+  // reach it.
+  const testChat = channel.type === 'web' && isTestContact(contact.externalId);
   // A paused or draft bot keeps saving messages but doesn't answer (EC-Q07).
-  if (bot.status !== 'live') return skip('bot_not_live');
+  if (bot.status !== 'live' && !testChat) return skip('bot_not_live');
   if (contact.optedOutAt) return skip('opted_out');
   if (contact.blockedAt) return skip('blocked');
-  if (channel.status !== 'active') return skip('channel_not_active');
+  if (channel.status !== 'active' && !testChat) return skip('channel_not_active');
   // Nothing reaches the AI on Telegram before "Agree" (D-037).
   if (channel.type === 'telegram' && !hasConsent(contact)) return skip('no_consent');
 

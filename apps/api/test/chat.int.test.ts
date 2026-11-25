@@ -5,7 +5,8 @@
  */
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { webChat } from '@replyo/core';
+import { updateBot, webChat } from '@replyo/core';
+import { uuidv7 } from '@replyo/shared';
 import { withTenant } from '@replyo/db';
 import { createLiveSubscriber } from '@replyo/live';
 import { createLogger } from '@replyo/observability';
@@ -240,7 +241,8 @@ describe('POST /v1/sessions: who may start a chat', () => {
         name: 'Kurta Corner',
         handle: shop.handle,
         handoff: true,
-        privacyUrl: 'https://replyo.example/privacy',
+        // The bot's own privacy page (EC-J14), as on Telegram and WhatsApp.
+        privacyUrl: `https://replyo.example/privacy/${shop.handle}`,
       },
     });
   });
@@ -612,5 +614,64 @@ describe('abuse limits and the bot check (T-36, EC-P05)', () => {
     });
     expect(errorOf(await start({ turnstileToken: 'fail' }))).toBe('bot_check_failed');
     expect((await start({ turnstileToken: 'pass' })).status).toBe(201);
+  });
+});
+
+describe("the builder's test chat (Phase 4)", () => {
+  const DASHBOARD = 'https://dashboard.replyo.test';
+  const historyFrom = async (token: string, origin: string) =>
+    (
+      await request(app)
+        .get('/v1/messages')
+        .set('authorization', `Bearer ${token}`)
+        .set('origin', origin)
+    ).body as { messages: webChat.WebMessage[] };
+
+  it('answers a draft bot whose web chat is off, only on the page that started it', async () => {
+    const draft = await w.bot({ name: 'Draft Bakery', allowedOrigins: [SHOP] });
+    await updateBot(w.harness.db, draft.tenantId, draft.botId, { status: 'draft' });
+    await webChat.setWebChatEnabled(w.harness.db, draft.tenantId, draft.botId, false);
+    // Visitors can't reach it...
+    expect((await startSession({}, { key: draft.publishableKey })).status).toBe(403);
+
+    // ...but the team's test chat can, from the dashboard's page and nowhere else.
+    const userId = uuidv7();
+    const test = await webChat.startTestChat(w.harness.db, {
+      tenantId: draft.tenantId,
+      botId: draft.botId,
+      userId,
+      name: 'Asha',
+      origin: DASHBOARD,
+    });
+    expect((await send(test.token, 'Hello?', clientId(), 'https://copycat.example')).status).toBe(
+      403,
+    );
+    expect((await send(test.token, 'Do you deliver to Pune?', clientId(), DASHBOARD)).status).toBe(
+      202,
+    );
+    const page = await waitFor(
+      async () => {
+        const h = await historyFrom(test.token, DASHBOARD);
+        return h.messages.length === 2 ? h : undefined;
+      },
+      { what: "the draft bot's answer" },
+    );
+    expect(page.messages.map((m) => m.author)).toEqual(['bot', 'visitor']);
+
+    // "Start over": the old chat is gone, and the next one starts empty.
+    await webChat.resetTestChat(w.harness.db, {
+      tenantId: draft.tenantId,
+      botId: draft.botId,
+      userId,
+    });
+    const again = await webChat.startTestChat(w.harness.db, {
+      tenantId: draft.tenantId,
+      botId: draft.botId,
+      userId,
+      name: 'Asha',
+      origin: DASHBOARD,
+    });
+    expect(again.conversationId).not.toBe(test.conversationId);
+    expect((await historyFrom(again.token, DASHBOARD)).messages).toEqual([]);
   });
 });

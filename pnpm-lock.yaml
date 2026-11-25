@@ -129,6 +129,9 @@ importers:
 
   apps/dashboard:
     dependencies:
+      '@replyo/react':
+        specifier: workspace:*
+        version: link:../../packages/react
       '@tanstack/react-query':
         specifier: ^5.108.4
         version: 5.108.4(@types/react@19.3.0)(react@19.3.1)

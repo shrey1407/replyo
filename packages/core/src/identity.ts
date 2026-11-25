@@ -25,6 +25,13 @@ type ContactIdentity = Pick<
 /** Web contacts are `user:<id>` when signed in, `visitor:<random id>` when not. */
 export const WEB_USER_PREFIX = 'user:';
 export const WEB_VISITOR_PREFIX = 'visitor:';
+/**
+ * The builder's test chat (Phase 4): `test:<dashboard user id>`, one per person per bot. It is
+ * answered while the bot is still a draft, or its web chat is off, so owners can try a bot
+ * before anyone else can reach it.
+ */
+export const WEB_TEST_PREFIX = 'test:';
+export const isTestContact = (externalId: string) => externalId.startsWith(WEB_TEST_PREFIX);
 
 export function verifiedIdentityOf(contact: ContactIdentity): VerifiedIdentity {
   const identity: VerifiedIdentity = {};

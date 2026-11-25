@@ -15,6 +15,7 @@ export type {
   ConnectionState,
   MessagePayload,
   MessageStatus,
+  ServerSession,
   Source,
   StorageLike,
 } from './types.js';

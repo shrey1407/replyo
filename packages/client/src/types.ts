@@ -36,6 +36,14 @@ export interface ChatMessage {
   payload: MessagePayload;
 }
 
+/** A session the app's own server started (the `getSession` option). */
+export interface ServerSession {
+  token: string;
+  /** ISO 8601. */
+  expiresAt: string;
+  bot: BotInfo;
+}
+
 export interface BotInfo {
   name: string;
   handle: string;

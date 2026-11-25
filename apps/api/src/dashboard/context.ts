@@ -1,6 +1,6 @@
 import type { AuthService } from '@replyo/auth';
 import type { DashboardConfig } from '@replyo/config';
-import type { Mailer, Source } from '@replyo/core';
+import type { Mailer, SafeFetcher, Source } from '@replyo/core';
 import type { Keyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
 import type { Logger } from '@replyo/observability';
@@ -32,6 +32,8 @@ export interface DashboardContext {
   /** Queues a source's reading; false when Redis is down (the reconciler catches up). */
   queueRead(source: Source): Promise<boolean>;
   live: LiveEvents;
+  /** Fetches public pages only (SSRF-safe): the script tag's install check. */
+  fetcher: SafeFetcher;
   logger: Logger;
 }
 

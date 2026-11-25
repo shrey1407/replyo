@@ -94,6 +94,10 @@ const ACTION_WORDS: Record<string, string> = {
   'contact.exported': "exported a person's data",
   'contact.erase_requested': "asked to delete a person's data",
   'contact.erased': "deleted a person's data",
+  'web.updated': 'changed where a bot can chat on the web',
+  'api_key.created': 'created an API key',
+  'api_key.revoked': 'revoked an API key',
+  'identity_secret.rotated': 'made a new identity secret',
 };
 export const actionWords = (action: string) => ACTION_WORDS[action] ?? action;
 

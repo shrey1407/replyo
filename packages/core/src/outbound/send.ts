@@ -2,6 +2,7 @@ import { telegram, web, whatsapp } from '@replyo/channels';
 import type { Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
+import { isTestContact } from '../identity.js';
 import { telegramTokenContext } from '../telegram/connect.js';
 import { whatsAppTokenContext } from '../whatsapp/connect.js';
 import { htmlToWhatsApp } from '../whatsapp/render.js';
@@ -137,7 +138,9 @@ export async function sendOutboundMessage(
         return stop('cancelled', 'human_took_over');
       }
       if (channel.status === 'disconnected') return stop('cancelled', 'channel_disconnected');
-      if (channel.status !== 'active' || (!token && channel.type !== 'web')) {
+      // The builder's test chat works while the web chat is off (Phase 4).
+      const testChat = channel.type === 'web' && isTestContact(contact.externalId);
+      if ((channel.status !== 'active' && !testChat) || (!token && channel.type !== 'web')) {
         return stop('failed', 'channel_paused');
       }
       // WhatsApp: free-form replies only within 24 h of the customer's last message (§18.2);

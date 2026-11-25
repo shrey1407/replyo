@@ -32,9 +32,9 @@
 | N. Telegram | 42 |
 | O. Both apps (multi-channel) | 10 |
 | P. Web chat: the bubble and link pages | 17 |
-| Q. Bots and bot types | 20 |
-| R. Chat API and developer kit | 24 |
-| **Total** | **346** |
+| Q. Bots and bot types | 21 |
+| R. Chat API and developer kit | 26 |
+| **Total** | **349** |
 
 ## A. Webhooks and delivery from Meta
 
@@ -455,6 +455,8 @@ The public chat API, `@replyo/client` and `@replyo/react` (D-052, ARCHITECTURE Â
 | EC-R69 | A logged-in user's token is refreshed (same user) | The chat carries on; only a different user, or a logout, starts a new chat and clears the screen | 3 | Auto |
 | EC-R70 | A message is refused for good (too long, the web chat switched off) | It stays on screen as "Not sent", with Retry; other messages keep going | 3 | Auto |
 | EC-R71 | An app passes a theme value containing CSS (`#000;} body{display:none`) | `;`, braces and angle brackets are removed: a theme can't add CSS rules | 3 | Auto |
+| EC-R100 | The script tag is added by a tag manager, so it isn't in the page's HTML | The install check can't see it and says so, instead of claiming it's missing for sure | 4 | `dashboard/web.int.test.ts` |
+| EC-R101 | The script tag on a site is copied from another bot, or the site isn't allowed yet | The install check says which: another key, or a website still to add | 4 | `dashboard/web.int.test.ts` |
 
 
 ## Phase 4 additions (track C)
@@ -487,3 +489,4 @@ New cases found while building the dashboard, numbered from 70 within their sect
 | EC-Q71 | An owner goes live with no content ready | A warning first; if they go ahead, the bot says it doesn't know yet and shares their contact | 4 | Manual |
 | EC-Q72 | An uploaded file's name looks like a path (`../../etc/notes.pdf`) | The name is only a label (`.._.._etc_notes.pdf`); the bytes decide the type | 4 | Auto |
 | EC-Q73 | A Telegram token is pasted with a typo | A clear reason ("does not look like a bot token"); the field is emptied, and nothing is logged | 4 | Auto |
+| EC-Q100 | The owner wants to try a bot before it goes live, or while its web chat is off | The test chat answers it like the live bot (a `test:` contact); visitors still get nothing until it goes live; "Start over" deletes the test chat | 4 | `chat.int.test.ts`, Playwright `builder.spec.ts` |

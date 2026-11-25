@@ -67,6 +67,12 @@
 | [D-051](#d-051--accounts-have-many-bots-and-each-bots-settings-drive-the-ai) | Accounts with many bots; each bot drives the AI | 2 |
 | [D-052](#d-052--a-developer-kit-in-layers-like-rainbowkit-on-wagmi) | Developer kit in layers, like RainbowKit | 3 |
 | [D-053](#d-053--phase-order-after-phase-1-knowledge-developer-kit-builder-skills) | Phase order after Phase 1 | 2–7 |
+| [D-054](#d-054--uploaded-files-live-in-postgres-until-phase-7-then-s3) | Uploaded files live in Postgres until Phase 7, then S3 | 2 |
+| [D-055](#d-055--a-command-line-instead-of-an-admin-api-until-the-dashboard) | A command line instead of an admin API until the dashboard | 2 |
+| [D-056](#d-056--every-change-to-a-source-gets-its-own-read-and-an-older-read-gives-way) | Every change to a source gets its own read, and an older read… | 2 |
+| [D-057](#d-057--the-daily-ai-budget-counts-conversations-not-reading-content) | The daily AI budget counts conversations, not reading content | 2 |
+| [D-058](#d-058--phases-3-and-5-are-built-in-parallel-with-written-contracts) | Phases 3 and 5 built in parallel, with written contracts | 3–5 |
+| [D-059](#d-059--phase-4-joins-as-a-third-track) | Phase 4 joins as a third track | 4 |
 | [D-060](#d-060--a-web-message-arrives-like-a-webhook) | A web message arrives like a webhook | 3 |
 | [D-061](#d-061--publishable-and-secret-keys-found-by-their-hash) | Publishable and secret keys, found by their hash | 3 |
 | [D-062](#d-062--logged-in-users-a-standard-jwt-signed-by-the-owners-server) | Logged-in users: a standard JWT signed by the owner's server | 3 |
@@ -77,6 +83,26 @@
 | [D-067](#d-067--the-kits-styles-scoped-classes-css-variables-and-a-style-element) | The kit's styles: scoped classes, CSS variables, a style element | 3 |
 | [D-068](#d-068--the-bubble-and-the-link-pages-the-kit-in-preact-served-with-a-policy-per-bot) | The bubble and link pages: the kit in Preact, a policy per bot | 3 |
 | [D-069](#d-069--shipping-the-kit-semver-trusted-publishing-and-a-size-budget) | Shipping the kit: semver, trusted publishing, a size budget | 3 |
+| [D-070](#d-070--sign-in-with-better-auth-roles-and-invitations-in-our-own-tables) | Sign-in with Better Auth; roles and invitations in our own tables | 4 |
+| [D-071](#d-071--better-auth-as-a-library-not-a-router) | Better Auth as a library, not a router | 4 |
+| [D-072](#d-072--the-dashboard-and-its-api-share-one-origin) | The dashboard and its API share one origin | 4 |
+| [D-073](#d-073--live-updates-come-from-the-job-queues-own-events) | Live updates come from the job queues' own events | 4 |
+| [D-074](#d-074--deleting-a-bot-keeps-its-conversations-until-retention-ends) | Deleting a bot keeps its conversations until retention ends | 4 |
+| [D-075](#d-075--every-delete-my-data-becomes-one-request-and-one-job-deletes) | Every "delete my data" becomes one request, and one job deletes | 4 |
+| [D-076](#d-076--the-retention-purge-runs-inside-each-accounts-own-scope) | The retention purge runs inside each account's own scope | 4 |
+| [D-077](#d-077--every-bot-gets-its-own-privacy-notice-written-from-what-it-does) | Every bot gets its own privacy notice, written from what it does | 4 |
+| [D-080](#d-080--tool-calling-the-model-proposes-code-runs-it--a-loop-on-top-of-the-reply-form) | Tool calling: the model proposes, code runs it — a loop on top of… | 5 |
+| [D-081](#d-081--the-plugin-interface-v1-its-own-tiny-package-the-same-one-built-in-tools-use) | The plugin interface v1: its own tiny package, the same one… | 5 |
+| [D-082](#d-082--proving-who-you-are-is-codes-job-fixed-messages-and-telegrams-own-button) | Proving who you are is code's job: fixed messages and Telegram's… | 5 |
+| [D-083](#d-083--imported-orders-keep-the-customer-only-as-keyed-hashes) | Imported orders keep the customer only as keyed hashes | 5 |
+| [D-084](#d-084--products-are-a-catalog-searched-by-a-tool-not-pieces-of-content) | Products are a catalog searched by a tool, not pieces of content | 5 |
+| [D-085](#d-085--your-own-api-signed-requests-nothing-trusted-from-the-answer) | "Your own API": signed requests, nothing trusted from the answer | 5 |
+| [D-086](#d-086--handoff-triggers-are-decided-by-code-from-what-happened) | Handoff triggers are decided by code, from what happened | 5 |
+| [D-087](#d-087--leads-asked-once-under-a-consent-line-written-by-code-with-details-the-ai-never-touches) | Leads: asked once, under a consent line written by code, with… | 5 |
+| [D-088](#d-088--owner-emails-go-through-an-outbox-sent-by-a-minute-job-over-smtp) | Owner emails go through an outbox, sent by a minute job over SMTP | 5 |
+| [D-100](#d-100--the-builders-test-chat-is-the-kit-on-a-session-the-dashboard-starts) | The builder's test chat is the kit, on a session the dashboard starts | 4 |
+| [D-101](#d-101--the-dashboard-reaches-the-chat-api-on-its-own-origin) | The dashboard reaches the chat API on its own origin | 4 |
+| [D-102](#d-102--the-install-check-reads-the-page-through-the-ssrf-safe-fetcher) | The install check reads the page, through the SSRF-safe fetcher | 4 |
 
 ---
 
@@ -1991,3 +2017,57 @@ D-030.*
   email twice (at-least-once, D-006).
 - **Say it like this:** "Owner emails use the outbox pattern — written in the same transaction
   as the lead, sent by a minute job — so chats never wait on SMTP and nothing is lost."
+
+### D-100 · The builder's test chat is the kit, on a session the dashboard starts
+**Phase 4 · Accepted** · *25 Nov 2026, the joined work after merging tracks A and C.*
+
+- **Problem:** Owners should try a bot before anyone else can reach it, in the same chat people
+  will use. But a draft bot doesn't answer, and the web chat may still be off.
+- **Options:** (a) a separate "preview" endpoint that calls the AI directly; (b) the link page in
+  a frame, after going live; (c) the kit's own `<ChatPanel />` on a real web session that the
+  dashboard's API starts for the signed-in person, answered by the normal pipeline.
+- **Decision:** (c). `POST /api/bots/:id/test-chat` starts a session for a `test:<user id>`
+  contact, pinned to the dashboard's origin; the kit gained a `getSession` option to use a
+  session an app's own server started. The AI turn, delivery and the chat API answer `test:`
+  contacts while the bot is a draft or its web chat is off; nothing else changes for them.
+  "Start over" deletes the test contact, and its chat with it.
+- **Why:** the test is the real thing — same pipeline, same content, same kit — and the
+  dashboard is built on the SDK it sells, so the SDK gets used every day.
+- **Trade-off:** test answers cost AI money and show up in conversations and costs (marked as
+  "(test)"), which is honest about what they are.
+- **Say it like this:** "We dogfood our own SDK: the dashboard's test chat is the React kit on a
+  server-started session, through the same pipeline as production."
+
+### D-101 · The dashboard reaches the chat API on its own origin
+**Phase 4 · Accepted** · *25 Nov 2026.*
+
+- **Problem:** The test chat calls the chat API, but the dashboard's content policy only allows
+  `connect-src 'self'`, and the API lives on another origin (`localhost:3000` here, a separate
+  host in production).
+- **Options:** (a) widen the policy to the API's origin per deployment; (b) pass `/v1/` through
+  the dashboard's proxy, like `/api` and the WebSocket already are (D-072).
+- **Decision:** (b). nginx (and Vite in development) forwards `/v1/` to the api, with live
+  replies unbuffered; the QR code comes inline from the API as SVG, shown as a `data:` image.
+  The link, the script tag and the React snippet still point at the public API address.
+- **Why:** the policy stays `'self'`, and the dashboard needs no per-deployment configuration.
+- **Trade-off:** test chats reach the API through one proxy hop, so their per-IP limits count
+  the proxy, not the person: fine for a team, and Phase 7 puts everything behind one load
+  balancer anyway.
+- **Say it like this:** "We kept a strict CSP by proxying the SDK's API through the dashboard's
+  own origin instead of allow-listing another host."
+
+### D-102 · The install check reads the page, through the SSRF-safe fetcher
+**Phase 4 · Accepted** · *25 Nov 2026.*
+
+- **Problem:** "Is my script tag installed?" The bubble's sessions start inside Replyo's own
+  frame, so they can't tell which website the bubble is on.
+- **Options:** (a) record the embedding page from the frame's referrer; (b) fetch the page the
+  owner names and look for the tag.
+- **Decision:** (b). `POST /api/bots/:id/web/check` fetches the page through the same
+  SSRF-safe fetcher as website content (public addresses only, 2 MB, 8 s), finds the
+  `/v1/bubble.js` tag and its key, and answers: installed, not allowed yet, another key,
+  missing, or unreachable. 10 checks a minute per person.
+- **Why:** an explicit, explainable check that never trusts the browser, and no tracking.
+- **Trade-off:** a tag added later by a tag manager can't be seen; the result says so.
+- **Say it like this:** "The install check re-uses our SSRF-hardened fetcher, so a feature that
+  fetches user-supplied URLs can't be turned against the internal network."

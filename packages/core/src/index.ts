@@ -11,6 +11,8 @@ export {
 export { redactSensitive, REDACTED } from './ai/redact.js';
 export {
   verifiedIdentityOf,
+  isTestContact,
+  WEB_TEST_PREFIX,
   WEB_USER_PREFIX,
   WEB_VISITOR_PREFIX,
   type VerifiedIdentity,

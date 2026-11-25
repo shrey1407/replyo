@@ -651,6 +651,14 @@ be deleted, it really happens.
   go live, plus a hostile customer name shown as text and a deletion from the dashboard.
   *Still to do after track A merges:* the test chat and the web publish options (script tag,
   link and QR code, React snippet, API keys), and the Playwright steps that use them.
+- **Joined work after the merge — built 25 Nov 2026.** The test chat is the kit's own
+  `<ChatPanel />` on a session the dashboard's API starts, answered while the bot is still a
+  draft (D-100). "Website, link and app" on the publish screen: the web chat on or off, the
+  websites it may run on, the shareable link and its QR code, the script tag with an install
+  check that reads the page through the SSRF-safe fetcher (D-102), the React snippet, API keys
+  (owners create and revoke them; a secret key is shown once) and the identity secret for
+  logged-in customers. The dashboard reaches the chat API on its own origin (D-101). Deleting a
+  bot revokes its keys and ends its web chats. Playwright now runs the whole story.
 
 **We build**
 - Auth (Better Auth library): login, secure sessions, roles (owner / admin / agent), invites,
@@ -680,13 +688,13 @@ plain text · erasure leaves no personal data in the database, S3 or Redis · Pl
 end: sign in → create a bot → add a PDF → test → publish → chat on its link page.
 
 **Done when**
-- [ ] Someone who has never seen Replyo creates, feeds, tests and publishes a Q&A bot on a
-      shareable link and on Telegram in under 10 minutes. *(Telegram: done — the Playwright
-      run takes under a minute; the test chat and the shareable link come with track A.)*
-- [ ] All tests above green. *(Green: auth flows, the role × route matrix, cross-account API and
+- [x] Someone who has never seen Replyo creates, feeds, tests and publishes a Q&A bot on a
+      shareable link and on Telegram in under 10 minutes. *(Playwright does it in about 25
+      seconds: invitation → sign in → Q&A bot → PDF → test chat → Telegram → live → a chat on
+      its link page.)*
+- [x] All tests above green. *(Auth flows, the role × route matrix, cross-account API and
       WebSocket tests, XSS as plain text, erasure leaving nothing in the database (Redis holds
-      IDs only and no media is stored yet), Playwright up to connecting Telegram. After track A:
-      the test-chat and link-page steps.)*
+      IDs only; files stay in Postgres until Phase 7's S3), and the Playwright story above.)*
 
 **Interview takeaway:** sessions vs tokens, RBAC, building a product on your own SDK, job
 progress in a UI, DPDP rights.

@@ -137,7 +137,9 @@ test.beforeAll(async () => {
   inviteLink = await inviteFirstOwner();
 });
 
-test('an invited owner builds a bot from a PDF and puts it on Telegram', async ({ page }) => {
+test('an invited owner builds a bot from a PDF, tests it, and puts it on its link and Telegram', async ({
+  page,
+}) => {
   failOnDialogs(page);
 
   // Accept the invitation: name and password, then straight into the account.
@@ -171,10 +173,17 @@ test('an invited owner builds a bot from a PDF and puts it on Telegram', async (
   await expect(row).toBeVisible();
   await expect(row.getByText(/^Ready · \d+ pieces?$/)).toBeVisible({ timeout: 60_000 });
 
-  // Publish: the places for track A's kit are marked; Telegram connects with the token.
+  // Publish: first try the bot in the test chat (the kit's own chat panel), still a draft.
   await page.getByRole('link', { name: 'Publish' }).click();
-  await expect(page.getByTestId('test-chat-placeholder')).toBeVisible();
-  await expect(page.getByTestId('web-publish-placeholder')).toBeVisible();
+  const testChat = page.getByTestId('test-chat');
+  await expect(
+    testChat.getByText(/You're chatting with Clinic Helper's AI assistant/),
+  ).toBeVisible();
+  await testChat.getByLabel('Your message').fill('Do you open on Sundays?');
+  await testChat.getByLabel('Your message').press('Enter');
+  await expect(testChat.getByText('You: Do you open on Sundays?')).toBeVisible();
+  await expect(testChat.getByText(/\(mock AI\)/).last()).toBeVisible({ timeout: 30_000 });
+  // Telegram connects with the token.
   const tokenField = page.getByLabel('Bot token');
   await expect(tokenField).toHaveAttribute('type', 'password');
   await tokenField.fill(fakeToken);
@@ -184,6 +193,17 @@ test('an invited owner builds a bot from a PDF and puts it on Telegram', async (
   await expect(page.locator('body')).not.toContainText(fakeToken.split(':')[1]!);
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page.getByText('The bot answers everywhere it is connected.')).toBeVisible();
+
+  // Live on the web too: its shareable link page chats like anywhere else.
+  const link = await page.getByTestId('link-url').innerText();
+  const visitor = await page.context().newPage();
+  failOnDialogs(visitor);
+  await visitor.goto(link);
+  await visitor.getByLabel('Your message').fill('What are your fees?');
+  await visitor.getByLabel('Your message').press('Enter');
+  await expect(visitor.getByText('You: What are your fees?')).toBeVisible();
+  await expect(visitor.getByText(/\(mock AI\)/).last()).toBeVisible({ timeout: 30_000 });
+  await visitor.close();
 
   // The bot's own privacy notice is public.
   const privacyHref = await page

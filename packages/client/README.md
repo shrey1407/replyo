@@ -37,6 +37,9 @@ chat.send('Do you ship to Pune?');
   pass the token to `chat.solveBotCheck(token)`.
 - **Storage:** the anonymous visitor's ID lives in `localStorage`. Pass `storage` for another
   synchronous store (on React Native, MMKV for example), or `null` to keep it in memory.
+- **A session your server started:** instead of a key, pass `getSession()`, returning
+  `{ token, expiresAt, bot }` from your own server; it's called again when the session ends,
+  and nothing is stored. Replyo's dashboard uses this for its test chat.
 
 On your server only, `@replyo/client/server` signs identity tokens:
 

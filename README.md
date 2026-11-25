@@ -189,6 +189,12 @@ add its content and watch it being read, make it yours, connect Telegram or What
 conversations, answer the gap list, see costs, manage the team, and export or delete a
 person's data. Each bot also gets a public privacy page, at `/privacy/<its handle>`.
 
+A bot's **Publish** page starts with a **test chat**: the kit's own chat panel, which answers
+even while the bot is a draft (only your team can reach it; "Start over" clears it). Below it,
+**Website, link and app** has the shareable link and its QR code, the websites the bot may run
+on, the script tag with a "Check my site" button, the React snippet, API keys (a secret key is
+shown once) and the identity secret for logged-in customers.
+
 **Sign in locally.** Accounts are by invitation, so first invite yourself as the owner of a new
 account. With the stack up (`docker compose up -d --wait`):
 

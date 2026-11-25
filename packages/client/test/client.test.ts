@@ -88,6 +88,38 @@ describe('starting a chat', () => {
     expect(second.getState().bot?.name).toBe('Kurta Corner');
   });
 
+  it("chats on a session the app's own server started, asking again when it ends", async () => {
+    const api = new FakeChatApi({ autoReply: true });
+    const storage = memoryStorage();
+    let started = 0;
+    const client = makeClient(api, {
+      publishableKey: undefined,
+      storage,
+      getSession: () => {
+        started += 1;
+        const token = `ses_${String(started).repeat(43).slice(0, 43)}`;
+        api.validTokens.add(token);
+        return Promise.resolve({
+          token,
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          bot: api.bot,
+        });
+      },
+    });
+    await client.start();
+    await until(client, (s) => s.connection === 'live', 'live');
+    expect(client.getState()).toMatchObject({ status: 'ready', bot: { name: 'Kurta Corner' } });
+    // No key, and the client never started a session itself.
+    expect(api.requestsTo('POST', '/v1/sessions')).toHaveLength(0);
+    expect(storage.getItem('replyo:server-session:session')).toBeNull();
+
+    // The session ends: the client asks the app's server for a new one and resends.
+    api.validTokens.clear();
+    client.send('Is it on?');
+    await until(client, (s) => texts(s).some((t) => t.endsWith('You said: Is it on?')), 'reply');
+    expect(started).toBe(2);
+  });
+
   it('refuses a secret key, and needs an API address', () => {
     const api = new FakeChatApi();
     expect(() => makeClient(api, { publishableKey: `sk_${'x'.repeat(32)}` })).toThrow(/secret key/);

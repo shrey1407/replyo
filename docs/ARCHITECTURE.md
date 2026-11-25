@@ -1584,6 +1584,9 @@ anywhere, and a deleted bot keeps its row and handle for good (D-074).
 | Conversations | `GET conversations?botId&q&cursor`, `GET conversations/:id`, `GET conversations/:id/messages?before` | everyone |
 | Costs | `GET costs?days&botId` | owner, admin |
 | Privacy | `GET contacts/:id/export`, `POST contacts/:id/erase` | owner, admin |
+| Web (after the merge) | `GET bots/:id/web` (all); `POST …/web/check` (all, 10 a minute) | everyone |
+| | `PATCH bots/:id/web`, `POST …/keys`, `DELETE …/keys/:id`, `POST …/identity-secret` | owner |
+| | `POST bots/:id/test-chat` (D-100) | owner, admin |
 | Public | `GET public/bots/:handle/privacy` | anyone |
 
 Another account's IDs answer `404`, exactly like IDs that don't exist (EC-I01). Messages are
@@ -1592,7 +1595,20 @@ text; the dashboard shows it as text, and reduces our own HTML replies to text w
 parser.
 
 **One origin (D-072).** The dashboard's server passes `/api` and `/socket.io` to the api: Vite
-locally, nginx in Docker, the CDN in production. Webhooks still go to `APP_BASE_URL`.
+locally, nginx in Docker, the CDN in production. Webhooks still go to `APP_BASE_URL`. Since
+the merge it passes the chat API (`/v1/`) too, unbuffered, for the test chat (D-101).
+
+**Publishing on the web (after the merge; D-100 – D-102).** The publish screen's "Website,
+link and app" card reads `GET bots/:id/web`: the web chat on or off, the allowed websites, the
+link and its QR code (inline SVG), the bubble's address, the keys (a publishable key in full,
+a secret key only as `sk_…x7Qa`) and the identity secrets. Owners change them; a secret key or
+identity secret is returned once, when made. The install check fetches the page the owner names
+through the SSRF-safe fetcher and looks for the `/v1/bubble.js` tag and one of the bot's
+publishable keys. The test chat is the kit's `<ChatPanel />` with the client's `getSession`
+option: the dashboard's API starts a web session for `test:<user id>`, pinned to the
+dashboard's origin, and the AI turn, delivery and the chat API answer it while the bot is a
+draft or its web chat is off. "Start over" deletes that contact and its chat. Deleting a bot
+revokes its keys, ends its web sessions and removes its identity secrets.
 
 **Live updates (D-020, D-073).** Socket.IO on the api, WebSocket only, Redis adapter under
 `DASHBOARD_REDIS_PREFIX`. The handshake needs the session cookie and an allowed Origin; the

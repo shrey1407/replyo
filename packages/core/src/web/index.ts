@@ -41,9 +41,12 @@ export {
 export {
   ensureWebChannel,
   openWebConversation,
+  resetTestChat,
   resolveWebSession,
   SESSION_TOKEN_PATTERN,
+  startTestChat,
   startWebSession,
+  TEST_CHAT_TTL_MS,
   VISITOR_ID_PATTERN,
   WEB_SESSION_TTL_MS,
   WebChatError,

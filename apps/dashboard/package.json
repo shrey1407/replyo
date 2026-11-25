@@ -13,6 +13,7 @@
     "invite": "node --import tsx e2e/invite.ts"
   },
   "dependencies": {
+    "@replyo/react": "workspace:*",
     "@tanstack/react-query": "^5.108.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

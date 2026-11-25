@@ -1,5 +1,5 @@
 import { randomToken, type Keyring } from '@replyo/crypto';
-import { resolveBotHandle, webChat } from '@replyo/core';
+import { botPrivacyUrl, isTestContact, resolveBotHandle, webChat } from '@replyo/core';
 import { schema, withTenant, type Db } from '@replyo/db';
 import type { LiveReader, LiveSubscriber } from '@replyo/live';
 import type { Logger } from '@replyo/observability';
@@ -305,7 +305,8 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
               visitorId,
               ...(identityProblem ? { rejected: identityProblem } : {}),
             },
-      bot: { ...started.bot, privacyUrl: settings.privacyUrl },
+      // The bot's own privacy page, as on Telegram and WhatsApp (EC-J14).
+      bot: { ...started.bot, privacyUrl: botPrivacyUrl(settings.privacyUrl, started.bot.handle) },
     });
   });
 
@@ -379,7 +380,8 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
         .where(eq(contacts.id, session.contactId)),
     );
     if (!row) return fail(res, 401, 'session_expired', 'This session has ended. Start a new one.');
-    if (row.channelStatus !== 'active') {
+    // The builder's test chat works while the web chat is off (Phase 4).
+    if (row.channelStatus !== 'active' && !isTestContact(row.externalId)) {
       return fail(res, 403, 'web_chat_off', 'The web chat is switched off for this bot.');
     }
 

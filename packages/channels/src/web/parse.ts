@@ -10,7 +10,8 @@ import type { InboundEvent } from '../events.js';
  */
 
 /** Contact IDs on the web (contract 1 in docs/TRACKS.md): signed-in users and anonymous visitors. */
-export const WEB_SENDER_ID = /^(user|visitor):[^\s\p{Cc}]{1,128}$/u;
+// `test:` is the builder's test chat (Phase 4): a dashboard user trying a bot.
+export const WEB_SENDER_ID = /^(user|visitor|test):[^\s\p{Cc}]{1,128}$/u;
 /** The client's own ID for a message: a retry with the same ID is the same message (D-005). */
 export const CLIENT_MESSAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** What a visitor may type in one message (the shared contract allows 4,096). */

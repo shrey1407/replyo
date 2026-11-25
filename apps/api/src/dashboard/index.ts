@@ -2,11 +2,13 @@ import type { Server as HttpServer } from 'node:http';
 import { createAuthService, type AuthService } from '@replyo/auth';
 import { loadDashboardConfig, loadOrExit, type DashboardConfig } from '@replyo/config';
 import {
+  createSafeFetcher,
   createSmtpMailer,
   dashboardLinks,
   FILE_LIMITS,
   passwordResetEmail,
   type Mailer,
+  type SafeFetcher,
 } from '@replyo/core';
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
@@ -26,6 +28,7 @@ import { conversationRoutes } from './routes/conversations.js';
 import { privacyRoutes } from './routes/privacy.js';
 import { sessionRoutes, type SignInLimiter } from './routes/session.js';
 import { teamRoutes } from './routes/team.js';
+import { webRoutes } from './routes/web.js';
 
 /**
  * The dashboard's API (Phase 4), mounted under /api, and its live updates (Socket.IO). Track C
@@ -45,6 +48,8 @@ export interface DashboardDependencies {
   mailer?: Mailer;
   /** How often open sockets re-check their session. */
   socketRecheckMs?: number;
+  /** Defaults to the SSRF-safe fetcher. Tests let a local page through. */
+  fetcher?: SafeFetcher;
 }
 
 export interface Dashboard {
@@ -143,6 +148,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
       }
     },
     live: live.events,
+    fetcher: deps.fetcher ?? createSafeFetcher(),
     logger,
   };
 
@@ -178,6 +184,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...contentRoutes(ctx),
     ...conversationRoutes(ctx),
     ...privacyRoutes(ctx, privacyQueue),
+    ...webRoutes(ctx),
   ];
 
   const parsers: Record<NonNullable<RouteSpec['body']>, RequestHandler> = {

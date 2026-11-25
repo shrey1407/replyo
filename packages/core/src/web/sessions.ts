@@ -1,8 +1,8 @@
 import { randomToken, sha256 } from '@replyo/crypto';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
-import { and, eq, lt, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import type pg from 'pg';
-import { WEB_USER_PREFIX, WEB_VISITOR_PREFIX } from '../identity.js';
+import { WEB_TEST_PREFIX, WEB_USER_PREFIX, WEB_VISITOR_PREFIX } from '../identity.js';
 import type { VerifiedWebUser } from './identity-token.js';
 
 const { bots, channels, contacts, conversations, webSessions } = schema;
@@ -21,7 +21,10 @@ export const VISITOR_ID_PATTERN = /^[A-Za-z0-9_-]{22,64}$/;
 export const WEB_SESSION_TTL_MS = 12 * 3_600_000;
 
 export type WebIdentity =
-  { kind: 'visitor'; visitorId: string } | { kind: 'user'; user: VerifiedWebUser };
+  | { kind: 'visitor'; visitorId: string }
+  | { kind: 'user'; user: VerifiedWebUser }
+  /** The builder's test chat: a dashboard user trying the bot (WEB_TEST_PREFIX). */
+  | { kind: 'test'; userId: string; name?: string | null };
 
 export type WebChatErrorCode = 'bot_not_found' | 'bot_not_live' | 'web_chat_off' | 'invalid_origin';
 
@@ -122,6 +125,22 @@ async function upsertContact(
   languageCode: string | undefined,
 ) {
   const keepLanguage = sql`coalesce(excluded.language_code, ${contacts.languageCode})`;
+  if (identity.kind === 'test') {
+    const [row] = await tx
+      .insert(contacts)
+      .values({
+        ...target,
+        externalId: `${WEB_TEST_PREFIX}${identity.userId}`,
+        displayName: identity.name ? `${identity.name.slice(0, 180)} (test)` : 'Test chat',
+        languageCode,
+      })
+      .onConflictDoUpdate({
+        target: [contacts.tenantId, contacts.channelId, contacts.externalId],
+        set: { languageCode: keepLanguage },
+      })
+      .returning();
+    return row!;
+  }
   if (identity.kind === 'visitor') {
     const [row] = await tx
       .insert(contacts)
@@ -174,7 +193,8 @@ export async function openWebConversation(
   input: { tenantId: string; botId: string; identity: WebIdentity; languageCode?: string },
 ) {
   const channel = await ensureWebChannel(tx, input.tenantId, input.botId);
-  if (channel.status !== 'active') {
+  // The builder's test chat works while the web chat is off: only the team can reach it.
+  if (channel.status !== 'active' && input.identity.kind !== 'test') {
     throw new WebChatError('web_chat_off', 'The web chat is switched off for this bot.');
   }
   const contact = await upsertContact(
@@ -291,4 +311,46 @@ export async function resolveWebSession(
       expiresAt: row.expires_at,
     }
   );
+}
+
+/** How long a test chat's session lasts; the dashboard asks for a new one when it ends. */
+export const TEST_CHAT_TTL_MS = 2 * 3_600_000;
+
+/**
+ * The builder's test chat (Phase 4): a session for a dashboard user on the bot's web channel,
+ * answered even before the bot is live. The dashboard's own origin is the only one that may
+ * use it (D-063), and the kit chats on it like on any other session.
+ */
+export function startTestChat(
+  db: Db,
+  input: { tenantId: string; botId: string; userId: string; name?: string | null; origin: string },
+): Promise<StartedWebSession> {
+  return startWebSession(db, {
+    tenantId: input.tenantId,
+    botId: input.botId,
+    identity: { kind: 'test', userId: input.userId, name: input.name },
+    origin: input.origin,
+    ttlMs: TEST_CHAT_TTL_MS,
+  });
+}
+
+/** "Start over": the test chat's contact goes, and with it its conversation and sessions. */
+export async function resetTestChat(
+  db: Db,
+  input: { tenantId: string; botId: string; userId: string },
+): Promise<void> {
+  await withTenant(db, input.tenantId, async (tx) => {
+    const webChannels = tx
+      .select({ id: channels.id })
+      .from(channels)
+      .where(and(eq(channels.botId, input.botId), eq(channels.type, 'web')));
+    await tx
+      .delete(contacts)
+      .where(
+        and(
+          inArray(contacts.channelId, webChannels),
+          eq(contacts.externalId, `${WEB_TEST_PREFIX}${input.userId}`),
+        ),
+      );
+  });
 }

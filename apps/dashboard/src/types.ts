@@ -196,3 +196,42 @@ export interface AuditEntry {
   details: Record<string, unknown>;
   at: string;
 }
+
+/** A bot on the web (Phase 4's publish screen, on Phase 3's kit). */
+export interface ApiKey {
+  id: string;
+  kind: 'publishable' | 'secret';
+  name: string | null;
+  /** `pk_…x7Qa` */
+  label: string;
+  /** Publishable keys only: they're public. */
+  publishableKey: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  leakedAt: string | null;
+}
+
+export interface IdentitySecret {
+  id: string;
+  label: string;
+  createdAt: string;
+  expiresAt: string | null;
+  current: boolean;
+}
+
+export interface WebView {
+  enabled: boolean;
+  allowedOrigins: string[];
+  apiUrl: string;
+  bubbleUrl: string;
+  linkUrl: string;
+  qrUrl: string;
+  qrSvg: string;
+  live: boolean;
+  keys: ApiKey[];
+  identitySecrets: IdentitySecret[];
+}
+
+export type InstallCheck =
+  | { status: 'installed' | 'not_allowed' | 'wrong_key' | 'missing'; origin: string }
+  | { status: 'unreachable'; reason: string };

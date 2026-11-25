@@ -28,7 +28,12 @@ export type AuditAction =
   | 'channel.disconnected'
   | 'contact.exported'
   | 'contact.erase_requested'
-  | 'contact.erased';
+  | 'contact.erased'
+  // Publishing on the web (Phase 4, with the Phase 3 kit).
+  | 'web.updated'
+  | 'api_key.created'
+  | 'api_key.revoked'
+  | 'identity_secret.rotated';
 
 /** Small, flat facts: IDs, field names, counts. */
 export type AuditDetails = Record<string, string | number | boolean | null | string[]>;
