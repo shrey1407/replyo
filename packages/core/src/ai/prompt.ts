@@ -13,6 +13,8 @@ export type BotTemplate = 'qa' | 'support' | 'leads' | 'custom';
 /** What the answer step returns. Strict structured output: every field always present. */
 export const REPLY_OUTPUT: OutputSchema = {
   name: 'bot_reply',
+  description:
+    "Send your reply. Call this, instead of writing text, once no other tool is needed. Answer only from REFERENCE, tool results and the BOT PROFILE: when they don't say, set not_sure to true and say you're not sure. Never guess a yes or a no.",
   schema: {
     type: 'object',
     properties: {

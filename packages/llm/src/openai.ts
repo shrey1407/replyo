@@ -220,6 +220,7 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
                         function: {
                           name: ANSWER_TOOL,
                           description:
+                            request.output.description ??
                             'Give your answer. Call this, instead of writing text, once no other tool is needed.',
                           parameters: request.output.schema,
                           strict: true,

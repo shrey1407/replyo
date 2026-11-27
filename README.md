@@ -316,11 +316,17 @@ The first run needs a browser for Playwright: `pnpm --filter @replyo/dashboard e
 
 ## Measure the answers
 
-`pnpm eval` asks Demo Store and Demo Clinic 163 golden questions — in English, Hinglish and Hindi,
+`pnpm eval` asks Demo Store and Demo Clinic 173 golden questions — in English, Hinglish and Hindi,
 including prompt-injection attempts, health questions and things the content doesn't cover —
-and reports pass rates by category, language and bot. It needs `docker compose up -d postgres`
+and reports pass rates by category, language and bot. Demo Store answers with its tools, like the
+seeded one (its demo hours, catalog and orders), chatting as a customer whose login vouched for
+her; ten questions only a tool can answer (an order's status, someone else's order, a price,
+stock, the hours) must also call the right tool. It needs `docker compose up -d postgres`
 and uses the test database. With the mock AI it mostly checks search; with a real key
-(see "Real AI replies"), it's the real score, and costs a few US cents.
+(see "Real AI replies"), it's the real score, and costs a few US cents. To chase a flaky answer,
+ask fewer questions more often: `--bot store`, `--category not_in_content`, `--only "alter"`,
+`--repeat 5`; `--no-tools` runs Demo Store without its tools, to compare; `--verbose` shows every
+answer.
 
 ## Chat on the web: the chat API
 

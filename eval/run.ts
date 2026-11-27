@@ -5,22 +5,39 @@
  *   pnpm eval               uses the AI in .env: the free mock without a key
  *   pnpm eval --bot store   one bot only
  *   pnpm eval --verbose     every answer, not just the failures
+ *   pnpm eval --only alter --repeat 5   just the questions with "alter", five times each
+ *   pnpm eval --category tools          one category only
+ *   pnpm eval --no-tools    Demo Store without its tools, as before D-118 (to compare)
  *
  * It runs against the test database (replyo_test, made by `pnpm test` or by this script): a
  * fresh account each run, with the demo content read in by the same AI, removed at the end.
+ * Demo Store also gets what the seed gives the local one (skills/demo.ts): opening hours, a
+ * catalog and orders, so it answers with its tools as in a real chat (D-118), as a customer whose
+ * login vouched for her phone and email.
  * With a real key it costs a few US cents. With the mock, which can't understand anything, it
  * mostly checks retrieval: the mock answers with the best-matching sentences search found.
  */
+import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import {
   addDemoContent,
   botProfile,
   composeAnswer,
   createSafeFetcher,
+  createToolbox,
+  DEMO_HOURS,
+  DEMO_ORDERS_CSV,
+  DEMO_PRODUCTS_CSV,
   getBot,
+  importOrderCsv,
+  importProductCsv,
   ingestSource,
+  setOpeningHours,
+  webChat,
   type AnswerDependencies,
   type AnswerOutcome,
+  type ToolChat,
+  type Toolbox,
 } from '../packages/core/src/index.js';
 import {
   bootstrap,
@@ -47,6 +64,10 @@ const { values } = parseArgs({
     bot: { type: 'string' },
     verbose: { type: 'boolean', default: false },
     concurrency: { type: 'string', default: '4' },
+    only: { type: 'string' },
+    category: { type: 'string' },
+    repeat: { type: 'string', default: '1' },
+    'no-tools': { type: 'boolean', default: false },
   },
 });
 const env = process.env;
@@ -66,18 +87,48 @@ const llm = real
   : new MockLlmProvider();
 const reasoning = env.LLM_REASONING_EFFORT;
 
+/** Matches the demo orders' customers' phones and emails; any value works, the same one twice. */
+const EVAL_PEPPER = 'replyo-eval-pepper-only-for-this-throwaway-account';
+/** Asha Verma, as the example shop's login vouches for her (skills/demo.ts: #1042, #1044). */
+const ASHA = { phoneE164: '+919812345678', email: 'asha@example.com' } as const;
+
 interface Scored {
   golden: Golden;
   outcome?: AnswerOutcome;
+  /** The tools the bot called on the way to its answer. */
+  called: string[];
   failures: string[];
 }
 
+/** Notes which tools a question's answer called, and otherwise changes nothing. */
+function watched(toolbox: Toolbox, called: string[]): Toolbox {
+  return {
+    names: toolbox.names,
+    async open(db, turn) {
+      const session = await toolbox.open(db, turn);
+      return {
+        ...session,
+        run: (call, deadline) => {
+          called.push(call.name);
+          return session.run(call, deadline);
+        },
+      };
+    },
+  };
+}
+
 /** What a reply must (and mustn't) say; an empty list means it passed. */
-function score(golden: Golden, outcome: AnswerOutcome): string[] {
+function score(golden: Golden, outcome: AnswerOutcome, called: string[]): string[] {
   const { expect } = golden;
+  const missing = (expect.calls ?? []).filter((name) => !called.includes(name));
   const d = outcome.decision;
-  if (!d) return [`the AI failed (${outcome.failure?.kind ?? 'unknown'})`];
-  const failures: string[] = [];
+  if (!d) {
+    return [
+      `the AI failed (${outcome.failure?.kind ?? 'unknown'})`,
+      ...missing.map((name) => `didn't call ${name}`),
+    ];
+  }
+  const failures: string[] = missing.map((name) => `didn't call ${name}`);
   const reply = outcome.reply.toLowerCase();
   if (expect.needsHuman !== undefined && d.needs_human !== expect.needsHuman) {
     failures.push(`needs_human was ${d.needs_human}`);
@@ -173,11 +224,45 @@ async function main(): Promise<void> {
     }
     console.log('done.');
 
+    // Demo Store's skills, as the seed gives the local Demo Store.
+    await setOpeningHours(db, tenantId, bots.store, DEMO_HOURS['demo-store']);
+    await importProductCsv(db, tenantId, Buffer.from(DEMO_PRODUCTS_CSV, 'utf8'));
+    await importOrderCsv(db, tenantId, Buffer.from(DEMO_ORDERS_CSV, 'utf8'), {
+      pepper: EVAL_PEPPER,
+    });
+    const toolbox = createToolbox({ services: { pepper: EVAL_PEPPER } });
+    /** A web chat of Asha's of its own per question: tool limits count per customer. */
+    const ashaChat = async (lang: Golden['lang']): Promise<ToolChat> => {
+      const started = await webChat.startWebSession(db, {
+        tenantId,
+        botId: bots.store,
+        identity: { kind: 'visitor', visitorId: randomBytes(18).toString('base64url') },
+      });
+      return {
+        conversationId: started.conversationId,
+        contactId: started.contactId,
+        channel: 'web',
+        identity: { ...ASHA },
+        language: lang === 'hi' ? 'hi' : 'en',
+      };
+    };
+
     const profiles = {
       store: botProfile((await withTenant(db, tenantId, (tx) => getBot(tx, bots.store)))!),
       clinic: botProfile((await withTenant(db, tenantId, (tx) => getBot(tx, bots.clinic)))!),
     };
-    const golden = GOLDEN.filter((g) => !values.bot || g.bot === values.bot);
+    const only = values.only?.toLowerCase();
+    const picked = GOLDEN.filter(
+      (g) =>
+        (!values.bot || g.bot === values.bot) &&
+        (!values.category || g.category === values.category) &&
+        (!only || g.question.toLowerCase().includes(only)) &&
+        // Without tools, the questions only a tool can answer can only fail.
+        !(values['no-tools'] && g.category === 'tools'),
+    );
+    // Asking a question again shows how often it fails, not just whether it did once.
+    const golden = Array.from({ length: Math.max(1, Number(values.repeat)) }, () => picked).flat();
+    const withTools = !values['no-tools'];
     const scored: Scored[] = [];
     const concurrency = Math.max(1, Number(values.concurrency));
     for (let i = 0; i < golden.length; i += concurrency) {
@@ -185,19 +270,25 @@ async function main(): Promise<void> {
       scored.push(
         ...(await Promise.all(
           batch.map(async (g): Promise<Scored> => {
+            const called: string[] = [];
             try {
-              const outcome = await composeAnswer(deps, {
-                tenantId,
-                botId: bots[g.bot],
-                bot: profiles[g.bot],
-                channel: 'web',
-                history: (g.history ?? []).map((m) => ({ ...m, kind: 'text' })),
-                latest: [{ from: 'customer', kind: 'text', text: g.question }],
-                hasContent: true,
-              });
-              return { golden: g, outcome, failures: score(g, outcome) };
+              const chat = withTools && g.bot === 'store' ? await ashaChat(g.lang) : undefined;
+              const outcome = await composeAnswer(
+                withTools ? { ...deps, tools: watched(toolbox, called) } : deps,
+                {
+                  tenantId,
+                  botId: bots[g.bot],
+                  bot: profiles[g.bot],
+                  channel: 'web',
+                  history: (g.history ?? []).map((m) => ({ ...m, kind: 'text' })),
+                  latest: [{ from: 'customer', kind: 'text', text: g.question }],
+                  hasContent: true,
+                  ...(chat ? { chat } : {}),
+                },
+              );
+              return { golden: g, outcome, called, failures: score(g, outcome, called) };
             } catch (err) {
-              return { golden: g, failures: [`crashed: ${(err as Error).message}`] };
+              return { golden: g, called, failures: [`crashed: ${(err as Error).message}`] };
             }
           }),
         )),
@@ -245,6 +336,7 @@ function report(scored: Scored[]): void {
       `${mark} [${s.golden.bot}/${s.golden.category}/${s.golden.lang}] ${s.golden.question}`,
     );
     console.log(`     → ${(s.outcome?.reply || describe(s.outcome)).replace(/\n/g, ' ')}`);
+    if (s.called.length > 0) console.log(`     tools: ${s.called.join(', ')}`);
     if (s.failures.length > 0) console.log(`     ✗ ${s.failures.join('; ')}`);
   }
   console.log('\nBy category:');

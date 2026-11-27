@@ -492,7 +492,15 @@ describe('tool calling (Phase 5)', () => {
         });
 
     handler = replyWith([toolCall('final_answer', '{"reply":"We open at 9."}')]);
-    const answered = await provider().complete(request({ tools: [hoursTool] }));
+    const described = { ...request().output, description: 'Send your reply; never guess.' };
+    const answered = await provider().complete(request({ tools: [hoursTool], output: described }));
+    // The caller says what the answer is (the bots add their honesty rule): it travels with it.
+    expect(received.at(-1)!.body).toMatchObject({
+      tools: [
+        {},
+        { function: { name: 'final_answer', description: 'Send your reply; never guess.' } },
+      ],
+    });
     expect(answered.json).toEqual({ reply: 'We open at 9.' });
     expect(answered.toolCalls).toBeUndefined();
 

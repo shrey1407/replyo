@@ -2468,8 +2468,9 @@ D-030.*
 - **Problem:** Every AI call asked for a strict JSON answer (`response_format`), tools or not.
   With Claude Haiku through OpenRouter, that combination never calls a tool: the model writes
   its JSON answer first and stops. The in-app assistant answered "Creating your bot now." and
-  made nothing; a shop's bot answered "where is my order #1042?" with an empty reply, three
-  times out of three. OpenAI's models had hidden it, and the tests use the mock.
+  made nothing; a shop's bot answered "where is my order #1042?" with an empty answer, three
+  times out of three, which Replyo treats as a failed answer: a hand-over to the team, or "can't
+  answer right now". OpenAI's models had hidden it, and the tests use the mock.
 - **Options:** (a) drop the JSON format when tools are offered and accept plain text (the bots
   need their flags: hand over, not sure, sources); (b) two calls, tools first, then the JSON
   answer (double the cost and the wait); (c) while tools may be called, drop the format and
@@ -2478,13 +2479,26 @@ D-030.*
 - **Decision:** (c), inside the provider, so the bots and the assistant both get it and nothing
   that calls the AI changes. An answer given alongside a real tool call is dropped (it's asked
   for again once the tool has answered). With `toolChoice: none`, or no tools, the strict
-  format is used as before.
+  format is used as before. The caller can say what the answer is (`output.description`, the
+  answer tool's description): the bots' says to answer only from what they know and to set
+  `not_sure` otherwise.
 - **Why:** one call per round, the same strict schema (the answer tool is `strict`), and it
   works the same with OpenAI and with Claude. Checked against Haiku: the tool is called when it
   helps, and plain questions come back through `final_answer`.
 - **Trade-off:** the answer travels as a tool call, so providers must support `required` tool
-  choice (OpenAI, Anthropic and Gemini do). There is still no eval case with tools: a real
-  model's tool use is checked by hand.
+  choice (OpenAI, Anthropic and Gemini do). Answering through a tool made Haiku less ready
+  to admit what it didn't know: that now rests on the answer tool's description, and the eval's
+  "not in content" questions guard it.
+- **Checked with the eval (28 Nov 2026):** Demo Store now answers with its tools in the eval, as
+  the seeded one does (its demo hours, catalog and orders), and ten questions need a tool: orders,
+  someone else's order, prices, stock, hours. The first Haiku runs showed two side effects. The
+  hours tool answered "do you deliver on Sundays?" with "we're closed on Sundays": its
+  description now says opening hours say nothing about delivery. And as a tool call, the answer
+  stopped admitting what it didn't know: "can you alter a kurta?" failed 8 times in 8 ("we don't
+  offer alterations"), against 8 in 8 passing with the same prompt in the JSON format. With the
+  honesty rule in the answer tool's description: 7 in 8 on that question, and 30 in 30 across
+  the ten "not in content" questions asked three times. Full run: 171/173, Demo Store 93/93
+  (tools 10/10); the two misses were Demo Clinic's, which has no tools.
 - **Say it like this:** "Forcing JSON while offering tools made Claude answer instead of acting,
   so when tools are available the final answer becomes a tool itself — one call, still schema-
   checked, provider-neutral."

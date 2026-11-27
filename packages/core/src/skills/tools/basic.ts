@@ -28,9 +28,10 @@ export const handoffTool = defineCoreTool({
 export const storeHoursTool = defineCoreTool({
   name: 'get_store_hours',
   description:
-    'The opening hours: whether it is open now, today’s hours, the next opening, the weekly ' +
-    'hours and coming holidays. Use it for any question about timings or holidays. Pass a date ' +
-    '(YYYY-MM-DD) to ask about one day.',
+    'The opening hours (when the business is open and its team answers): whether it is open ' +
+    'now, today’s hours, the next opening, the weekly hours and coming holidays. Use it for ' +
+    'questions about opening times or holidays. They say nothing about delivery days or ' +
+    'times. Pass a date (YYYY-MM-DD) to ask about one day.',
   input: z.object({
     date: z
       .string()

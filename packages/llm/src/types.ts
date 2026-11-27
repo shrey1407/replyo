@@ -48,6 +48,8 @@ export type LlmMessage = ChatTurn | ToolCallsTurn | ToolResultTurn;
 export interface OutputSchema {
   name: string;
   schema: Record<string, unknown>;
+  /** What the answer is, for providers that take it as a tool (D-118). */
+  description?: string;
 }
 
 export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high';
