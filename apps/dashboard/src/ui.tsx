@@ -1,8 +1,82 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Check,
+  CircleDashed,
+  CircleExclamationPoint,
+  Copy,
+  Globe,
+  MessageCircle,
+  Send,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useRouteError } from 'react-router';
 import { initials } from './format';
-import type { Appearance } from './types';
+import type { Appearance, ChannelType } from './types';
+
+const CHANNEL_ICONS: Record<ChannelType, LucideIcon> = {
+  telegram: Send,
+  whatsapp: MessageCircle,
+  web: Globe,
+};
+
+/** The app a chat or connection lives in, as a small icon (its name is always shown next to it). */
+export function ChannelIcon(props: { type: ChannelType; size?: number }) {
+  const Icon = CHANNEL_ICONS[props.type];
+  const size = props.size ?? 14;
+  return <Icon aria-hidden="true" style={{ width: size, height: size, flex: 'none' }} />;
+}
+
+/** A small rounded label with an optional icon: an app, a tag, a filter. */
+export function Chip(props: { icon?: ReactNode; children: ReactNode; title?: string }) {
+  return (
+    <span className="chip" title={props.title}>
+      {props.icon}
+      {props.children}
+    </span>
+  );
+}
 
 /** Small building blocks. Everything shown is text: React escapes it, nothing is raw HTML. */
+
+/** A page's title, a line on what it's for, and its main actions on the right. */
+export function PageHeader(props: {
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="page-header">
+      <div>
+        <h1>{props.title}</h1>
+        {props.description ? <p className="page-description">{props.description}</p> : null}
+      </div>
+      {props.actions ? <div className="actions">{props.actions}</div> : null}
+    </div>
+  );
+}
+
+/** Nothing here yet: an icon, what's missing, and what to do about it. */
+export function EmptyState(props: {
+  title?: ReactNode;
+  icon?: LucideIcon;
+  action?: ReactNode;
+  level?: 1 | 2 | 3;
+  children?: ReactNode;
+}) {
+  const Icon = props.icon ?? CircleDashed;
+  const Heading = props.level === 1 ? 'h1' : props.level === 2 ? 'h2' : 'h3';
+  return (
+    <div className="empty">
+      <span className="empty-icon" aria-hidden="true">
+        <Icon />
+      </span>
+      {props.title ? <Heading>{props.title}</Heading> : null}
+      {props.children ? <p>{props.children}</p> : null}
+      {props.action ? <div className="actions">{props.action}</div> : null}
+    </div>
+  );
+}
 
 export function Field(props: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -23,40 +97,70 @@ export function ErrorNotice(props: { error: unknown }) {
   const message =
     props.error instanceof Error ? props.error.message : 'Something went wrong. Please try again.';
   return (
-    <div className="notice error" role="alert">
-      {message}
+    <div className="notice error row" role="alert" style={{ flexWrap: 'nowrap', gap: '0.6rem' }}>
+      <CircleExclamationPoint aria-hidden="true" style={{ width: 16, height: 16, flex: 'none' }} />
+      <span>{message}</span>
     </div>
   );
 }
 
 export function Loading(props: { what?: string }) {
-  return <p className="muted">Loading{props.what ? ` ${props.what}` : ''}…</p>;
-}
-
-export function Empty(props: { children: ReactNode }) {
-  return <p className="muted">{props.children}</p>;
-}
-
-/** Copies a value, and says so. */
-export function CopyButton(props: { value: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
   return (
-    <button
-      type="button"
-      className="secondary"
-      onClick={() => {
-        void navigator.clipboard?.writeText(props.value).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-    >
-      {copied ? 'Copied' : (props.label ?? 'Copy')}
-    </button>
+    <div className="loading" role="status">
+      <span className="spinner" aria-hidden="true" />
+      <span>Loading{props.what ? ` ${props.what}` : ''}…</span>
+    </div>
   );
 }
 
-/** A confirm dialog that can ask the person to type a word first (deleting data). */
+export function Empty(props: { children: ReactNode; icon?: LucideIcon; action?: ReactNode }) {
+  return (
+    <EmptyState icon={props.icon} action={props.action}>
+      {props.children}
+    </EmptyState>
+  );
+}
+
+/** Copies a value, and says so — or says it couldn't, so a key shown once isn't lost silently. */
+export function CopyButton(props: { value: string; label?: string }) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    let outcome: 'copied' | 'failed';
+    try {
+      if (!navigator.clipboard) throw new Error('No clipboard here');
+      await navigator.clipboard.writeText(props.value);
+      outcome = 'copied';
+    } catch {
+      outcome = 'failed';
+    }
+    setState(outcome);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState('idle'), outcome === 'failed' ? 5000 : 1800);
+  };
+  return (
+    <>
+      <button type="button" className="secondary" onClick={() => void copy()}>
+        {state === 'copied' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        {state === 'copied' ? 'Copied' : (props.label ?? 'Copy')}
+      </button>
+      {state === 'failed' ? (
+        <span role="alert" className="small warn-text">
+          Couldn’t copy: select the text and copy it yourself.
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * A confirm dialog that can ask the person to type a word first (deleting data). It's drawn into
+ * <body>, outside the page's forms, so Enter in its box can't submit a form behind it (bot
+ * settings once saved instead of deleting); Enter confirms once the word is typed. Its own title
+ * id, so several dialogs on one page are each announced by their own title, and the action's
+ * error is shown inside it — the page behind a modal is inert, so an error there goes unseen.
+ */
 export function ConfirmDialog(props: {
   open: boolean;
   title: string;
@@ -65,10 +169,12 @@ export function ConfirmDialog(props: {
   typeToConfirm?: string;
   danger?: boolean;
   busy?: boolean;
+  error?: unknown;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const [typed, setTyped] = useState('');
   useEffect(() => {
     const dialog = ref.current;
@@ -78,9 +184,9 @@ export function ConfirmDialog(props: {
     if (!props.open) setTyped('');
   }, [props.open]);
   const ready = !props.typeToConfirm || typed.trim().toLowerCase() === props.typeToConfirm;
-  return (
-    <dialog ref={ref} onCancel={props.onCancel} aria-labelledby="confirm-title">
-      <h2 id="confirm-title">{props.title}</h2>
+  return createPortal(
+    <dialog ref={ref} onCancel={props.onCancel} aria-labelledby={titleId}>
+      <h2 id={titleId}>{props.title}</h2>
       <div className="stack">{props.children}</div>
       {props.typeToConfirm ? (
         <Field label={`Type “${props.typeToConfirm}” to confirm`}>
@@ -88,10 +194,16 @@ export function ConfirmDialog(props: {
             type="text"
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              if (ready && !props.busy) props.onConfirm();
+            }}
             autoComplete="off"
           />
         </Field>
       ) : null}
+      {props.open ? <ErrorNotice error={props.error} /> : null}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
         <button type="button" className="secondary" onClick={props.onCancel}>
           Cancel
@@ -105,7 +217,37 @@ export function ConfirmDialog(props: {
           {props.confirmLabel}
         </button>
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
+  );
+}
+
+/**
+ * Shown instead of a crashed page: what happened, and a way back. Without it, React Router's
+ * default error screen replaced the whole dashboard (EC: a browser API that throws on one phone).
+ */
+export function RouteError() {
+  const error = useRouteError();
+  const message =
+    error instanceof Error ? error.message : 'Something on this page stopped working.';
+  return (
+    <main className="narrow">
+      <p className="brand">Replyo</p>
+      <div className="card">
+        <EmptyState
+          level={1}
+          icon={CircleExclamationPoint}
+          title="Something went wrong"
+          action={
+            <button type="button" onClick={() => window.location.reload()}>
+              Reload the page
+            </button>
+          }
+        >
+          {message}
+        </EmptyState>
+      </div>
+    </main>
   );
 }
 

@@ -28,7 +28,12 @@ export function ChatProvider({
   useEffect(() => {
     let cancelled = false;
     if (!userId) setIdentityToken(null);
-    else void getIdentityToken().then((token) => !cancelled && setIdentityToken(token));
+    else {
+      // The shop's own server didn't answer: chat anonymously rather than not at all.
+      void getIdentityToken()
+        .catch(() => null)
+        .then((token) => !cancelled && setIdentityToken(token));
+    }
     return () => {
       cancelled = true;
     };

@@ -5,9 +5,16 @@
 export type ToFrame =
   { type: 'replyo:identify'; token: string | null } | { type: 'replyo:visible'; open: boolean };
 
-export type ToHost = { type: 'replyo:close' } | { type: 'replyo:reply' };
+/** ready: the chat is listening, and waits for the page's identify before it starts. */
+export type ToHost = { type: 'replyo:close' } | { type: 'replyo:reply' } | { type: 'replyo:ready' };
 
-const TYPES = new Set(['replyo:identify', 'replyo:visible', 'replyo:close', 'replyo:reply']);
+const TYPES = new Set([
+  'replyo:identify',
+  'replyo:visible',
+  'replyo:close',
+  'replyo:reply',
+  'replyo:ready',
+]);
 
 export function readMessage<T extends { type: string }>(data: unknown): T | undefined {
   if (typeof data !== 'object' || data === null) return undefined;

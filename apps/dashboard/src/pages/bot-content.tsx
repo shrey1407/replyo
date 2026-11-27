@@ -1,17 +1,56 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  BookOpen,
+  CircleCheck,
+  CircleExclamationPoint,
+  Clock,
+  FileText,
+  Globe,
+  LoaderCircle,
+  MessageCircleQuestionMark,
+  Plus,
+  RefreshCw,
+  Trash,
+  Type,
+  type LucideIcon,
+} from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
+import { Navigate } from 'react-router';
 import { del, get, post, upload } from '../api';
-import { KIND_LABELS, sourceStatus, when } from '../format';
+import { KIND_LABELS, sourceStatus } from '../format';
 import { useCan } from '../session';
 import type { Faq, Source } from '../types';
 import { Badge, ConfirmDialog, Empty, ErrorNotice, Field, Loading, SafeLink } from '../ui';
-import { useBotId } from './bot';
+import { CardHead, TimeAgo, useBotId, useFirstTab } from './bot';
 
 type AddKind = 'text' | 'faq' | 'file' | 'website';
+
+const KIND_ICONS: Record<Source['kind'], LucideIcon> = {
+  file: FileText,
+  text: Type,
+  faq: MessageCircleQuestionMark,
+  website: Globe,
+};
+
+const STATUS_ICONS: Record<Source['status'], LucideIcon> = {
+  pending: Clock,
+  processing: LoaderCircle,
+  ready: CircleCheck,
+  failed: CircleExclamationPoint,
+};
 
 /** The content tab: what the bot answers from, and how reading it is going — live. */
 export function Content() {
   const botId = useBotId();
+  const can = useCan();
+  const firstTab = useFirstTab(botId);
+  // A bot's address opens this tab; a role that can't read content goes to one it can see.
+  if (!can('content:read')) return <Navigate to={firstTab} replace />;
+  return <ContentTab key={botId} botId={botId} />;
+}
+
+function ContentTab(props: { botId: string }) {
+  const { botId } = props;
   const can = useCan();
   const queryClient = useQueryClient();
   const sources = useQuery({
@@ -39,115 +78,109 @@ export function Content() {
       refresh();
     },
   });
+  const [removingFaq, setRemovingFaq] = useState<Faq | null>(null);
   const removeFaq = useMutation({
     mutationFn: (id: string) => del(`/api/bots/${botId}/faqs/${id}`),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRemovingFaq(null);
+      refresh();
+    },
   });
+  const canWrite = can('content:write');
+  const list = sources.data?.sources;
 
   return (
-    <div className="stack">
-      {can('content:write') ? <AddContent botId={botId} onAdded={refresh} /> : null}
+    <div className="stack builder-content">
+      {canWrite ? <AddContent botId={botId} onAdded={refresh} /> : null}
 
       <section className="card">
-        <h2>Content</h2>
-        <ErrorNotice error={sources.error ?? resync.error ?? remove.error} />
+        <CardHead
+          icon={BookOpen}
+          title={
+            <>
+              Content
+              {list && list.length > 0 ? (
+                <span className="builder-count">{list.length}</span>
+              ) : null}
+            </>
+          }
+          description="What the bot answers from. Each status updates by itself while it's read."
+        />
+        <ErrorNotice error={sources.error ?? resync.error} />
         {sources.isPending ? <Loading what="content" /> : null}
-        {sources.data && sources.data.sources.length === 0 ? (
-          <Empty>
+        {list && list.length === 0 ? (
+          <Empty icon={FileText}>
             No content yet. A Q&A bot answers only from what you add here, and says “I don’t know”
             otherwise.
           </Empty>
         ) : null}
-        {sources.data && sources.data.sources.length > 0 ? (
-          <table>
-            <thead>
-              <tr>
-                <th>Title</th>
-                <th>Kind</th>
-                <th>Status</th>
-                <th>Last read</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {sources.data.sources.map((source) => {
-                const status = sourceStatus(source);
-                return (
-                  <tr key={source.id} data-testid="source-row">
-                    <td>
-                      {source.url ? (
-                        <SafeLink href={source.url}>{source.title}</SafeLink>
-                      ) : (
-                        source.title
-                      )}
-                    </td>
-                    <td>{KIND_LABELS[source.kind]}</td>
-                    <td>
-                      <Badge tone={status.tone}>{status.label}</Badge>
-                      {source.status === 'failed' && source.error ? (
-                        <div className="small" style={{ color: 'var(--bad)', marginTop: 4 }}>
-                          {source.error}
-                        </div>
-                      ) : null}
-                      {source.stats.unreadablePages ? (
-                        <div className="small muted">
-                          {source.stats.unreadablePages} page(s) left out: their text comes out
-                          garbled.
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="small muted">{when(source.lastSyncedAt)}</td>
-                    <td className="row" style={{ justifyContent: 'flex-end' }}>
-                      {can('content:write') ? (
-                        <>
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={resync.isPending}
-                            onClick={() => resync.mutate(source.id)}
-                          >
-                            Read again
-                          </button>
-                          <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => setRemoving(source)}
-                          >
-                            Remove
-                          </button>
-                        </>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        {list && list.length > 0 ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Title</th>
+                  <th>Status</th>
+                  <th>Last read</th>
+                  <th>
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((source) => (
+                  <SourceRow
+                    key={source.id}
+                    source={source}
+                    canWrite={canWrite}
+                    busy={resync.isPending}
+                    onResync={() => resync.mutate(source.id)}
+                    onRemove={() => {
+                      remove.reset();
+                      setRemoving(source);
+                    }}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : null}
       </section>
 
       {faqs.data && faqs.data.faqs.length > 0 ? (
         <section className="card">
-          <h2>Q&A pairs</h2>
-          <ErrorNotice error={removeFaq.error} />
-          <ul className="list">
+          <CardHead
+            icon={MessageCircleQuestionMark}
+            title={
+              <>
+                Q&A pairs
+                <span className="builder-count">{faqs.data.faqs.length}</span>
+              </>
+            }
+            description="Questions with the answers you wrote, here or from the gap list."
+          />
+          <ul className="builder-faqs">
             {faqs.data.faqs.map((faq) => (
-              <li key={faq.id} className="row" style={{ justifyContent: 'space-between' }}>
-                <div style={{ flex: 1 }}>
-                  <strong>{faq.question}</strong>
-                  <div className="muted" style={{ whiteSpace: 'pre-wrap' }}>
-                    {faq.answer}
-                  </div>
+              <li key={faq.id} className="builder-faq">
+                <div className="builder-faq-text">
+                  <p className="builder-faq-q">{faq.question}</p>
+                  <p className="builder-faq-a">{faq.answer}</p>
                 </div>
-                {can('content:write') ? (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={removeFaq.isPending}
-                    onClick={() => removeFaq.mutate(faq.id)}
-                  >
-                    Remove
-                  </button>
+                {canWrite ? (
+                  <div className="builder-row-actions">
+                    <button
+                      type="button"
+                      className="secondary danger small"
+                      title="Remove"
+                      onClick={() => {
+                        removeFaq.reset();
+                        setRemovingFaq(faq);
+                      }}
+                    >
+                      <Trash aria-hidden="true" />
+                      <span className="builder-btn-label">Remove</span>
+                    </button>
+                  </div>
                 ) : null}
               </li>
             ))}
@@ -161,6 +194,7 @@ export function Content() {
         confirmLabel="Remove"
         danger
         busy={remove.isPending}
+        error={remove.error}
         onCancel={() => setRemoving(null)}
         onConfirm={() => removing && remove.mutate(removing.id)}
       >
@@ -169,9 +203,110 @@ export function Content() {
           using it at once.
         </p>
       </ConfirmDialog>
+      <ConfirmDialog
+        open={removingFaq !== null}
+        title="Remove this Q&A pair?"
+        confirmLabel="Remove"
+        danger
+        busy={removeFaq.isPending}
+        error={removeFaq.error}
+        onCancel={() => setRemovingFaq(null)}
+        onConfirm={() => removingFaq && removeFaq.mutate(removingFaq.id)}
+      >
+        <p>
+          The bot stops using your answer to “{removingFaq?.question}” at once. If people ask it
+          again, it shows up in the gap list.
+        </p>
+      </ConfirmDialog>
     </div>
   );
 }
+
+function SourceRow(props: {
+  source: Source;
+  canWrite: boolean;
+  busy: boolean;
+  onResync: () => void;
+  onRemove: () => void;
+}) {
+  const { source } = props;
+  const status = sourceStatus(source);
+  const KindIcon = KIND_ICONS[source.kind];
+  const StatusIcon = STATUS_ICONS[source.status];
+  const pages = source.stats.pages;
+  return (
+    <tr data-testid="source-row">
+      <td>
+        <div className="builder-source">
+          <span className="builder-source-icon" aria-hidden="true">
+            <KindIcon />
+          </span>
+          <div className="builder-source-text">
+            <span className="builder-source-title">
+              {source.url ? <SafeLink href={source.url}>{source.title}</SafeLink> : source.title}
+            </span>
+            <span className="builder-source-sub">
+              {KIND_LABELS[source.kind]}
+              {pages ? ` · ${pages} ${pages === 1 ? 'page' : 'pages'}` : ''}
+            </span>
+          </div>
+        </div>
+      </td>
+      <td>
+        <Badge tone={status.tone}>
+          <StatusIcon
+            aria-hidden="true"
+            className={source.status === 'processing' ? 'builder-spin' : undefined}
+          />
+          {status.label}
+        </Badge>
+        {source.status === 'failed' && source.error ? (
+          <div className="builder-source-error">{source.error}</div>
+        ) : null}
+        {source.stats.unreadablePages ? (
+          <div className="builder-source-note">
+            {source.stats.unreadablePages} page(s) left out: their text comes out garbled.
+          </div>
+        ) : null}
+      </td>
+      <td className="builder-when">
+        <TimeAgo iso={source.lastSyncedAt} empty="Not yet" />
+      </td>
+      <td>
+        {props.canWrite ? (
+          <div className="builder-row-actions">
+            <button
+              type="button"
+              className="secondary small"
+              title="Read again"
+              disabled={props.busy}
+              onClick={props.onResync}
+            >
+              <RefreshCw aria-hidden="true" />
+              <span className="builder-btn-label">Read again</span>
+            </button>
+            <button
+              type="button"
+              className="secondary danger small"
+              title="Remove"
+              onClick={props.onRemove}
+            >
+              <Trash aria-hidden="true" />
+              <span className="builder-btn-label">Remove</span>
+            </button>
+          </div>
+        ) : null}
+      </td>
+    </tr>
+  );
+}
+
+const KINDS: { value: AddKind; label: string; icon: LucideIcon }[] = [
+  { value: 'file', label: 'File', icon: FileText },
+  { value: 'text', label: 'Text', icon: Type },
+  { value: 'faq', label: 'Q&A pair', icon: MessageCircleQuestionMark },
+  { value: 'website', label: 'Website', icon: Globe },
+];
 
 function AddContent(props: { botId: string; onAdded(): void }) {
   const [kind, setKind] = useState<AddKind>('file');
@@ -209,99 +344,113 @@ function AddContent(props: { botId: string; onAdded(): void }) {
     setSaved(null);
     add.mutate();
   };
-  const tabs: { value: AddKind; label: string }[] = [
-    { value: 'file', label: 'File' },
-    { value: 'text', label: 'Text' },
-    { value: 'faq', label: 'Q&A pair' },
-    { value: 'website', label: 'Website' },
-  ];
 
   return (
     <section className="card">
-      <h2>Add content</h2>
-      <div className="segmented" role="group" aria-label="Kind of content">
-        {tabs.map((t) => (
+      <CardHead
+        icon={Plus}
+        title="Add content"
+        description="Upload a document, paste a page of writing, answer one question, or point it at your site."
+      />
+      <div className="segmented builder-kinds" role="group" aria-label="Kind of content">
+        {KINDS.map((k) => (
           <button
-            key={t.value}
+            key={k.value}
             type="button"
-            aria-pressed={kind === t.value}
-            onClick={() => setKind(t.value)}
+            aria-pressed={kind === k.value}
+            onClick={() => setKind(k.value)}
           >
-            {t.label}
+            <k.icon aria-hidden="true" />
+            {k.label}
           </button>
         ))}
       </div>
       <form onSubmit={submit}>
+        <div className="builder-add-fields">
+          {kind === 'file' ? (
+            <Field label="File" hint="PDF, Word (.docx), CSV, text or Markdown, up to 20 MB.">
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".pdf,.docx,.csv,.txt,.md,application/pdf"
+                required
+              />
+            </Field>
+          ) : null}
+          {kind === 'text' ? (
+            <>
+              <Field label="Title">
+                <input
+                  type="text"
+                  required
+                  maxLength={200}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </Field>
+              <Field label="Text" hint="Up to 200,000 characters.">
+                <textarea
+                  required
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  rows={8}
+                />
+              </Field>
+            </>
+          ) : null}
+          {kind === 'faq' ? (
+            <>
+              <Field label="Question">
+                <input
+                  type="text"
+                  required
+                  maxLength={500}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                />
+              </Field>
+              <Field label="Answer">
+                <textarea
+                  required
+                  maxLength={4000}
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value)}
+                />
+              </Field>
+            </>
+          ) : null}
+          {kind === 'website' ? (
+            <Field
+              label="Web address"
+              hint="Replyo reads this page and the pages it links to on the same site."
+            >
+              <input
+                type="url"
+                required
+                placeholder="https://example.com/help"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+            </Field>
+          ) : null}
+        </div>
         <ErrorNotice error={add.error} />
         {saved ? (
-          <div className="notice ok" role="status">
-            {saved}
+          <div className="notice ok builder-notice" role="status">
+            <CircleCheck aria-hidden="true" />
+            <span className="builder-notice-body">{saved}</span>
           </div>
         ) : null}
-        {kind === 'file' ? (
-          <Field label="File" hint="PDF, Word (.docx), CSV, text or Markdown, up to 20 MB.">
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".pdf,.docx,.csv,.txt,.md,application/pdf"
-              required
-            />
-          </Field>
-        ) : null}
-        {kind === 'text' ? (
-          <>
-            <Field label="Title">
-              <input
-                type="text"
-                required
-                maxLength={200}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </Field>
-            <Field label="Text" hint="Up to 200,000 characters.">
-              <textarea required value={text} onChange={(e) => setText(e.target.value)} rows={8} />
-            </Field>
-          </>
-        ) : null}
-        {kind === 'faq' ? (
-          <>
-            <Field label="Question">
-              <input
-                type="text"
-                required
-                maxLength={500}
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-              />
-            </Field>
-            <Field label="Answer">
-              <textarea
-                required
-                maxLength={4000}
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
-              />
-            </Field>
-          </>
-        ) : null}
-        {kind === 'website' ? (
-          <Field
-            label="Web address"
-            hint="Replyo reads this page and the pages it links to on the same site."
-          >
-            <input
-              type="url"
-              required
-              placeholder="https://example.com/help"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </Field>
-        ) : null}
-        <button type="submit" disabled={add.isPending}>
-          {add.isPending ? 'Saving…' : 'Add'}
-        </button>
+        <div className="builder-form-actions">
+          <button type="submit" disabled={add.isPending}>
+            {add.isPending ? (
+              <LoaderCircle aria-hidden="true" className="builder-spin" />
+            ) : (
+              <Plus aria-hidden="true" />
+            )}
+            {add.isPending ? 'Saving…' : 'Add'}
+          </button>
+        </div>
       </form>
     </section>
   );

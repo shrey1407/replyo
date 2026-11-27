@@ -1,0 +1,1124 @@
+/*
+ * Numbers and settings: Insights, Costs, Team, Audit log, Account, Billing, two-step sign-in
+ * and the banners any page can show. Built on styles.css (its tokens, cards, buttons, tables);
+ * colours come only from its variables. This file loads before styles.css, so a rule that
+ * changes one of its classes names that class too (".card.settings-panel") and wins on
+ * specificity, never on order.
+ */
+
+/* ───────────────────────── Page frames ───────────────────────── */
+
+.settings-page {
+  max-width: 760px;
+}
+.settings-page.is-wide {
+  max-width: 940px;
+}
+/* What a page's filters chose. Its grids size themselves to the room it has. */
+.settings-results {
+  container-type: inline-size;
+  transition: opacity 0.15s ease;
+}
+/* New filters keep the last numbers on screen, dimmed, until the new ones arrive. */
+.settings-results.is-stale {
+  opacity: 0.55;
+}
+.settings-period {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-period svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--subtle);
+}
+
+/* Filters and a download, in a page header. */
+.settings-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+select.settings-filter {
+  width: auto;
+  max-width: 100%;
+}
+@media (max-width: 640px) {
+  .page-header .actions:has(.settings-filters) {
+    width: 100%;
+  }
+  .page-header .actions:has(.settings-filters) > *,
+  .settings-filters > select.settings-filter {
+    flex: 1 1 auto;
+  }
+}
+
+/* ───────────────────────── Cards with a heading row ───────────────────────── */
+
+.settings-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-bottom: 14px;
+}
+.settings-card-head h2 {
+  margin: 0;
+}
+.settings-card-aside {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-card-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.settings-nowrap {
+  white-space: nowrap;
+}
+.settings-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+@container (max-width: 759px) {
+  .settings-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A table in the middle of a card, with a footnote under it. */
+.card > .table-wrap.settings-table-mid {
+  margin-bottom: 0;
+}
+.settings-card-note {
+  margin: 0 -20px -18px;
+  padding: 11px 20px 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+/* Visually hidden text is absolutely placed: without a positioned box around it, text inside a
+   scrolling table escapes the scroll and widens the whole page on phones. */
+.settings-page .table-wrap,
+.settings-results .table-wrap,
+.settings-chart,
+.settings-ranked-count {
+  position: relative;
+}
+/* A card that is only a table: the table fills it, header row included. */
+.card.settings-table-card {
+  padding: 0;
+  overflow: hidden;
+}
+.card.settings-table-card > .table-wrap {
+  width: 100%;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .settings-card-note {
+    margin: 0 -16px -16px;
+    padding: 11px 16px 12px;
+  }
+}
+
+/* ───────────────────────── Key numbers ───────────────────────── */
+
+.kpi-row.settings-kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 760px) {
+  .kpi-row.settings-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.card.stat-tile.settings-kpi {
+  gap: 2px;
+  padding: 14px 16px 15px;
+}
+.settings-kpi-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-kpi-head svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 1px;
+  color: var(--subtle);
+}
+.settings-kpi .stat-value {
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-kpi-detail {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+/* ───────────────────────── Charts and their tables ───────────────────────── */
+
+/* The chart's caption names it for screen readers; the card's heading is what shows. */
+.settings-chart .chart-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* Ninety columns need thinner gaps. */
+.settings-chart[data-dense] .chart-columns,
+.settings-chart[data-dense] .chart-x {
+  gap: 1px;
+}
+/* The last date ends at the plot's edge instead of hanging past the card. */
+.settings-chart .chart-x span:last-child {
+  display: flex;
+  justify-content: flex-end;
+}
+/* Figures stay on one line: a wide table scrolls inside its card instead. */
+.settings-results td.num {
+  white-space: nowrap;
+}
+.settings-table-toggle {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.settings-table-toggle > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  list-style: none;
+}
+.settings-table-toggle > summary::-webkit-details-marker,
+.settings-definitions > summary::-webkit-details-marker {
+  display: none;
+}
+.settings-table-toggle > summary svg {
+  width: 15px;
+  height: 15px;
+}
+.settings-table-toggle[open] > summary {
+  margin-bottom: 10px;
+}
+.settings-chevron {
+  transition: transform 0.15s ease;
+}
+details[open] > summary .settings-chevron {
+  transform: rotate(180deg);
+}
+.settings-table-box {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.settings-table-box th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.settings-table-box tr:last-child td {
+  border-bottom: none;
+}
+
+/* ───────────────────────── Ranked lists ───────────────────────── */
+
+.settings-ranked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.settings-ranked > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.settings-rank {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: var(--panel-hover);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.settings-ranked > li:first-child .settings-rank {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.settings-ranked-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.settings-ranked-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-ranked-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-ranked-count {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.settings-ranked-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.settings-bar {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--panel-hover);
+  overflow: hidden;
+}
+.settings-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+/* ───────────────────────── Names with a small mark ───────────────────────── */
+
+.settings-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  vertical-align: middle;
+}
+.settings-icon-dot {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: var(--panel-hover);
+  color: var(--subtle);
+}
+.settings-icon-dot svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ───────────────────────── "What these numbers mean" ───────────────────────── */
+
+details.card.settings-definitions {
+  padding: 0;
+}
+.settings-definitions > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  color: var(--text);
+  list-style: none;
+}
+.settings-definitions > summary > svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--subtle);
+}
+.settings-definitions > summary > .settings-chevron {
+  margin-left: auto;
+}
+.settings-definitions > summary strong {
+  font-weight: 620;
+}
+.settings-definitions[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+.definitions.settings-definitions-list {
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 16px 28px;
+  margin: 0;
+  padding: 16px 20px 20px;
+}
+@media (max-width: 720px) {
+  .settings-definitions > summary {
+    padding: 14px 16px;
+  }
+  .definitions.settings-definitions-list {
+    padding: 14px 16px 16px;
+  }
+}
+
+/* ───────────────────────── Costs ───────────────────────── */
+
+.settings-costs-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(15rem, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+@container (max-width: 819px) {
+  .settings-costs-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.settings-budgets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.settings-budget-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 7px;
+}
+.settings-budget-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.settings-budget-figure {
+  margin-left: auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.settings-budgets + .settings-card-text {
+  margin-top: 16px;
+}
+/* A share of a limit: the accent, then amber near it, then red at it. */
+.settings-meter {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--panel-hover);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.settings-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+.settings-meter.is-warn > span {
+  background: var(--warn);
+}
+.settings-meter.is-bad > span {
+  background: var(--bad);
+}
+
+/* ───────────────────────── People ───────────────────────── */
+
+.settings-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.settings-avatar.is-small {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+.settings-avatar.is-muted {
+  background: var(--panel-hover);
+  color: var(--subtle);
+}
+.settings-avatar svg {
+  width: 15px;
+  height: 15px;
+}
+.settings-avatar.is-small svg {
+  width: 13px;
+  height: 13px;
+}
+.settings-person-text {
+  display: grid;
+  min-width: 0;
+}
+.settings-person-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.settings-person-email {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+select.settings-role-select {
+  width: auto;
+  min-width: 7.5rem;
+  min-height: 32px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.settings-row-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.settings-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.settings-people > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.settings-people > li:first-child {
+  padding-top: 0;
+}
+.settings-people > li:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.settings-people > li > .settings-person-text {
+  flex: 1;
+}
+.settings-audit td {
+  vertical-align: top;
+}
+.settings-audit-when {
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.settings-audit-details {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+/* What happened keeps room to read: on a phone the table scrolls rather than squeeze it. */
+.settings-audit td:last-child {
+  min-width: 13rem;
+}
+@media (max-width: 640px) {
+  .settings-audit-when {
+    min-width: 6.5rem;
+    white-space: normal;
+  }
+}
+
+/* ───────────────────────── Settings cards ───────────────────────── */
+
+/* A card in parts: a padded body, and a footer bar with its actions on the right. */
+.card.settings-panel {
+  padding: 0;
+}
+.settings-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 20px;
+}
+.card.settings-panel .settings-panel-body > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.settings-panel-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  background: var(--panel-2);
+}
+.settings-panel-foot > :last-child {
+  margin-left: auto;
+}
+.settings-panel-foot > .settings-foot-note:last-child {
+  margin-left: 0;
+}
+.settings-foot-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.settings-foot-note svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.settings-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.card.settings-panel.is-danger {
+  border-color: var(--bad-line);
+}
+.settings-panel.is-danger .settings-panel-foot {
+  border-top-color: var(--bad-line);
+  background: color-mix(in srgb, var(--bad-soft) 70%, var(--panel));
+}
+@media (max-width: 720px) {
+  .settings-panel-body {
+    padding: 16px;
+  }
+  .settings-panel-foot {
+    padding: 12px 16px;
+  }
+}
+
+/* The head of a settings card: an icon, the title, what it's for, a status on the right. */
+.settings-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.settings-head-icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.settings-head-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.settings-head-icon.is-danger {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.settings-head-text {
+  flex: 1;
+  min-width: 0;
+}
+.settings-head-text h2 {
+  margin: 0;
+  font-size: 1.02rem;
+}
+.settings-head-text p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.settings-head-aside {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+/* Groups of cards on the Account page, under a small label. */
+.settings-group {
+  display: grid;
+  gap: 12px;
+}
+.settings-group + .settings-group {
+  margin-top: 28px;
+}
+.settings-group-label {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+  color: var(--subtle);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.settings-group-label span {
+  color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.settings-group-label.is-danger {
+  color: var(--bad);
+}
+
+/* Fields side by side on wide screens. */
+.settings-fields {
+  display: grid;
+  gap: 14px 16px;
+}
+.settings-fields.is-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.settings-fields.is-narrow {
+  max-width: 28rem;
+}
+.settings-fields .field {
+  margin-bottom: 0;
+}
+fieldset.settings-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (max-width: 640px) {
+  .settings-fields.is-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.settings-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ok);
+  font-size: 13px;
+  font-weight: 560;
+}
+.settings-saved svg {
+  width: 15px;
+  height: 15px;
+}
+/* A notice with a leading icon. */
+.notice.settings-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.settings-notice > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+}
+.notice.ok.settings-notice > svg {
+  color: var(--ok);
+}
+.notice.warn.settings-notice > svg {
+  color: var(--warn);
+}
+.notice.settings-notice:not(.ok, .warn, .error) > svg {
+  color: var(--accent-text);
+}
+
+/* "Confirm it's you": the password (and a code) asked again before a risky step. */
+fieldset.confirm.settings-confirm {
+  max-width: 28rem;
+  margin: 0;
+  padding: 8px 14px 14px;
+  border-color: var(--line);
+  background: var(--panel-2);
+}
+.settings-confirm legend svg {
+  width: 13px;
+  height: 13px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.settings-confirm-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 12px;
+}
+.settings-confirm .field {
+  margin-bottom: 0;
+}
+
+/* ───────────────────────── Two-step sign-in ───────────────────────── */
+
+.settings-setup {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px 24px;
+  align-items: start;
+}
+/* The QR code stays black on white in both themes, so phones can read it. */
+.qr.settings-qr {
+  padding: 10px;
+  border-radius: var(--radius);
+  line-height: 0;
+  box-shadow: var(--shadow-sm);
+}
+.settings-steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 16px;
+}
+.settings-steps > li {
+  padding-left: 4px;
+}
+.settings-steps > li::marker {
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.settings-steps p {
+  margin: 0 0 8px;
+}
+.settings-steps .field {
+  margin: 8px 0 0;
+  max-width: 14rem;
+}
+.settings-steps .notice {
+  margin: 8px 0 0;
+}
+.settings-steps input.settings-otp {
+  font-family: var(--mono);
+  font-size: 16px;
+  letter-spacing: 0.2em;
+}
+.settings-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.settings-key code {
+  padding: 4px 8px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+.settings-key button {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+}
+@media (max-width: 640px) {
+  .settings-setup {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
+.settings-codes-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.settings-codes-left svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--subtle);
+}
+.settings-codes-left.is-low,
+.settings-codes-left.is-low svg {
+  color: var(--warn);
+}
+.settings-codes-box {
+  display: grid;
+  gap: 12px;
+}
+/* Ten codes in two numbered columns, read top to bottom. */
+.backup-codes.settings-codes {
+  max-width: 26rem;
+  margin: 0;
+  padding: 14px 18px;
+  list-style: none;
+  counter-reset: backup-code;
+  grid-auto-flow: column;
+  grid-template-columns: none;
+  grid-template-rows: repeat(5, auto);
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-size: 0.95rem;
+}
+.settings-codes li {
+  counter-increment: backup-code;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.settings-codes li::before {
+  content: counter(backup-code);
+  min-width: 1.3em;
+  text-align: right;
+  color: var(--subtle);
+  font-family: var(--font);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-codes code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: inherit;
+  letter-spacing: 0.05em;
+  word-break: normal;
+}
+.settings-codes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ───────────────────────── Banners on every page ───────────────────────── */
+
+.notice.settings-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+}
+.notice.error.settings-banner {
+  color: var(--text);
+}
+.settings-banner-icon {
+  align-self: flex-start;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--panel);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-sm);
+}
+.notice.warn .settings-banner-icon {
+  color: var(--warn);
+}
+.notice.error .settings-banner-icon {
+  color: var(--bad);
+}
+.settings-banner-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.settings-banner-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.settings-banner-text strong {
+  font-weight: 620;
+}
+.settings-banner .notice {
+  margin: 6px 0 0;
+}
+.settings-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* ───────────────────────── Billing ───────────────────────── */
+
+.settings-usage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+@media (max-width: 720px) {
+  .settings-usage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A label that wraps keeps its bar level with the others. */
+.settings-usage > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+}
+.settings-usage-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.settings-usage-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 560;
+}
+.settings-usage-label svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--subtle);
+}
+.settings-usage-figure {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.notice.settings-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.settings-waiting-text {
+  flex: 1 1 16rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-waiting-text > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent-text);
+}
+.settings-waiting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stack > .settings-plans-section {
+  margin-top: 1.75rem;
+}
+.settings-plans-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.settings-plans-section > .notice {
+  margin: 0;
+}
+.settings-section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.settings-section-title h2 {
+  margin: 0;
+}
+.settings-section-title p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 14px;
+}
+.card.settings-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+}
+.card.settings-plan.is-current {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--panel));
+  box-shadow:
+    0 0 0 1px var(--accent),
+    var(--shadow);
+}
+.settings-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+.settings-plan-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.settings-price {
+  margin: 0;
+  color: var(--muted);
+}
+.settings-price-amount {
+  color: var(--text);
+  font-size: 2rem;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.settings-plan-note {
+  margin: -8px 0 0;
+  color: var(--subtle);
+  font-size: 12px;
+}
+.settings-features {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.settings-features li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.settings-features svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--ok);
+}
+.settings-plan-action {
+  margin-top: auto;
+  padding-top: 6px;
+}
+.settings-plan-action > button {
+  width: 100%;
+}

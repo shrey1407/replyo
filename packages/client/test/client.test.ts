@@ -1,9 +1,9 @@
 /**
- * @replyo/client against a fake chat API: sessions, history, live events that resume, sending
- * with retries and an offline queue, identity changes and the bot check (EC-R03 – EC-R10,
- * EC-P07, EC-P12).
+ * @replyo/client against a fake chat API: sessions, history, live events that resume (and a
+ * connection that dies quietly), sending with retries and an offline queue, identity changes
+ * (also mid-start), the bot check and a paused bot (EC-R03 – EC-R10, EC-P07, EC-P12).
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createReplyoClient,
   createSseParser,
@@ -295,6 +295,68 @@ describe('live events', () => {
   });
 });
 
+describe('a connection that dies without a word', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A live chat on fake timers (only timers and the clock: the network stays promises). */
+  async function liveOnFakeTimers(api: FakeChatApi) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const client = makeClient(api);
+    await client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getState().connection).toBe('live');
+    api.reply('one');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(texts(client.getState())).toEqual(['bot:one']);
+    return client;
+  }
+  const streams = (api: FakeChatApi) => api.requestsTo('GET', '/v1/events');
+
+  it('is replaced after 45 s of silence, pings keeping it alive, resuming where it was', async () => {
+    const api = new FakeChatApi();
+    const client = await liveOnFakeTimers(api);
+    await vi.advanceTimersByTimeAsync(30_000);
+    api.ping(); // the server's `: ping`, every 15 s: still there
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(streams(api)).toHaveLength(1);
+
+    // 45 s without a byte: the connection is presumed dead, and a new one picks up from there.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(streams(api)).toHaveLength(2);
+    expect(streams(api)[1]!.headers['last-event-id']).toBe(api.log.at(-1)!.id);
+    expect(client.getState().connection).toBe('live');
+    api.reply('two');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(texts(client.getState())).toEqual(['bot:one', 'bot:two']);
+  });
+
+  it('is replaced at once when the device is back online', async () => {
+    const api = new FakeChatApi();
+    const client = await liveOnFakeTimers(api);
+    globalThis.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(streams(api)).toHaveLength(2);
+    expect(streams(api)[1]!.headers['last-event-id']).toBe(api.log.at(-1)!.id);
+    expect(client.getState().connection).toBe('live');
+  });
+
+  it('is replaced when the tab is shown again after a long quiet spell in the background', async () => {
+    const api = new FakeChatApi();
+    const client = await liveOnFakeTimers(api);
+    // Shown again soon: nothing to do.
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(streams(api)).toHaveLength(1);
+
+    // The browser held the watchdog back while the tab was hidden, and the clock moved on.
+    vi.setSystemTime(Date.now() + 60_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(streams(api)).toHaveLength(2);
+    expect(client.getState().connection).toBe('live');
+  });
+});
+
 describe('who is chatting', () => {
   const token = (sub: string, n = 1) =>
     `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, n })).replace(/=+$/, '')}.sig`;
@@ -343,6 +405,71 @@ describe('who is chatting', () => {
     expect(api.requestsTo('POST', '/v1/sessions').at(-1)?.body?.identityToken).toBe(ravi);
   });
 
+  it('logging in while the anonymous chat is still starting gives the user their own session', async () => {
+    const api = new FakeChatApi();
+    const asha = token('asha');
+    api.goodIdentityTokens.add(asha);
+    const storage = memoryStorage();
+    const client = makeClient(api, { storage });
+    const starting = client.start(); // its anonymous session is on its way…
+    await client.identify(asha); // …when the page says who is chatting
+    await starting;
+    const state = await until(client, (s) => s.connection === 'live', 'live');
+    expect(state.identity).toBe('user');
+    expect(api.sessions.map((s) => s.user)).toEqual([false, true]);
+    // Everything after the switch is the user's, and the dropped start left nothing behind.
+    const ashas = `Bearer ${api.sessions[1]!.token}`;
+    const reads = [
+      ...api.requestsTo('GET', '/v1/messages'),
+      ...api.requestsTo('GET', '/v1/events'),
+    ];
+    expect(reads.map((r) => r.headers.authorization)).toEqual(reads.map(() => ashas));
+    expect(storage.getItem(`replyo:${KEY}:session`)).toBeNull();
+  });
+
+  it("logging out while a user's chat is still starting never leaves the device on it", async () => {
+    const api = new FakeChatApi();
+    const meera = token('meera');
+    api.goodIdentityTokens.add(meera);
+    const client = makeClient(api, { identityToken: meera });
+    const starting = client.start(); // Meera's session is on its way…
+    await client.identify(null); // …when she logs out
+    await starting;
+    const state = await until(client, (s) => s.connection === 'live', 'live');
+    expect(state.identity).toBe('visitor');
+    expect(api.requestsTo('POST', '/v1/sessions').map((r) => r.body?.identityToken)).toEqual([
+      meera,
+      undefined,
+    ]);
+    const meeras = `Bearer ${api.sessions[0]!.token}`;
+    const reads = [
+      ...api.requestsTo('GET', '/v1/messages'),
+      ...api.requestsTo('GET', '/v1/events'),
+    ];
+    expect(reads.map((r) => r.headers.authorization)).not.toContain(meeras);
+  });
+
+  it("drops a page of the previous person's older messages that arrives after the switch", async () => {
+    const api = new FakeChatApi();
+    for (let i = 1; i <= 35; i += 1) api.add({ author: 'bot', text: `asha ${i}` });
+    const [asha, ravi] = [token('asha'), token('ravi')];
+    api.goodIdentityTokens.add(asha);
+    api.goodIdentityTokens.add(ravi);
+    const client = makeClient(api, { identityToken: asha });
+    await client.start();
+    expect(client.getState()).toMatchObject({ hasMore: true });
+
+    const release = api.hold('/v1/messages'); // Asha's earlier page is slow to arrive…
+    const older = client.loadOlder();
+    await client.identify(ravi); // …and Ravi's chat has started (and loaded) by then
+    expect(client.getState().messages).toHaveLength(30);
+    release();
+    await older; // resolves quietly: nothing to report to Ravi
+    expect(client.getState().messages).toHaveLength(30);
+    expect(texts(client.getState())).not.toContain('bot:asha 1');
+    expect(client.getState().loadingOlder).toBe(false);
+  });
+
   it('gives a logged-out device a new anonymous visitor', async () => {
     const api = new FakeChatApi();
     const storage: StorageLike = memoryStorage();
@@ -355,6 +482,60 @@ describe('who is chatting', () => {
     await client.identify(null);
     expect(api.requestsTo('POST', '/v1/sessions').at(-1)?.body?.visitorId).toBeUndefined();
     expect(storage.getItem(`replyo:${KEY}:visitor`)).not.toBe(firstVisitor);
+  });
+});
+
+describe('earlier messages', () => {
+  it('loads them, and a failure goes to a caller that catches it, never unhandled', async () => {
+    const api = new FakeChatApi();
+    for (let i = 1; i <= 35; i += 1) api.add({ author: 'bot', text: `m${i}` });
+    const client = makeClient(api);
+    await client.start();
+    const failing = { status: 500, body: { error: 'internal_error' } };
+
+    api.forced.set('/v1/messages', [failing]);
+    await expect(client.loadOlder()).rejects.toMatchObject({ code: 'server_error' });
+    expect(client.getState()).toMatchObject({ loadingOlder: false, hasMore: true });
+
+    // A button's `void loadOlder()`: no unhandled rejection (vitest fails the run on one).
+    api.forced.set('/v1/messages', [failing]);
+    void client.loadOlder();
+    await until(client, (s) => !s.loadingOlder, 'the failed load');
+
+    await client.loadOlder(); // and trying again works
+    expect(client.getState()).toMatchObject({ hasMore: false });
+    expect(client.getState().messages).toHaveLength(35);
+  });
+});
+
+describe('a paused bot', () => {
+  const unavailable = {
+    status: 403,
+    body: { error: 'bot_unavailable', message: "This chat isn't available right now." },
+  };
+
+  it('makes the chat unavailable (not an error) when it starts', async () => {
+    const api = new FakeChatApi();
+    api.forced.set('/v1/sessions', [unavailable]);
+    const client = makeClient(api);
+    await client.start();
+    expect(client.getState()).toMatchObject({
+      status: 'unavailable',
+      connection: 'idle',
+      error: { code: 'bot_unavailable', message: "This chat isn't available right now." },
+    });
+  });
+
+  it('makes the whole chat unavailable when it is paused mid-chat', async () => {
+    const api = new FakeChatApi();
+    const client = makeClient(api);
+    await client.start();
+    await until(client, (s) => s.connection === 'live');
+    api.forced.set('/v1/messages', [unavailable]);
+    client.send('Still there?');
+    const state = await until(client, (s) => s.status === 'unavailable', 'unavailable');
+    expect(state.messages.at(-1)).toMatchObject({ text: 'Still there?', status: 'failed' });
+    expect(state.error?.code).toBe('bot_unavailable');
   });
 });
 

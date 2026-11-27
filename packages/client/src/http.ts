@@ -10,6 +10,7 @@ const KNOWN: readonly ReplyoErrorCode[] = [
   'web_chat_off',
   'bot_check_required',
   'bot_check_failed',
+  'bot_unavailable',
   'not_found',
   'rate_limited',
 ];

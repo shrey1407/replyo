@@ -5,6 +5,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -14,10 +15,10 @@ import {
 } from 'react';
 import { useReplyoContext } from './context.js';
 import { KIT_CSS, KIT_CSS_ID } from './styles.js';
-import { darkModeCss, themeStyle } from './theme.js';
+import { themeCss, themeStyle } from './theme.js';
 import { useReplyoChat } from './use-replyo-chat.js';
 
-/** The class and inline variables that scope one kit element's theme. */
+/** The class and the variables that scope one kit element's theme. */
 export function useThemeRoot(): {
   className: string;
   style: CSSProperties;
@@ -25,24 +26,63 @@ export function useThemeRoot(): {
 } {
   const { theme, nonce } = useReplyoContext();
   const themeClass = `replyo-theme-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const dark = darkModeCss(themeClass, theme);
+  // autoTheme(): light and dark both in a stylesheet (inline variables would beat dark mode's).
+  // A single-mode theme: inline variables.
+  const css = themeCss(themeClass, theme);
   return {
     className: themeClass,
-    style: themeStyle(theme),
+    style: css ? {} : themeStyle(theme),
     styles: (
       <>
         {/* React 19 moves these to <head> and keeps one copy of each (by href). */}
         <style href={KIT_CSS_ID} precedence="default" nonce={nonce}>
           {KIT_CSS}
         </style>
-        {dark ? (
+        {css ? (
           <style href={themeClass} precedence="default" nonce={nonce}>
-            {dark}
+            {css}
           </style>
         ) : null}
       </>
     ),
   };
+}
+
+/**
+ * Calls `onRestart` each time the chat starts over: for someone else (another login, or logged
+ * out) or after a bot check. Read from the client as it happens, since React may render only
+ * the state after it.
+ */
+function useChatRestart(onRestart: () => void) {
+  const { client } = useReplyoContext();
+  const callback = useRef(onRestart);
+  callback.current = onRestart;
+  useEffect(() => {
+    let previous = client.getState().status;
+    return client.subscribe(() => {
+      const { status } = client.getState();
+      if (status === 'starting' && previous !== 'starting') callback.current();
+      previous = status;
+    });
+  }, [client]);
+}
+
+/** Where a chat keeps the message being written while its window is closed. */
+export interface Draft {
+  current: string;
+}
+
+/**
+ * A chat's draft, kept by its root so it survives the bubble's window closing and opening
+ * again (the field keeps its own state too, so typing re-renders only the field). When the chat
+ * starts over it is emptied: the next person never sees the last one's unsent words (EC-P12).
+ */
+export function useDraft(): Draft {
+  const draft = useRef('');
+  useChatRestart(() => {
+    draft.current = '';
+  });
+  return draft;
 }
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"'`]+)/g;
@@ -68,6 +108,50 @@ export function Linkified({ text }: { text: string }) {
         );
       })}
     </>
+  );
+}
+
+/* The kit's few icons, drawn here: nothing to download, and they take the text's colour. */
+
+function ThumbIcon({ down }: { down?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="15"
+      height="15"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path
+        transform={down ? 'rotate(180 12 12)' : undefined}
+        d="M7 10v11M7 10l4-7a2.2 2.2 0 0 1 2.2 2.7L12.6 9H19a2 2 0 0 1 2 2.3l-1.3 7.5a2.5 2.5 0 0 1-2.5 2.2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"
+      />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6V10l12.1 2-12.1 2z" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M3 3l10 10M13 3L3 13"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
 
@@ -108,18 +192,20 @@ function Rating({ message }: { message: ChatMessage }) {
       <button
         type="button"
         aria-label={strings.helpful}
+        title={strings.helpful}
         aria-pressed={current === 'up'}
         onClick={() => press('up')}
       >
-        <span aria-hidden="true">👍</span>
+        <ThumbIcon />
       </button>
       <button
         type="button"
         aria-label={strings.notHelpful}
+        title={strings.notHelpful}
         aria-pressed={current === 'down'}
         onClick={() => press('down')}
       >
-        <span aria-hidden="true">👎</span>
+        <ThumbIcon down />
       </button>
     </span>
   );
@@ -236,15 +322,29 @@ function BotCheck({ siteKey }: { siteKey: string }) {
   );
 }
 
-function Composer({ autoFocus, disabled }: { autoFocus?: boolean; disabled?: boolean }) {
+function Composer({
+  autoFocus,
+  disabled,
+  draft,
+}: {
+  autoFocus?: boolean;
+  disabled?: boolean;
+  draft: Draft;
+}) {
   const { strings } = useReplyoContext();
   const { send } = useReplyoChat();
-  const [text, setText] = useState('');
+  const [text, setShown] = useState(draft.current);
+  const setText = (value: string) => {
+    draft.current = value;
+    setShown(value);
+  };
   const input = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   useEffect(() => {
     if (autoFocus) input.current?.focus();
   }, [autoFocus]);
+  // A chat that starts over (for someone else, EC-P12) starts with an empty field.
+  useChatRestart(() => setText(''));
   const submit = () => {
     if (!text.trim() || disabled) return;
     try {
@@ -277,8 +377,14 @@ function Composer({ autoFocus, disabled }: { autoFocus?: boolean; disabled?: boo
         disabled={disabled}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-          // Enter sends; Shift+Enter is a new line; never while an IME is composing (Hindi).
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+          // Enter sends; Shift+Enter is a new line. Never while an IME is composing (Hindi):
+          // Safari sends the Enter that confirms a composition after it ends, as key code 229.
+          if (
+            event.key === 'Enter' &&
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
             event.preventDefault();
             submit();
           }
@@ -289,18 +395,16 @@ function Composer({ autoFocus, disabled }: { autoFocus?: boolean; disabled?: boo
         className="replyo-send"
         disabled={disabled || !text.trim()}
         aria-label={strings.send}
+        title={strings.send}
       >
-        {strings.send}
+        <SendIcon />
       </button>
     </form>
   );
 }
 
-const CloseIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-  </svg>
-);
+const keyOf = (message: ChatMessage | undefined) =>
+  message && (message.clientMessageId ?? message.id);
 
 /** The chat itself: shared by <ChatPanel /> and <ChatBubble />'s window. */
 export function PanelBody({
@@ -308,36 +412,65 @@ export function PanelBody({
   autoFocus,
   onClose,
   titleId,
+  draft,
 }: {
   showHeader?: boolean;
   autoFocus?: boolean;
   onClose?: () => void;
   titleId?: string;
+  draft: Draft;
 }) {
   const { strings } = useReplyoContext();
   const chat = useReplyoChat();
   const log = useRef<HTMLDivElement>(null);
+  const [olderFailed, setOlderFailed] = useState(false);
   const name = chat.bot?.name ?? '';
   const visitorWrote = chat.messages.some((m) => m.author === 'visitor');
+  const online = chat.connection === 'live' || chat.connection === 'polling';
 
-  // Follow new messages, unless the person scrolled up to read.
-  const count = chat.messages.length;
-  useEffect(() => {
+  // Follow the conversation while the person is at its end, however tall the new message;
+  // once they scroll up to read, stay where they are. "At the end" is noted as they scroll,
+  // because after a long reply has been added it is too late to measure.
+  const stuck = useRef(true);
+  const shown = useRef<{ first?: string; last?: string; height: number }>({ height: 0 });
+  const firstKey = keyOf(chat.messages[0]);
+  const lastKey = keyOf(chat.messages.at(-1));
+  const lastAuthor = chat.messages.at(-1)?.author;
+  useLayoutEffect(() => {
     const element = log.current;
     if (!element) return;
-    const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
-    if (nearBottom || chat.messages.at(-1)?.author === 'visitor') {
+    const before = shown.current;
+    if (before.first !== undefined && before.first !== firstKey && before.last === lastKey) {
+      // Earlier messages came in above: the ones being read stay where they were.
+      element.scrollTop += element.scrollHeight - before.height;
+      stuck.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+    } else if (stuck.current || (lastKey !== before.last && lastAuthor === 'visitor')) {
       element.scrollTop = element.scrollHeight;
+      stuck.current = true;
     }
-  }, [count, chat.isTyping, chat.messages]);
+    shown.current = { first: firstKey, last: lastKey, height: element.scrollHeight };
+  });
+  const onScroll = () => {
+    const element = log.current;
+    if (element) {
+      stuck.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+    }
+  };
+
+  const loadOlder = () => {
+    setOlderFailed(false);
+    chat.loadOlder().catch(() => setOlderFailed(true));
+  };
 
   const fatal = chat.status === 'error' && !chat.botCheck;
+  // A paused bot: said calmly, in the kit's own words (not the server's, not an error).
+  const unavailable = chat.status === 'unavailable';
   return (
     <div className="replyo-panel">
       {showHeader ? (
         <div className="replyo-header">
-          <span className="replyo-avatar" aria-hidden="true">
-            {(name.trim()[0] ?? '•').toUpperCase()}
+          <span className="replyo-avatar" aria-hidden="true" data-online={online ? '' : undefined}>
+            {(Array.from(name.trim())[0] ?? '•').toUpperCase()}
           </span>
           <span className="replyo-title" id={titleId}>
             {name || '…'}
@@ -368,6 +501,11 @@ export function PanelBody({
           {chat.error?.message ?? strings.error}
         </div>
       ) : null}
+      {unavailable ? (
+        <div className="replyo-banner" role="status">
+          {strings.unavailable}
+        </div>
+      ) : null}
       <div
         ref={log}
         className="replyo-log"
@@ -375,16 +513,19 @@ export function PanelBody({
         aria-live="polite"
         aria-relevant="additions"
         aria-label={strings.chatWith(name)}
+        onScroll={onScroll}
       >
         {chat.hasMore ? (
-          <button
-            type="button"
-            className="replyo-older"
-            disabled={chat.loadingOlder}
-            onClick={() => void chat.loadOlder()}
-          >
-            {strings.loadOlder}
-          </button>
+          <div className="replyo-older">
+            <button type="button" disabled={chat.loadingOlder} onClick={loadOlder}>
+              {strings.loadOlder}
+            </button>
+            {olderFailed ? (
+              <span className="replyo-meta" data-failed="">
+                {strings.error}
+              </span>
+            ) : null}
+          </div>
         ) : null}
         {chat.bot && chat.messages.length === 0 ? (
           <div className="replyo-row" data-author="bot">
@@ -417,7 +558,9 @@ export function PanelBody({
           ) : null}
         </p>
       ) : null}
-      {chat.botCheck ? null : <Composer autoFocus={autoFocus} disabled={fatal} />}
+      {chat.botCheck ? null : (
+        <Composer autoFocus={autoFocus} disabled={fatal || unavailable} draft={draft} />
+      )}
     </div>
   );
 }

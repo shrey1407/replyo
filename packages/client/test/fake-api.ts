@@ -43,9 +43,12 @@ export class FakeChatApi {
   validTokens = new Set<string>();
   /** Identity tokens the fake treats as valid; anything else is "expired". */
   goodIdentityTokens = new Set<string>();
+  /** Every session started, in order: whose it is. */
+  readonly sessions: { token: string; user: boolean }[] = [];
   streaming = true;
   private seq = 0;
   private eventSeq = 0;
+  private readonly held = new Map<string, Promise<void>[]>();
 
   constructor(private readonly options: FakeApiOptions = {}) {}
 
@@ -82,6 +85,8 @@ export class FakeChatApi {
       headers,
     });
     if (!this.online) throw new TypeError('Failed to fetch');
+    const gate = this.held.get(url.pathname)?.shift();
+    if (gate) await gate;
     const forced = this.forced.get(url.pathname)?.shift();
     if (forced) return json(forced.status, forced.body, forced.headers);
     const token = headers.authorization?.replace(/^Bearer /, '');
@@ -116,6 +121,7 @@ export class FakeChatApi {
     this.validTokens.add(token);
     const identityToken = body.identityToken as string | undefined;
     const user = identityToken && this.goodIdentityTokens.has(identityToken);
+    this.sessions.push({ token, user: Boolean(user) });
     return json(201, {
       token,
       expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
@@ -174,6 +180,21 @@ export class FakeChatApi {
     this.log.push({ id, event, data });
     for (const stream of this.streams)
       write(stream, `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  /** The server's keep-alive comment (every 15 s in production). */
+  ping() {
+    for (const stream of this.streams) write(stream, ': ping\n\n');
+  }
+
+  /** The next request to this path waits on the network until released (to stage races). */
+  hold(path: string): () => void {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.held.set(path, [...(this.held.get(path) ?? []), gate]);
+    return release;
   }
 
   /** Ends every open stream, as a server restart would. */

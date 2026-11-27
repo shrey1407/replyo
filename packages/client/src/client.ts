@@ -36,8 +36,17 @@ export interface ReplyoClientOptions {
   /** Where the anonymous visitor's ID and session are kept. Default: localStorage; null: memory. */
   storage?: StorageLike | null;
   fetch?: typeof globalThis.fetch;
-  /** Retry and reconnect timing (tests make them short). */
-  timing?: { retryBaseMs?: number; retryMaxMs?: number; pollMs?: number; typingMs?: number };
+  /**
+   * Retry and reconnect timing (tests make them short). `idleMs`: a live stream that sends
+   * nothing for this long (the server pings every 15 s) is presumed dead and replaced.
+   */
+  timing?: {
+    retryBaseMs?: number;
+    retryMaxMs?: number;
+    pollMs?: number;
+    typingMs?: number;
+    idleMs?: number;
+  };
 }
 
 export interface ReplyoClient {
@@ -51,6 +60,10 @@ export interface ReplyoClient {
   send: (text: string) => ChatMessage;
   /** Tries a failed message again, with the same client ID. */
   retry: (clientMessageId: string) => void;
+  /**
+   * Loads the page before the oldest message. Rejects with the error if it couldn't (catch it
+   * to offer "try again"); left uncaught (`void`) it is never an unhandled rejection.
+   */
   loadOlder: () => Promise<void>;
   /**
    * The user logged in, logged out, or their token was refreshed. The same user keeps their
@@ -165,6 +178,7 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
     retryMaxMs: options.timing?.retryMaxMs ?? 30_000,
     pollMs: options.timing?.pollMs ?? 4_000,
     typingMs: options.timing?.typingMs ?? 30_000,
+    idleMs: options.timing?.idleMs ?? 45_000,
   };
   const storage = resolveStorage(options.storage);
   const scope = options.publishableKey ?? (options.bot ? `bot:${options.bot}` : 'server-session');
@@ -190,20 +204,41 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
   let identitySubject = subjectOf(identityToken);
   let session: { token: string; expiresAt: number } | null = null;
   let sessionPromise: Promise<string> | null = null;
+  /**
+   * Bumped by identify() when someone else starts (or stops) chatting: a session still being
+   * started for the previous person is then dropped, never handed to the next one.
+   */
+  let person = 0;
   let turnstileToken: string | undefined;
   let lastEventId: string | undefined;
   let running = false;
   /** Bumped by stop() and by a change of user: work from an older generation stops. */
   let generation = 0;
+  /** The open live stream: stop() aborts it to close it, the checks below to replace it. */
   let events: AbortController | null = null;
+  /** When the live stream last sent anything, pings included. */
+  let lastHeard = 0;
   let flushing = false;
   let typingTimer: ReturnType<typeof setTimeout> | undefined;
   const waiter = createWaiter();
   const onOnline = () => {
     if (state.connection === 'offline') set({ connection: 'reconnecting' });
+    // A connection from before the network dropped rarely survives it: a new one resumes.
+    events?.abort();
     waiter.wake();
   };
   const onOffline = () => set({ connection: 'offline' });
+  const onVisible = () => {
+    // Browsers slow down (or freeze) timers in background tabs, so the stream's watchdog may
+    // not have run: back on screen, a stream that has gone quiet is replaced at once.
+    if (
+      document.visibilityState === 'visible' &&
+      state.connection === 'live' &&
+      Date.now() - lastHeard > timing.idleMs
+    ) {
+      events?.abort();
+    }
+  };
 
   const backoff = (attempt: number) =>
     Math.min(timing.retryBaseMs * 2 ** Math.max(0, attempt - 1), timing.retryMaxMs) *
@@ -251,14 +286,22 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
   }
 
   async function createSession(): Promise<string> {
+    // Each step counts only while the same person is chatting: if identify() switched to
+    // someone else meanwhile, this start is dropped before it changes anything (EC-P12).
+    const forPerson = person;
+    const still = async <T>(step: Promise<T>): Promise<T> => {
+      const result = await step;
+      if (person !== forPerson) throw new ReplyoError('unknown', 'Someone else is chatting now.');
+      return result;
+    };
     if (options.getSession) {
       // Started by the app's own server: used as it is, never stored.
-      const started = await options.getSession();
+      const started = await still(options.getSession());
       session = { token: started.token, expiresAt: Date.parse(started.expiresAt) };
       set({ bot: started.bot, identity: 'visitor', botCheck: null });
       return started.token;
     }
-    if (!identityToken && options.getIdentityToken) identityToken = await freshIdentity();
+    if (!identityToken && options.getIdentityToken) identityToken = await still(freshIdentity());
     identitySubject = subjectOf(identityToken);
     if (!identityToken) {
       // Anonymous: the same browser resumes its chat (EC-P07).
@@ -281,14 +324,14 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
           ...(turnstileToken ? { turnstileToken } : {}),
         },
       });
-    let response = await request(identityToken);
+    let response = await still(request(identityToken));
     // An expired or refused token: ask the app for a fresh one, once (EC-R10, EC-P04).
     if (response.identity.kind === 'visitor' && response.identity.rejected && identityToken) {
-      const fresh = await freshIdentity();
+      const fresh = await still(freshIdentity());
       if (fresh && fresh !== identityToken) {
         identityToken = fresh;
         identitySubject = subjectOf(fresh);
-        response = await request(fresh);
+        response = await still(request(fresh));
       }
     }
     turnstileToken = undefined;
@@ -315,9 +358,13 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
   /** The current session's token, starting a session if needed. One start at a time. */
   function ensureSession(): Promise<string> {
     if (session && session.expiresAt > Date.now() + 30_000) return Promise.resolve(session.token);
-    sessionPromise ??= createSession().finally(() => {
-      sessionPromise = null;
-    });
+    if (!sessionPromise) {
+      const starting: Promise<string> = createSession().finally(() => {
+        // Unless identify() has already put the next person's start in its place.
+        if (sessionPromise === starting) sessionPromise = null;
+      });
+      sessionPromise = starting;
+    }
     return sessionPromise;
   }
 
@@ -338,9 +385,18 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
     publish();
   }
 
-  async function loadOlder() {
+  function loadOlder(): Promise<void> {
+    const loading = loadOlderPage();
+    // Often called from a button as `void loadOlder()`: the error is there for a caller that
+    // catches it, and never becomes an unhandled rejection for one that doesn't.
+    loading.catch(() => undefined);
+    return loading;
+  }
+
+  async function loadOlderPage() {
     const oldest = [...saved.values()].sort(sortByTime)[0];
     if (!oldest || !state.hasMore || state.loadingOlder) return;
+    const gen = generation;
     set({ loadingOlder: true });
     try {
       const token = await ensureSession();
@@ -350,11 +406,17 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
         `/v1/messages?limit=30&before=${encodeURIComponent(oldest.id)}`,
         { token },
       );
+      // Stopped, or someone else is chatting now: this page belongs to the chat before.
+      if (gen !== generation) return;
       for (const message of page.messages) accept(message);
       set({ hasMore: page.hasMore });
       publish();
+    } catch (err) {
+      if (gen !== generation) return;
+      throw err;
     } finally {
-      set({ loadingOlder: false });
+      // After a stop, stop() has already ended this load (the next chat may have its own).
+      if (gen === generation) set({ loadingOlder: false });
     }
   }
 
@@ -413,21 +475,34 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
         await waiter.sleep(timing.retryMaxMs);
         continue;
       }
-      events = new AbortController();
+      // This stream's own controller, so nothing can abort (or reuse) another run's stream.
+      const stream = new AbortController();
+      events = stream;
+      // The server pings every 15 s. A connection can die without a word (a phone that
+      // switched networks, a laptop that slept): after idleMs of silence it is replaced.
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
+      const heard = () => {
+        lastHeard = Date.now();
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => stream.abort(), timing.idleMs);
+      };
       try {
         if (!lastEventId) await loadHistory(gen);
         const token = await ensureSession();
+        if (!running || gen !== generation) return;
         set({ connection: attempt === 0 ? 'connecting' : 'reconnecting' });
         const result = await readEventStream({
           url: `${http.apiUrl}/v1/events`,
           token,
           lastEventId,
           fetch: http.fetch,
-          signal: events.signal,
+          signal: stream.signal,
           onOpen: () => {
             attempt = 0;
+            heard();
             set({ connection: 'live' });
           },
+          onChunk: heard,
           onEvent: (event) => onEvent(event, gen),
         });
         if (result === 'unsupported') return runPolling(gen);
@@ -435,6 +510,13 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
         if (gen === generation && running) set({ connection: 'reconnecting' });
       } catch (err) {
         if (!running || gen !== generation) return;
+        if (stream.signal.aborted) {
+          // Replaced on purpose (gone quiet, back online, shown again): at once, resuming
+          // from lastEventId, so nothing is missed.
+          set({ connection: 'reconnecting' });
+          attempt += 1;
+          continue;
+        }
         const error = err instanceof ReplyoError ? err : undefined;
         if (error?.code === 'session_expired' || error?.code === 'unauthorized') {
           dropSession();
@@ -446,6 +528,8 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
         attempt += 1;
         await waiter.sleep(error?.retryAfterMs ?? backoff(attempt));
         continue;
+      } finally {
+        clearTimeout(watchdog);
       }
       attempt += 1;
       await waiter.sleep(Math.min(backoff(attempt), 2_000));
@@ -483,7 +567,9 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
       });
       return;
     }
-    set({ status: 'error', connection: 'idle', error });
+    // A paused bot (a draft, an account that is closing) isn't an error: it's unavailable.
+    const status = error.code === 'bot_unavailable' ? 'unavailable' : 'error';
+    set({ status, connection: 'idle', error });
   }
 
   // ---- Sending ----------------------------------------------------------------------------
@@ -528,7 +614,8 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
           if (!error.retryable) {
             outbox = outbox.filter((id) => id !== clientMessageId);
             setLocal(clientMessageId, 'failed');
-            set({ error });
+            // Paused while chatting: the whole chat is unavailable, not just this message.
+            set(error.code === 'bot_unavailable' ? { status: 'unavailable', error } : { error });
             continue;
           }
           // Offline, or the service is busy: keep it, and try again with the same ID (EC-R05).
@@ -585,6 +672,7 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
       globalThis.addEventListener('online', onOnline);
       globalThis.addEventListener('offline', onOffline);
     }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
     set({ status: 'starting', error: null });
     try {
       await ensureSession();
@@ -619,7 +707,13 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
       globalThis.removeEventListener('online', onOnline);
       globalThis.removeEventListener('offline', onOffline);
     }
-    if (state.connection !== 'idle') set({ connection: 'idle' });
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisible);
+    }
+    // An older page still on its way is dropped when it arrives (see loadOlderPage).
+    if (state.connection !== 'idle' || state.loadingOlder) {
+      set({ connection: 'idle', loadingOlder: false });
+    }
   }
 
   async function identify(token: string | null) {
@@ -639,6 +733,9 @@ export function createReplyoClient(options: ReplyoClientOptions): ReplyoClient {
     }
     identityToken = token;
     identitySubject = subject;
+    // A session still being started was for the previous person: dropped, not waited for.
+    person += 1;
+    sessionPromise = null;
     dropSession();
     saved.clear();
     local = [];

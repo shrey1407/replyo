@@ -1,7 +1,24 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import {
+  Bot,
+  ChartColumn,
+  Contact,
+  CreditCard,
+  Inbox,
+  LogOut,
+  Menu,
+  MessagesSquare,
+  ScrollText,
+  Settings,
+  Users,
+  Wallet,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { onSignedOut, post } from '../api';
+import { initials } from '../format';
 import { connectLive } from '../live';
 import { useInboxCounts } from './inbox';
 import { AccountBanner } from './account-lifecycle';
@@ -9,9 +26,21 @@ import { BillingBanner } from './billing';
 import { TwoStepNudge } from './two-step';
 import { signOut, useCan, useMe, useResetSession } from '../session';
 import type { Me } from '../types';
-import { ErrorNotice, Loading } from '../ui';
+import { EmptyState, ErrorNotice, Loading } from '../ui';
 
-/** The signed-in frame: account switcher, navigation, live updates. */
+interface NavItem {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  show: boolean;
+  end?: boolean;
+  count?: number;
+}
+
+/**
+ * The signed-in frame: a sidebar (a drawer on small screens) with the account switcher, the
+ * navigation and who is signed in; live updates; and the account-wide banners.
+ */
 export function Layout() {
   const { data: me, isPending, error } = useMe();
   const can = useCan();
@@ -20,6 +49,7 @@ export function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [live, setLive] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const accountId = me?.account?.id;
   const counts = useInboxCounts(Boolean(accountId) && can('inbox:work'));
 
@@ -36,6 +66,41 @@ export function Layout() {
     if (!accountId) return;
     return connectLive(queryClient, setLive);
   }, [accountId, queryClient]);
+
+  // The drawer closes when a page is chosen, and with Escape.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  // Each page is named in the tab and the history ("Inbox · Replyo"), and moving to another
+  // section puts keyboard and screen-reader users on its heading. Moving within a section (from
+  // one chat to the next, between a bot's tabs) leaves focus where it is.
+  const section = location.pathname.split('/')[1] ?? '';
+  const previousSection = useRef<string | null>(null);
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const heading = document.querySelector<HTMLElement>('#main h1');
+        const name = heading?.textContent?.trim();
+        document.title = name ? `${name} · Replyo` : 'Replyo';
+        const moved = previousSection.current !== null && previousSection.current !== section;
+        previousSection.current = section;
+        if (moved && heading) {
+          heading.tabIndex = -1;
+          heading.focus();
+        }
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [location.pathname, section]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
 
   const switchAccount = useMutation({
     mutationFn: (id: string) => post<Me>('/api/me/account', { accountId: id }),
@@ -59,86 +124,189 @@ export function Layout() {
     return <Navigate to="/choose-account" replace />;
   }
 
-  const links = [
-    { to: '/', label: 'Bots', end: true, show: can('bots:read') },
+  const groups: { label?: string; items: NavItem[] }[] = [
     {
-      to: '/inbox',
-      label: counts?.waiting ? `Inbox (${counts.waiting})` : 'Inbox',
-      show: can('inbox:work'),
+      items: [
+        { to: '/', label: 'Bots', icon: Bot, end: true, show: can('bots:read') },
+        {
+          to: '/inbox',
+          label: 'Inbox',
+          icon: Inbox,
+          show: can('inbox:work'),
+          count: counts?.waiting,
+        },
+        {
+          to: '/conversations',
+          label: 'Conversations',
+          icon: MessagesSquare,
+          show: can('conversations:read'),
+        },
+        { to: '/leads', label: 'Leads', icon: Contact, show: can('leads:read') },
+      ],
     },
-    { to: '/conversations', label: 'Conversations', show: can('conversations:read') },
-    { to: '/leads', label: 'Leads', show: can('leads:read') },
-    { to: '/insights', label: 'Insights', show: can('insights:read') },
-    { to: '/costs', label: 'Costs', show: can('costs:read') },
-    { to: '/team', label: 'Team', show: can('team:read') },
-    { to: '/audit', label: 'Audit log', show: can('audit:read') },
-    { to: '/billing', label: 'Billing', show: can('account:manage') },
-    { to: '/account', label: 'Account', show: Boolean(me.account) },
+    {
+      label: 'Measure',
+      items: [
+        { to: '/insights', label: 'Insights', icon: ChartColumn, show: can('insights:read') },
+        { to: '/costs', label: 'Costs', icon: Wallet, show: can('costs:read') },
+      ],
+    },
+    {
+      label: 'Manage',
+      items: [
+        { to: '/team', label: 'Team', icon: Users, show: can('team:read') },
+        { to: '/billing', label: 'Billing', icon: CreditCard, show: can('account:manage') },
+        { to: '/audit', label: 'Audit log', icon: ScrollText, show: can('audit:read') },
+        { to: '/account', label: 'Account', icon: Settings, show: Boolean(me.account) },
+      ],
+    },
   ];
 
   return (
-    <>
-      <header className="topbar">
-        <NavLink to="/" className="brand">
-          Replyo
-        </NavLink>
-        {me.accounts.length > 1 && me.account ? (
-          <select
-            aria-label="Account"
-            value={me.account.id}
-            onChange={(e) => switchAccount.mutate(e.target.value)}
-            style={{ width: 'auto' }}
-          >
-            {me.accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        ) : me.account ? (
-          <strong>{me.account.name}</strong>
-        ) : null}
-        <nav className="nav" aria-label="Main">
-          {links
-            .filter((l) => l.show)
-            .map((l) => (
-              <NavLink key={l.to} to={l.to} end={l.end}>
-                {l.label}
-              </NavLink>
-            ))}
-        </nav>
+    <div className={`app${menuOpen ? ' menu-open' : ''}`}>
+      <a href="#main" className="skip-link">
+        Skip to content
+      </a>
+      <header className="mobile-bar">
+        <button
+          type="button"
+          className="ghost icon"
+          aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+          aria-expanded={menuOpen}
+          aria-controls="sidebar"
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          {menuOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+        </button>
+        <span className="brand">Replyo</span>
         <span className="spacer" />
         {me.account ? (
           <span
-            className={`badge ${live ? 'ok' : ''}`}
+            className={`live${live ? ' on' : ''}`}
+            role="img"
+            aria-label={live ? 'Connected' : 'Reconnecting'}
             title={live ? 'Updates appear as they happen' : 'Reconnecting… the page still works'}
-          >
-            {live ? 'Live' : 'Offline'}
-          </span>
+          />
         ) : null}
-        <span className="muted small">{me.user.name}</span>
-        <button type="button" className="secondary" onClick={() => leave.mutate()}>
-          Sign out
-        </button>
       </header>
-      <main className="page">
-        <ErrorNotice error={switchAccount.error} />
-        <AccountBanner />
-        <BillingBanner />
-        <TwoStepNudge />
-        <Outlet />
-      </main>
-    </>
+      <div className="scrim" aria-hidden="true" onClick={() => setMenuOpen(false)} />
+      <aside id="sidebar" className="sidebar">
+        <NavLink to="/" className="brand">
+          Replyo
+        </NavLink>
+        {me.account ? (
+          <div className="account-switch">
+            <span className="account-mark" aria-hidden="true">
+              {initials(me.account.name)}
+            </span>
+            {me.accounts.length > 1 ? (
+              <select
+                aria-label="Account"
+                value={me.account.id}
+                disabled={switchAccount.isPending}
+                onChange={(e) => switchAccount.mutate(e.target.value)}
+              >
+                {me.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="account-name" title={me.account.name}>
+                {me.account.name}
+              </span>
+            )}
+          </div>
+        ) : null}
+        <nav className="nav" aria-label="Main">
+          {groups.map((group, index) => {
+            const items = group.items.filter((item) => item.show);
+            if (items.length === 0) return null;
+            return (
+              <div key={group.label ?? index}>
+                {group.label ? (
+                  <div className="nav-label" aria-hidden="true">
+                    {group.label}
+                  </div>
+                ) : null}
+                {items.map((item) => (
+                  <NavLink key={item.to} to={item.to} end={item.end}>
+                    <item.icon aria-hidden="true" />
+                    <span>{item.label}</span>
+                    {item.count ? (
+                      <span className="count" aria-label={`${item.count} waiting`}>
+                        {item.count}
+                      </span>
+                    ) : null}
+                  </NavLink>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
+        <div className="sidebar-foot">
+          <div className="me">
+            <span className="avatar" aria-hidden="true">
+              {initials(me.user.name)}
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <div className="me-name" title={me.user.email}>
+                {me.user.name}
+              </div>
+              {me.account ? (
+                <span
+                  className={`live${live ? ' on' : ''}`}
+                  title={
+                    live ? 'Updates appear as they happen' : 'Reconnecting… the page still works'
+                  }
+                >
+                  {live ? 'Live' : 'Offline'}
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="ghost icon"
+            aria-label="Sign out"
+            title="Sign out"
+            disabled={leave.isPending}
+            onClick={() => leave.mutate()}
+          >
+            <LogOut aria-hidden="true" />
+          </button>
+        </div>
+      </aside>
+      <div className="main">
+        <main id="main" className="page" tabIndex={-1}>
+          <ErrorNotice error={switchAccount.error} />
+          <AccountBanner />
+          <BillingBanner />
+          <TwoStepNudge />
+          <Outlet />
+        </main>
+      </div>
+    </div>
   );
 }
 
 export function NotFound() {
   return (
     <main className="narrow">
+      <p className="brand">Replyo</p>
       <div className="card">
-        <h1>Not found</h1>
-        <p>There is nothing here.</p>
-        <a href="/">Go to your bots</a>
+        <EmptyState
+          level={1}
+          title="Not found"
+          action={
+            <a className="button" href="/">
+              Go to your bots
+            </a>
+          }
+        >
+          There is nothing here.
+        </EmptyState>
       </div>
     </main>
   );

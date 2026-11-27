@@ -17,6 +17,7 @@ import { Insights } from './pages/insights';
 import { Layout, NotFound } from './pages/layout';
 import { PrivacyPage } from './pages/privacy';
 import { SignUp, VerifyEmail } from './pages/sign-up';
+import { RouteError } from './ui';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,6 +42,8 @@ const router = createBrowserRouter([
   {
     path: '/',
     element: <Layout />,
+    // A page that crashes shows a friendly error with a way back, not a blank app.
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <Bots /> },
       { path: 'choose-account', element: <ChooseAccount /> },

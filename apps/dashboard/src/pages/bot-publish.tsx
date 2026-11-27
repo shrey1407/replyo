@@ -1,10 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CircleCheck,
+  CircleDashed,
+  CirclePause,
+  ExternalLink,
+  MessageCircle,
+  Pause,
+  Plug,
+  Radio,
+  Rocket,
+  Send,
+  ShieldCheck,
+  TriangleExclamationPoint,
+  Unplug,
+  type LucideIcon,
+} from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { del, get, patch, post } from '../api';
 import { useCan } from '../session';
 import type { Bot, Channel, Source } from '../types';
-import { Badge, ConfirmDialog, CopyButton, ErrorNotice, Field, Loading } from '../ui';
-import { useBot, useBotId } from './bot';
+import { Badge, ConfirmDialog, ErrorNotice, Field, Loading } from '../ui';
+import { CardHead, CopyValue, useBot, useBotId } from './bot';
+import { STATUS_LABEL, STATUS_TONE } from './bots';
 import { TestChat, WebPublish } from './bot-web';
 
 /**
@@ -24,39 +41,60 @@ export function Publish() {
   const b = bot.data;
   const telegram = channels.data.channels.find((c) => c.type === 'telegram');
   const whatsapp = channels.data.channels.find((c) => c.type === 'whatsapp');
+  const canTest = can('bots:write');
   return (
-    <div className="stack" style={{ maxWidth: 820 }}>
+    <div className="builder-publish">
       <GoLive bot={b} canChange={can('bots:write')} />
 
-      {can('bots:write') ? <TestChat bot={b} /> : null}
+      <div className={`builder-publish-grid${canTest ? '' : ' solo'}`}>
+        {canTest ? (
+          <div className="builder-publish-side">
+            <TestChat bot={b} />
+          </div>
+        ) : null}
+        <div className="builder-publish-main">
+          <TelegramCard bot={b} channel={telegram} canConnect={can('channels:manage')} />
+          <WhatsAppCard bot={b} channel={whatsapp} canConnect={can('channels:manage')} />
 
-      <TelegramCard bot={b} channel={telegram} canConnect={can('channels:manage')} />
-      <WhatsAppCard bot={b} channel={whatsapp} canConnect={can('channels:manage')} />
+          <WebPublish bot={b} canManage={can('channels:manage')} />
 
-      <WebPublish bot={b} canManage={can('channels:manage')} />
-
-      <section className="card">
-        <h2>Privacy notice</h2>
-        <p>
-          Every bot has its own privacy page. It is linked from the first message people see, and
-          Telegram asks you to set it in @BotFather.
-        </p>
-        <div className="row">
-          <code>{b.privacyUrl}</code>
-          <CopyButton value={b.privacyUrl} />
-          <a href={b.privacyUrl} target="_blank" rel="noopener noreferrer">
-            Open
-          </a>
+          <section className="card">
+            <CardHead
+              icon={ShieldCheck}
+              title="Privacy notice"
+              description="Every bot has its own privacy page. It is linked from the first message people see, and Telegram asks you to set it in @BotFather."
+            />
+            <div className="builder-code-row">
+              <code className="builder-url">{b.privacyUrl}</code>
+              <CopyValue value={b.privacyUrl} />
+              <a
+                className="button secondary small"
+                href={b.privacyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink aria-hidden="true" />
+                Open
+              </a>
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
     </div>
   );
 }
+
+const STATUS_ICONS: Record<Bot['status'], LucideIcon> = {
+  live: Radio,
+  draft: CircleDashed,
+  paused: CirclePause,
+};
 
 /** Draft → live: a draft saves messages but doesn't answer. Warns when there's no content. */
 function GoLive(props: { bot: Bot; canChange: boolean }) {
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const sources = useQuery({
     queryKey: ['sources', props.bot.id],
     queryFn: () => get<{ sources: Source[] }>(`/api/bots/${props.bot.id}/sources`),
@@ -66,23 +104,31 @@ function GoLive(props: { bot: Bot; canChange: boolean }) {
     mutationFn: (status: Bot['status']) => patch<Bot>(`/api/bots/${props.bot.id}`, { status }),
     onSuccess: (next) => {
       setConfirm(false);
+      setPausing(false);
       queryClient.setQueryData(['bot', props.bot.id], next);
       void queryClient.invalidateQueries({ queryKey: ['bots'] });
     },
   });
   const ready = sources.data?.sources.some((s) => s.status === 'ready') ?? false;
-  const live = props.bot.status === 'live';
+  const status = props.bot.status;
+  const live = status === 'live';
+  const Icon = STATUS_ICONS[status];
+  const tone = STATUS_TONE[status];
   return (
     <section className="card">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div>
-          <h2 style={{ margin: 0 }}>
-            Status:{' '}
-            <Badge tone={live ? 'ok' : 'warn'}>
-              {live ? 'Live' : props.bot.status === 'draft' ? 'Draft' : 'Paused'}
+      <div className="builder-status">
+        <span className={`builder-status-icon ${tone}`} aria-hidden="true">
+          <Icon />
+        </span>
+        <div className="builder-status-text">
+          <div className="builder-status-line">
+            <h2>Status</h2>
+            <Badge tone={tone}>
+              <span className="builder-dot" aria-hidden="true" />
+              {STATUS_LABEL[status]}
             </Badge>
-          </h2>
-          <p className="muted" style={{ margin: '0.25rem 0 0' }}>
+          </div>
+          <p>
             {live
               ? 'The bot answers everywhere it is connected.'
               : 'Messages are saved, but the bot does not answer until it goes live.'}
@@ -90,25 +136,41 @@ function GoLive(props: { bot: Bot; canChange: boolean }) {
         </div>
         {props.canChange ? (
           live ? (
-            <button type="button" className="secondary" onClick={() => setStatus.mutate('paused')}>
+            <button
+              type="button"
+              className="secondary"
+              disabled={setStatus.isPending}
+              onClick={() => {
+                setStatus.reset();
+                setPausing(true);
+              }}
+            >
+              <Pause aria-hidden="true" />
               Pause
             </button>
           ) : (
             <button
               type="button"
-              onClick={() => (ready ? setStatus.mutate('live') : setConfirm(true))}
+              disabled={setStatus.isPending}
+              onClick={() => {
+                setStatus.reset();
+                if (ready) setStatus.mutate('live');
+                else setConfirm(true);
+              }}
             >
+              <Rocket aria-hidden="true" />
               Go live
             </button>
           )
         ) : null}
       </div>
-      <ErrorNotice error={setStatus.error} />
+      {confirm || pausing ? null : <ErrorNotice error={setStatus.error} />}
       <ConfirmDialog
         open={confirm}
         title="Go live without content?"
         confirmLabel="Go live anyway"
         busy={setStatus.isPending}
+        error={setStatus.error}
         onCancel={() => setConfirm(false)}
         onConfirm={() => setStatus.mutate('live')}
       >
@@ -117,8 +179,36 @@ function GoLive(props: { bot: Bot; canChange: boolean }) {
           contact. Add content first for useful answers.
         </p>
       </ConfirmDialog>
+      <ConfirmDialog
+        open={pausing}
+        title="Pause this bot?"
+        confirmLabel="Pause"
+        busy={setStatus.isPending}
+        error={setStatus.error}
+        onCancel={() => setPausing(false)}
+        onConfirm={() => setStatus.mutate('paused')}
+      >
+        <p>
+          It stops answering everywhere at once. Messages are still saved, and you can go live again
+          whenever you like.
+        </p>
+      </ConfirmDialog>
     </section>
   );
+}
+
+const CHANNEL_STATUS: Record<Channel['status'], { label: string; tone: string }> = {
+  active: { label: 'Connected', tone: 'ok' },
+  paused: { label: 'Paused', tone: 'warn' },
+  error: { label: 'Has a problem', tone: 'bad' },
+  disconnected: { label: 'Disconnected', tone: 'bad' },
+};
+
+/** A channel's state in words: connected, paused, a problem — or not connected yet. */
+function ChannelBadge(props: { channel: Channel | undefined }) {
+  if (!props.channel) return <Badge>Not connected</Badge>;
+  const status = CHANNEL_STATUS[props.channel.status];
+  return <Badge tone={status.tone}>{status.label}</Badge>;
 }
 
 function TelegramCard(props: { bot: Bot; channel: Channel | undefined; canConnect: boolean }) {
@@ -142,6 +232,8 @@ function TelegramCard(props: { bot: Bot; channel: Channel | undefined; canConnec
     mutationFn: (id: string) => del(`/api/bots/${props.bot.id}/channels/${id}`),
     onSuccess: () => {
       setDisconnecting(false);
+      // The "Connected @…" note is about a connection that no longer exists.
+      connect.reset();
       refresh();
     },
   });
@@ -155,36 +247,70 @@ function TelegramCard(props: { bot: Bot; channel: Channel | undefined; canConnec
 
   return (
     <section className="card" data-testid="telegram-card">
-      <h2>Telegram</h2>
+      <CardHead
+        icon={Send}
+        title="Telegram"
+        description="Each Replyo bot gets its own Telegram bot that people can message."
+        actions={<ChannelBadge channel={channel} />}
+      />
+      {connect.data ? (
+        <div className="notice ok builder-notice" role="status">
+          <CircleCheck aria-hidden="true" />
+          <span className="builder-notice-body">
+            Connected @{connect.data.username}. Replyo checked the token, set the bot's commands and
+            profile, and started listening.
+          </span>
+        </div>
+      ) : null}
       {channel ? (
         <>
-          <p className="row">
-            <Badge tone={channel.status === 'active' ? 'ok' : 'bad'}>
-              {channel.status === 'active' ? 'Connected' : channel.status}
-            </Badge>
-            <strong>{channel.displayName}</strong>
+          <div className="builder-account">
+            <span className="builder-account-name">
+              <Send aria-hidden="true" />
+              {channel.displayName}
+            </span>
             <a
+              className="button secondary small"
               href={`https://t.me/${channel.displayName.replace(/^@/, '')}`}
               target="_blank"
               rel="noopener noreferrer"
             >
+              <ExternalLink aria-hidden="true" />
               Open in Telegram
             </a>
-          </p>
-          {channel.lastError ? <div className="notice warn">{channel.lastError}</div> : null}
-          {props.bot.status !== 'live' ? (
-            <div className="notice warn">The bot is not live yet: go live above to answer.</div>
+            {props.canConnect ? (
+              <button
+                type="button"
+                className="danger small"
+                onClick={() => {
+                  disconnect.reset();
+                  setDisconnecting(true);
+                }}
+              >
+                <Unplug aria-hidden="true" />
+                Disconnect
+              </button>
+            ) : null}
+          </div>
+          {channel.lastError ? (
+            <div className="notice warn builder-notice">
+              <TriangleExclamationPoint aria-hidden="true" />
+              <span className="builder-notice-body">{channel.lastError}</span>
+            </div>
           ) : null}
-          {props.canConnect ? (
-            <button type="button" className="secondary" onClick={() => setDisconnecting(true)}>
-              Disconnect
-            </button>
+          {props.bot.status !== 'live' ? (
+            <div className="notice warn builder-notice">
+              <TriangleExclamationPoint aria-hidden="true" />
+              <span className="builder-notice-body">
+                The bot is not live yet: go live above to answer.
+              </span>
+            </div>
           ) : null}
         </>
       ) : props.canConnect ? (
         <>
-          <p className="muted">About two minutes. Each Replyo bot gets its own Telegram bot.</p>
-          <ol className="steps">
+          <p className="muted small">About two minutes, in four steps.</p>
+          <ol className="builder-steps" role="list">
             <li>
               In Telegram, open{' '}
               <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">
@@ -197,13 +323,15 @@ function TelegramCard(props: { bot: Bot; channel: Channel | undefined; canConnec
               bot works in private chats only.
             </li>
             <li>
-              In your bot's settings in @BotFather, set its privacy policy to this link:{' '}
-              <code>{props.bot.privacyUrl}</code> <CopyButton value={props.bot.privacyUrl} />
+              In your bot's settings in @BotFather, set its privacy policy to this link:
+              <div className="builder-code-row">
+                <code className="builder-url">{props.bot.privacyUrl}</code>
+                <CopyValue value={props.bot.privacyUrl} />
+              </div>
             </li>
             <li>Copy the token BotFather gives you, paste it here, and connect.</li>
           </ol>
-          <form onSubmit={submit}>
-            <ErrorNotice error={connect.error} />
+          <form onSubmit={submit} className="builder-connect">
             <Field
               label="Bot token"
               hint="Used once to connect, then kept encrypted. Replyo never shows it again."
@@ -218,7 +346,9 @@ function TelegramCard(props: { bot: Bot; channel: Channel | undefined; canConnec
                 placeholder="123456789:AA…"
               />
             </Field>
+            <ErrorNotice error={connect.error} />
             <button type="submit" disabled={connect.isPending}>
+              <Plug aria-hidden="true" />
               {connect.isPending ? 'Checking the token…' : 'Connect Telegram'}
             </button>
           </form>
@@ -226,19 +356,13 @@ function TelegramCard(props: { bot: Bot; channel: Channel | undefined; canConnec
       ) : (
         <p className="muted">Not connected. Only owners can connect channels.</p>
       )}
-      {connect.data ? (
-        <div className="notice ok" role="status">
-          Connected @{connect.data.username}. Replyo checked the token, set the bot's commands and
-          profile, and started listening.
-        </div>
-      ) : null}
-      <ErrorNotice error={disconnect.error} />
       <ConfirmDialog
         open={disconnecting}
         title="Disconnect Telegram?"
         confirmLabel="Disconnect"
         danger
         busy={disconnect.isPending}
+        error={disconnect.error}
         onCancel={() => setDisconnecting(false)}
         onConfirm={() => channel && disconnect.mutate(channel.id)}
       >
@@ -277,6 +401,8 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
     mutationFn: (id: string) => del(`/api/bots/${props.bot.id}/channels/${id}`),
     onSuccess: () => {
       setDisconnecting(false);
+      // The webhook details were for the connection that just ended.
+      connect.reset();
       void queryClient.invalidateQueries({ queryKey: ['channels', props.bot.id] });
     },
   });
@@ -284,113 +410,142 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
   if (props.bot.template === 'custom') {
     return (
       <section className="card placeholder">
-        <h2>WhatsApp</h2>
-        <p>
-          Start-from-scratch bots can't use WhatsApp: Meta only allows bots about your own business
-          there. Change the type in Settings to connect one.
-        </p>
+        <CardHead
+          icon={MessageCircle}
+          tone="muted"
+          title="WhatsApp"
+          description="Start-from-scratch bots can't use WhatsApp: Meta only allows bots about your own business there. Change the type in Settings to connect one."
+          actions={<Badge>Not available</Badge>}
+        />
       </section>
     );
   }
   const result = connect.data;
   return (
     <section className="card" data-testid="whatsapp-card">
-      <h2>WhatsApp</h2>
+      <CardHead
+        icon={MessageCircle}
+        title="WhatsApp"
+        description="Your own WhatsApp Business number, through your own Meta app."
+        actions={<ChannelBadge channel={props.channel} />}
+      />
       {result ? (
-        <div className="notice ok" role="status">
-          <p>
-            Connected {result.displayPhone} ({result.verifiedName}). In your Meta app's webhook
-            settings, use the URL and verify token below, and subscribe to “messages”.{' '}
-            <strong>Copy the verify token now: it is not shown again.</strong>
-          </p>
-          <p className="row">
-            URL: <code>{result.webhookUrl}</code> <CopyButton value={result.webhookUrl} />
-          </p>
-          <p className="row">
-            Verify token: <code>{result.verifyToken}</code>{' '}
-            <CopyButton value={result.verifyToken} />
-          </p>
+        <div className="notice ok builder-notice" role="status">
+          <CircleCheck aria-hidden="true" />
+          <div className="builder-notice-body">
+            <p>
+              Connected {result.displayPhone} ({result.verifiedName}). In your Meta app's webhook
+              settings, use the URL and verify token below, and subscribe to “messages”.{' '}
+              <strong>Copy the verify token now: it is not shown again.</strong>
+            </p>
+            <dl className="builder-kv">
+              <dt>URL</dt>
+              <dd>
+                <code className="builder-url">{result.webhookUrl}</code>
+              </dd>
+              <dd>
+                <CopyValue value={result.webhookUrl} />
+              </dd>
+              <dt>Verify token</dt>
+              <dd>
+                <code className="builder-url">{result.verifyToken}</code>
+              </dd>
+              <dd>
+                <CopyValue value={result.verifyToken} />
+              </dd>
+            </dl>
+          </div>
         </div>
       ) : null}
       {props.channel ? (
-        <>
-          <p className="row">
-            <Badge tone={props.channel.status === 'active' ? 'ok' : 'bad'}>
-              {props.channel.status === 'active' ? 'Connected' : props.channel.status}
-            </Badge>
-            <strong>{props.channel.displayName}</strong>
-          </p>
+        <div className="builder-account">
+          <span className="builder-account-name">
+            <MessageCircle aria-hidden="true" />
+            {props.channel.displayName}
+          </span>
           {props.canConnect ? (
-            <button type="button" className="secondary" onClick={() => setDisconnecting(true)}>
+            <button
+              type="button"
+              className="danger small"
+              onClick={() => {
+                disconnect.reset();
+                setDisconnecting(true);
+              }}
+            >
+              <Unplug aria-hidden="true" />
               Disconnect
             </button>
           ) : null}
-        </>
+        </div>
       ) : props.canConnect ? (
         <form
+          className="builder-connect"
           onSubmit={(e) => {
             e.preventDefault();
             connect.mutate();
           }}
         >
-          <p className="muted">
+          <p className="muted small">
             Use your own Meta app (WhatsApp Cloud API). Find these in the app's WhatsApp → API setup
             page.
           </p>
+          <div className="builder-field-grid">
+            <Field label="Phone number ID">
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                value={form.phoneNumberId}
+                onChange={(e) => setForm({ ...form, phoneNumberId: e.target.value })}
+              />
+            </Field>
+            <Field label="WhatsApp Business Account ID">
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                value={form.wabaId}
+                onChange={(e) => setForm({ ...form, wabaId: e.target.value })}
+              />
+            </Field>
+            <Field
+              label="Access token"
+              hint="A permanent system-user token. Kept encrypted, never shown again."
+            >
+              <input
+                type="password"
+                autoComplete="off"
+                required
+                value={form.accessToken}
+                onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
+              />
+            </Field>
+            <Field label="App secret" hint="Proves each webhook came from your Meta app.">
+              <input
+                type="password"
+                autoComplete="off"
+                required
+                value={form.appSecret}
+                onChange={(e) => setForm({ ...form, appSecret: e.target.value })}
+              />
+            </Field>
+          </div>
           <ErrorNotice error={connect.error} />
-          <Field label="Phone number ID">
-            <input
-              type="text"
-              inputMode="numeric"
-              required
-              value={form.phoneNumberId}
-              onChange={(e) => setForm({ ...form, phoneNumberId: e.target.value })}
-            />
-          </Field>
-          <Field label="WhatsApp Business Account ID">
-            <input
-              type="text"
-              inputMode="numeric"
-              required
-              value={form.wabaId}
-              onChange={(e) => setForm({ ...form, wabaId: e.target.value })}
-            />
-          </Field>
-          <Field
-            label="Access token"
-            hint="A permanent system-user token. Kept encrypted, never shown again."
-          >
-            <input
-              type="password"
-              autoComplete="off"
-              required
-              value={form.accessToken}
-              onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
-            />
-          </Field>
-          <Field label="App secret" hint="Proves each webhook came from your Meta app.">
-            <input
-              type="password"
-              autoComplete="off"
-              required
-              value={form.appSecret}
-              onChange={(e) => setForm({ ...form, appSecret: e.target.value })}
-            />
-          </Field>
           <button type="submit" disabled={connect.isPending}>
+            <Plug aria-hidden="true" />
             {connect.isPending ? 'Checking with Meta…' : 'Connect WhatsApp'}
           </button>
         </form>
       ) : (
         <p className="muted">Not connected. Only owners can connect channels.</p>
       )}
-      <ErrorNotice error={disconnect.error} />
       <ConfirmDialog
         open={disconnecting}
         title="Disconnect WhatsApp?"
         confirmLabel="Disconnect"
         danger
         busy={disconnect.isPending}
+        error={disconnect.error}
         onCancel={() => setDisconnecting(false)}
         onConfirm={() => props.channel && disconnect.mutate(props.channel.id)}
       >

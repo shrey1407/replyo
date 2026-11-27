@@ -1,14 +1,65 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import {
+  Bot as BotIcon,
+  CircleCheck,
+  Contact,
+  Headset,
+  HeartPulse,
+  Lightbulb,
+  Lock,
+  MessageCircle,
+  MessageSquareText,
+  PackageSearch,
+  Palette,
+  Ticket,
+  Trash,
+  Wallet,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { Navigate, useNavigate } from 'react-router';
 import { del, patch } from '../api';
 import { TEMPLATES } from '../format';
 import { useCan } from '../session';
 import type { Bot, Skills, Template } from '../types';
 import { BotAvatar, ConfirmDialog, ErrorNotice, Field, Loading } from '../ui';
-import { useBot, useBotId } from './bot';
+import { CardHead, useBot, useBotId, useFirstTab } from './bot';
+import { useBots } from './bots';
 
 const TONES = ['friendly', 'professional', 'warm and simple', 'short and direct'];
+
+const SKILL_KEYS = ['handoff', 'tickets', 'orders', 'leads'] as const;
+
+const SKILLS: { key: keyof Skills; title: string; description: string; icon: LucideIcon }[] = [
+  {
+    key: 'handoff',
+    title: 'Hand over to a person',
+    description: 'People can ask for your team (“Talk to a person”, /human).',
+    icon: Headset,
+  },
+  {
+    key: 'tickets',
+    title: 'Support tickets',
+    description: 'Raises a numbered ticket your team follows up on when someone has a problem.',
+    icon: Ticket,
+  },
+  {
+    key: 'orders',
+    title: 'Order status',
+    description: "Looks up the customer's own orders: where they are and how to track them.",
+    icon: PackageSearch,
+  },
+  {
+    key: 'leads',
+    title: 'Lead capture',
+    description: 'Asks interested people for their name and phone, with their consent.',
+    icon: Contact,
+  },
+];
+
+/** Each type's starting skills, as GET /api/bots sends them. */
+type Presets = Partial<Record<Template, { grounded: boolean; skills: Skills }>>;
 
 interface Form {
   name: string;
@@ -48,11 +99,43 @@ const formOf = (bot: Bot): Form => ({
   position: bot.appearance.position ?? 'right',
 });
 
+const sameSkills = (a: Skills, b: Skills) =>
+  SKILL_KEYS.every((key) => (a[key] === true) === (b[key] === true));
+
+const sameForm = (a: Form, b: Form) =>
+  (Object.keys(a) as (keyof Form)[]).every((key) =>
+    key === 'skills' ? sameSkills(a.skills, b.skills) : a[key] === b[key],
+  );
+
+/**
+ * What the server starts from for a type: the bot's saved skills while the type stays, else the
+ * new type's starting set (it resets them). Unknown presets fall back to the saved skills.
+ */
+function startOf(
+  template: Template,
+  saved: Bot,
+  presets: Presets | undefined,
+): { skills: Skills; grounded: boolean } {
+  const preset = template !== saved.template ? presets?.[template] : undefined;
+  return preset ?? { skills: saved.skills, grounded: saved.grounded };
+}
+
 /** Make it yours: words, looks and skills. Each setting says what it changes. */
 export function Settings() {
   const botId = useBotId();
   const can = useCan();
+  const firstTab = useFirstTab(botId);
+  if (!can('bots:write')) return <Navigate to={firstTab} replace />;
+  // Another bot is another form.
+  return <SettingsTab key={botId} botId={botId} />;
+}
+
+function SettingsTab(props: { botId: string }) {
+  const { botId } = props;
+  const can = useCan();
   const bot = useBot(botId);
+  const bots = useBots();
+  const presets = (bots.data as { templates?: Presets } | undefined)?.templates;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [form, setForm] = useState<Form | null>(null);
@@ -64,8 +147,16 @@ export function Settings() {
   }, [bot.data, form]);
 
   const save = useMutation({
-    mutationFn: (f: Form) =>
-      patch<Bot>(`/api/bots/${botId}`, {
+    mutationFn: (f: Form) => {
+      const start = bot.data
+        ? startOf(f.template, bot.data, presets)
+        : { skills: f.skills, grounded: f.grounded };
+      // Only the skills changed here: the rest stay as the server has them (or, after a change
+      // of type, as that type starts), never the old type's skills carried over.
+      const changed = SKILL_KEYS.filter(
+        (key) => (f.skills[key] === true) !== (start.skills[key] === true),
+      );
+      return patch<Bot>(`/api/bots/${botId}`, {
         name: f.name,
         handle: f.handle,
         template: f.template,
@@ -75,9 +166,13 @@ export function Settings() {
         language: f.language,
         greeting: f.greeting,
         fallbackContact: f.fallbackContact,
-        ...(f.template === 'custom' ? { grounded: f.grounded } : {}),
+        ...(f.template === 'custom' && f.grounded !== start.grounded
+          ? { grounded: f.grounded }
+          : {}),
         healthTopics: f.healthTopics,
-        skills: f.skills,
+        ...(changed.length > 0
+          ? { skills: Object.fromEntries(changed.map((key) => [key, f.skills[key] === true])) }
+          : {}),
         // An empty box keeps the budget as it is; it never becomes "nothing a day".
         ...(f.budgetUsd.trim() !== '' && Number.isFinite(Number(f.budgetUsd))
           ? { dailyBudgetMicroUsd: Math.round(Number(f.budgetUsd) * 1_000_000) }
@@ -87,7 +182,8 @@ export function Settings() {
           avatarUrl: f.avatarUrl.trim() || null,
           position: f.position,
         },
-      }),
+      });
+    },
     onSuccess: (next) => {
       setForm(formOf(next));
       setSaved(true);
@@ -110,268 +206,312 @@ export function Settings() {
   };
   const setSkill = (key: keyof Skills, value: boolean) =>
     set('skills', { ...form.skills, [key]: value });
+  // A new type starts from its own skills (back to the saved ones for the bot's own type).
+  const setTemplate = (template: Template) => {
+    const start = bot.data ? startOf(template, bot.data, presets) : null;
+    setSaved(false);
+    setForm({
+      ...form,
+      template,
+      ...(start ? { skills: { ...start.skills }, grounded: start.grounded } : {}),
+    });
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate(form);
   };
+  const dirty = bot.data ? !sameForm(form, formOf(bot.data)) : false;
 
   return (
-    <form onSubmit={submit} className="stack" style={{ maxWidth: 760 }}>
-      <ErrorNotice error={save.error} />
-      {saved ? (
-        <div className="notice ok" role="status">
-          Saved. The bot uses the new settings from its next answer.
-        </div>
-      ) : null}
-
-      <section className="card">
-        <h2>Basics</h2>
-        <Field label="Name">
-          <input
-            type="text"
-            required
-            maxLength={80}
-            value={form.name}
-            onChange={(e) => set('name', e.target.value)}
+    <div className="stack builder-settings">
+      <form onSubmit={submit} className="stack">
+        <section className="card">
+          <CardHead
+            icon={BotIcon}
+            title="Basics"
+            description="Its name, the name in its links, its type and what it's about."
           />
-        </Field>
-        <Field
-          label="Handle"
-          hint="Its public name in links: lowercase letters, digits and hyphens."
-        >
-          <input
-            type="text"
-            required
-            value={form.handle}
-            onChange={(e) => set('handle', e.target.value)}
-          />
-        </Field>
-        <Field label="Type" hint="Changing the type resets its skills to that type's starting set.">
-          <select
-            value={form.template}
-            onChange={(e) => set('template', e.target.value as Template)}
+          <div className="builder-field-grid">
+            <Field label="Name">
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={form.name}
+                onChange={(e) => set('name', e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Handle"
+              hint="Its public name in links: lowercase letters, digits and hyphens."
+            >
+              <input
+                type="text"
+                required
+                value={form.handle}
+                onChange={(e) => set('handle', e.target.value)}
+              />
+            </Field>
+          </div>
+          <Field
+            label="Type"
+            hint="Changing the type resets its skills to that type's starting set."
           >
-            {TEMPLATES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field
-          label="What it's about"
-          hint="One or two sentences the bot uses to introduce itself."
-        >
-          <textarea
-            maxLength={2000}
-            value={form.description}
-            onChange={(e) => set('description', e.target.value)}
-          />
-        </Field>
-      </section>
-
-      <section className="card">
-        <h2>How it talks</h2>
-        <Field label="Greeting" hint="The first thing it says.">
-          <input
-            type="text"
-            maxLength={500}
-            value={form.greeting}
-            onChange={(e) => set('greeting', e.target.value)}
-          />
-        </Field>
-        <Field label="Tone">
-          <input
-            type="text"
-            list="tones"
-            maxLength={200}
-            value={form.tone}
-            onChange={(e) => set('tone', e.target.value)}
-          />
-          <datalist id="tones">
-            {TONES.map((t) => (
-              <option key={t} value={t} />
-            ))}
-          </datalist>
-        </Field>
-        <Field label="Language">
-          <select
-            value={form.language}
-            onChange={(e) => set('language', e.target.value as Bot['language'])}
+            <select value={form.template} onChange={(e) => setTemplate(e.target.value as Template)}>
+              {TEMPLATES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="What it's about"
+            hint="One or two sentences the bot uses to introduce itself."
           >
-            <option value="auto">Reply in the person's language</option>
-            <option value="en">Always English</option>
-            <option value="hi">Always Hindi</option>
-          </select>
-        </Field>
-        <Field
-          label="Instructions"
-          hint="Extra rules in your own words, e.g. “Mention our Diwali sale”. Safety rules always come first."
-        >
-          <textarea
-            maxLength={2000}
-            value={form.instructions}
-            onChange={(e) => set('instructions', e.target.value)}
-          />
-        </Field>
-        <Field
-          label="Your contact, for “I don't know”"
-          hint="Shared when the bot can't help and there's no person to hand over to."
-        >
-          <input
-            type="text"
-            maxLength={300}
-            value={form.fallbackContact}
-            onChange={(e) => set('fallbackContact', e.target.value)}
-          />
-        </Field>
-      </section>
-
-      <section className="card">
-        <h2>Skills</h2>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={form.skills.handoff === true}
-            onChange={(e) => setSkill('handoff', e.target.checked)}
-          />
-          <span>
-            <strong>Hand over to a person</strong> — people can ask for your team (“Talk to a
-            person”, /human).
-          </span>
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={form.skills.tickets === true}
-            onChange={(e) => setSkill('tickets', e.target.checked)}
-          />
-          <span>
-            <strong>Support tickets</strong>{' '}
-            <span className="muted">(arrives with customer care, Phase 5)</span>
-          </span>
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={form.skills.orders === true}
-            onChange={(e) => setSkill('orders', e.target.checked)}
-          />
-          <span>
-            <strong>Order status</strong>{' '}
-            <span className="muted">(arrives with customer care, Phase 5)</span>
-          </span>
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={form.skills.leads === true}
-            onChange={(e) => setSkill('leads', e.target.checked)}
-          />
-          <span>
-            <strong>Lead capture</strong>{' '}
-            <span className="muted">(arrives with lead capture, Phase 5)</span>
-          </span>
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={form.healthTopics}
-            onChange={(e) => set('healthTopics', e.target.checked)}
-          />
-          <span>
-            <strong>Health topics</strong> — never diagnoses or suggests doses; points to a doctor.
-          </span>
-        </label>
-        {form.template === 'custom' ? (
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!form.grounded}
-              onChange={(e) => set('grounded', !e.target.checked)}
+            <textarea
+              maxLength={2000}
+              value={form.description}
+              onChange={(e) => set('description', e.target.value)}
             />
-            <span>
-              <strong>Use general knowledge</strong> — only start-from-scratch bots may answer
-              beyond your content.
-            </span>
-          </label>
-        ) : (
-          <p className="muted small">
-            This type answers only from your content, or says it doesn't know.
-          </p>
-        )}
-      </section>
+          </Field>
+        </section>
 
-      <section className="card">
-        <h2>Looks</h2>
-        <div className="row" style={{ alignItems: 'flex-start' }}>
-          <BotAvatar
-            name={form.name}
-            appearance={{ accentColor: form.accentColor, avatarUrl: form.avatarUrl }}
-            size={56}
+        <section className="card">
+          <CardHead
+            icon={MessageSquareText}
+            title="How it talks"
+            description="Its first words, its tone and language, and rules in your own words."
           />
-          <div style={{ flex: 1 }}>
-            <Field label="Colour">
+          <Field label="Greeting" hint="The first thing it says.">
+            <input
+              type="text"
+              maxLength={500}
+              value={form.greeting}
+              onChange={(e) => set('greeting', e.target.value)}
+            />
+          </Field>
+          <div className="builder-field-grid">
+            <Field label="Tone">
               <input
-                type="color"
-                value={form.accentColor}
-                onChange={(e) => set('accentColor', e.target.value)}
+                type="text"
+                list="tones"
+                maxLength={200}
+                value={form.tone}
+                onChange={(e) => set('tone', e.target.value)}
               />
+              <datalist id="tones">
+                {TONES.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
             </Field>
-            <Field label="Picture" hint="An https:// image address, or leave empty for initials.">
-              <input
-                type="url"
-                value={form.avatarUrl}
-                onChange={(e) => set('avatarUrl', e.target.value)}
-                placeholder="https://…"
-              />
-            </Field>
-            <Field label="Chat bubble position" hint="On websites, once the web kit arrives.">
+            <Field label="Language">
               <select
-                value={form.position}
-                onChange={(e) => set('position', e.target.value as 'left' | 'right')}
+                value={form.language}
+                onChange={(e) => set('language', e.target.value as Bot['language'])}
               >
-                <option value="right">Bottom right</option>
-                <option value="left">Bottom left</option>
+                <option value="auto">Reply in the person's language</option>
+                <option value="en">Always English</option>
+                <option value="hi">Always Hindi</option>
               </select>
             </Field>
           </div>
-        </div>
-      </section>
+          <Field
+            label="Instructions"
+            hint="Extra rules in your own words, e.g. “Mention our Diwali sale”. Safety rules always come first."
+          >
+            <textarea
+              maxLength={2000}
+              value={form.instructions}
+              onChange={(e) => set('instructions', e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Your contact, for “I don't know”"
+            hint="Shared when the bot can't help and there's no person to hand over to."
+          >
+            <input
+              type="text"
+              maxLength={300}
+              value={form.fallbackContact}
+              onChange={(e) => set('fallbackContact', e.target.value)}
+            />
+          </Field>
+        </section>
 
-      <section className="card">
-        <h2>Daily AI budget</h2>
-        <Field
-          label="US$ a day"
-          hint="Past this, the bot answers politely that it can't right now, until midnight."
-        >
-          <input
-            type="number"
-            min={0}
-            step={0.5}
-            value={form.budgetUsd}
-            onChange={(e) => set('budgetUsd', e.target.value)}
+        <section className="card">
+          <CardHead
+            icon={Zap}
+            title="Skills"
+            description="What it can do besides answering from your content."
           />
-        </Field>
-      </section>
+          <div className="builder-options">
+            {SKILLS.map((skill) => (
+              <label key={skill.key} className="check builder-option">
+                <input
+                  type="checkbox"
+                  checked={form.skills[skill.key] === true}
+                  onChange={(e) => setSkill(skill.key, e.target.checked)}
+                />
+                <span className="builder-option-icon" aria-hidden="true">
+                  <skill.icon />
+                </span>
+                <span className="builder-option-text">
+                  <strong>{skill.title}</strong>
+                  <small>{skill.description}</small>
+                </span>
+              </label>
+            ))}
+            <label className="check builder-option">
+              <input
+                type="checkbox"
+                checked={form.healthTopics}
+                onChange={(e) => set('healthTopics', e.target.checked)}
+              />
+              <span className="builder-option-icon" aria-hidden="true">
+                <HeartPulse />
+              </span>
+              <span className="builder-option-text">
+                <strong>Health topics</strong>
+                <small>Never diagnoses or suggests doses; points to a doctor.</small>
+              </span>
+            </label>
+            {form.template === 'custom' ? (
+              <label className="check builder-option">
+                <input
+                  type="checkbox"
+                  checked={!form.grounded}
+                  onChange={(e) => set('grounded', !e.target.checked)}
+                />
+                <span className="builder-option-icon" aria-hidden="true">
+                  <Lightbulb />
+                </span>
+                <span className="builder-option-text">
+                  <strong>Use general knowledge</strong>
+                  <small>Only start-from-scratch bots may answer beyond your content.</small>
+                </span>
+              </label>
+            ) : (
+              <div className="builder-option is-note">
+                <span className="builder-option-icon" aria-hidden="true">
+                  <Lock />
+                </span>
+                <span className="builder-option-text">
+                  <strong>Answers only from your content</strong>
+                  <small>This type answers only from your content, or says it doesn't know.</small>
+                </span>
+              </div>
+            )}
+          </div>
+        </section>
 
-      <div className="row">
-        <button type="submit" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save settings'}
-        </button>
-      </div>
+        <section className="card">
+          <CardHead
+            icon={Palette}
+            title="Looks"
+            description="Its colour and picture in the chat, and where the bubble sits."
+          />
+          <div className="builder-looks">
+            <div>
+              <Field label="Colour">
+                <span className="builder-color">
+                  <input
+                    type="color"
+                    value={form.accentColor}
+                    onChange={(e) => set('accentColor', e.target.value)}
+                  />
+                  <code>{form.accentColor}</code>
+                </span>
+              </Field>
+              <Field label="Picture" hint="An https:// image address, or leave empty for initials.">
+                <input
+                  type="url"
+                  value={form.avatarUrl}
+                  onChange={(e) => set('avatarUrl', e.target.value)}
+                  placeholder="https://…"
+                />
+              </Field>
+              <Field
+                label="Chat bubble position"
+                hint="Where the chat bubble sits on your website."
+              >
+                <select
+                  value={form.position}
+                  onChange={(e) => set('position', e.target.value as 'left' | 'right')}
+                >
+                  <option value="right">Bottom right</option>
+                  <option value="left">Bottom left</option>
+                </select>
+              </Field>
+            </div>
+            <LooksPreview form={form} />
+          </div>
+        </section>
+
+        <section className="card builder-budget">
+          <CardHead
+            icon={Wallet}
+            title="Daily AI budget"
+            description="A limit on what the bot spends on AI each day."
+          />
+          <Field
+            label="US$ a day"
+            hint="Past this, the bot answers politely that it can't right now, until midnight."
+          >
+            <input
+              type="number"
+              min={0}
+              step={0.01}
+              value={form.budgetUsd}
+              onChange={(e) => set('budgetUsd', e.target.value)}
+            />
+          </Field>
+        </section>
+
+        <div className="builder-savebar">
+          <ErrorNotice error={save.error} />
+          <div className="builder-savebar-row">
+            <span className="builder-savebar-status" role="status">
+              {saved ? (
+                <>
+                  <CircleCheck aria-hidden="true" />
+                  Saved. The bot uses the new settings from its next answer.
+                </>
+              ) : dirty ? (
+                <>
+                  <span className="builder-dot" aria-hidden="true" />
+                  You have changes that aren't saved yet.
+                </>
+              ) : null}
+            </span>
+            <button type="submit" disabled={save.isPending}>
+              {save.isPending ? 'Saving…' : 'Save settings'}
+            </button>
+          </div>
+        </div>
+      </form>
 
       {can('bots:delete') ? (
-        <section className="card">
-          <h2>Delete this bot</h2>
-          <p className="muted">
-            It stops answering at once, its channels are disconnected and its content removed. Its
-            conversations stay until your retention period ends.
-          </p>
-          <ErrorNotice error={remove.error} />
-          <button type="button" className="danger" onClick={() => setDeleting(true)}>
-            Delete bot
-          </button>
+        <section className="card builder-danger">
+          <CardHead
+            icon={Trash}
+            tone="bad"
+            title="Delete this bot"
+            description="It stops answering at once, its channels are disconnected and its content removed. Its conversations stay until your retention period ends."
+            actions={
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  remove.reset();
+                  setDeleting(true);
+                }}
+              >
+                Delete bot
+              </button>
+            }
+          />
         </section>
       ) : null}
       <ConfirmDialog
@@ -381,11 +521,45 @@ export function Settings() {
         typeToConfirm="delete"
         danger
         busy={remove.isPending}
+        error={remove.error}
         onCancel={() => setDeleting(false)}
         onConfirm={() => remove.mutate()}
       >
         <p>This can't be undone.</p>
       </ConfirmDialog>
-    </form>
+    </div>
+  );
+}
+
+/** A small chat in the bot's colour, so a change shows before it's saved. Decoration only. */
+function LooksPreview(props: { form: Form }) {
+  const { form } = props;
+  return (
+    <div
+      className="builder-preview"
+      style={{ '--builder-accent': form.accentColor } as CSSProperties}
+      aria-hidden="true"
+    >
+      <span className="builder-preview-label">Preview</span>
+      <div className="builder-preview-window">
+        <div className="builder-preview-head">
+          <BotAvatar
+            name={form.name}
+            appearance={{ accentColor: form.accentColor, avatarUrl: form.avatarUrl }}
+            size={26}
+          />
+          <span>{form.name.trim() || 'Your bot'}</span>
+        </div>
+        <div className="builder-preview-body">
+          <span className="builder-preview-bubble bot">
+            {form.greeting.trim() || 'Hi! How can I help you today?'}
+          </span>
+          <span className="builder-preview-bubble me">Do you deliver on Sundays?</span>
+        </div>
+      </div>
+      <span className={`builder-preview-launcher ${form.position}`}>
+        <MessageCircle />
+      </span>
+    </div>
   );
 }

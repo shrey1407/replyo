@@ -37,7 +37,17 @@ export function connectLive(
 
   let everConnected = false;
   let closed = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  const reconnectSoon = (delayMs: number) => {
+    if (closed || retry) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      if (!closed) socket.connect();
+    }, delayMs);
+  };
   socket.on('connect', () => {
+    failures = 0;
     onStatus(true);
     if (everConnected) void queryClient.invalidateQueries();
     everConnected = true;
@@ -46,17 +56,22 @@ export function connectLive(
     onStatus(false);
     // The server ended it (a password change, a session ended elsewhere): try again once. A
     // session that is really over is refused at the handshake, and that is the end of it.
-    if (reason === 'io server disconnect') {
-      setTimeout(() => {
-        if (!closed) socket.connect();
-      }, 1_000);
-    }
+    if (reason === 'io server disconnect') reconnectSoon(1_000);
   });
-  socket.on('connect_error', () => onStatus(false));
+  socket.on('connect_error', (err) => {
+    onStatus(false);
+    // A refusal from the server's handshake stops socket.io's own retries for good. "Signed out"
+    // is final; anything else (the database or Redis busy for a moment) is tried again, backing
+    // off up to half a minute, so live updates come back without a reload.
+    if (socket.active || err.message === 'signed_out') return;
+    failures += 1;
+    reconnectSoon(Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)));
+  });
 
   return () => {
     closed = true;
     if (timer) clearTimeout(timer);
+    if (retry) clearTimeout(retry);
     socket.disconnect();
   };
 }

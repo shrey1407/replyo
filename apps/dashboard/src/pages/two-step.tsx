@@ -1,11 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState, type FormEvent } from 'react';
+import { Download, KeyRound, Lock, ShieldCheck, Smartphone, type LucideIcon } from 'lucide-react';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { encode } from 'uqr';
 import { get, post, setCsrfToken } from '../api';
 import { useMe } from '../session';
 import type { Me } from '../types';
-import { CopyButton, ErrorNotice, Field, Loading } from '../ui';
+import { Badge, CopyButton, ErrorNotice, Field, Loading } from '../ui';
+// The numbers-and-settings pages' styles (Insights, Costs, Team, Account, Billing and the
+// banners). Loaded here because the app frame imports this file on every page.
+import '../styles/settings.css';
 
 /**
  * Two-step sign-in (Phase 6, D-107): after the password, a six-digit code from an authenticator
@@ -13,6 +17,36 @@ import { CopyButton, ErrorNotice, Field, Loading } from '../ui';
  * see a gentle nudge until it's on. "Confirm it's you" fields live here too: dangerous actions
  * ask for the password again, plus a code when two-step sign-in is on.
  */
+
+/**
+ * The head of a settings card: an icon, its title, a line on what it's for, and room on the
+ * right for a status. The Account, Billing and two-step cards share it.
+ */
+export function SectionHead(props: {
+  icon: LucideIcon;
+  title: ReactNode;
+  description?: ReactNode;
+  aside?: ReactNode;
+  tone?: 'danger';
+  titleId?: string;
+}) {
+  const Icon = props.icon;
+  return (
+    <div className="settings-head">
+      <span
+        className={`settings-head-icon${props.tone === 'danger' ? ' is-danger' : ''}`}
+        aria-hidden="true"
+      >
+        <Icon />
+      </span>
+      <div className="settings-head-text">
+        <h2 id={props.titleId}>{props.title}</h2>
+        {props.description ? <p>{props.description}</p> : null}
+      </div>
+      {props.aside ? <div className="settings-head-aside">{props.aside}</div> : null}
+    </div>
+  );
+}
 
 /** A QR code drawn as one SVG path: no image URL or script for the page's CSP to allow. */
 export function QrCode(props: { value: string; label: string; size?: number }) {
@@ -56,17 +90,18 @@ export function BackupCodes(props: { codes: string[] }) {
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
   };
   return (
-    <div className="stack">
-      <ol className="backup-codes" data-testid="backup-codes">
+    <div className="settings-codes-box">
+      <ol className="backup-codes settings-codes" data-testid="backup-codes">
         {props.codes.map((code) => (
           <li key={code}>
             <code>{code}</code>
           </li>
         ))}
       </ol>
-      <div className="row">
+      <div className="settings-codes-actions">
         <CopyButton value={text} label="Copy all" />
         <button type="button" className="secondary" onClick={download}>
+          <Download aria-hidden="true" />
           Download as a text file
         </button>
       </div>
@@ -93,30 +128,35 @@ export function ConfirmFields(props: {
   const { data: me } = useMe();
   const { value, onChange } = props;
   return (
-    <fieldset className="confirm">
-      <legend>Confirm it's you</legend>
-      <Field label="Your password">
-        <input
-          type="password"
-          autoComplete="current-password"
-          required
-          value={value.password}
-          onChange={(e) => onChange({ ...value, password: e.target.value })}
-        />
-      </Field>
-      {me?.user.twoStep ? (
-        <Field label="Code from your authenticator app" hint="Or one of your backup codes.">
+    <fieldset className="confirm settings-confirm">
+      <legend>
+        <Lock aria-hidden="true" />
+        Confirm it's you
+      </legend>
+      <div className="settings-confirm-fields">
+        <Field label="Your password">
           <input
-            type="text"
-            autoComplete="one-time-code"
-            spellCheck={false}
+            type="password"
+            autoComplete="current-password"
             required
-            maxLength={32}
-            value={value.code}
-            onChange={(e) => onChange({ ...value, code: e.target.value })}
+            value={value.password}
+            onChange={(e) => onChange({ ...value, password: e.target.value })}
           />
         </Field>
-      ) : null}
+        {me?.user.twoStep ? (
+          <Field label="Code from your authenticator app" hint="Or one of your backup codes.">
+            <input
+              type="text"
+              autoComplete="one-time-code"
+              spellCheck={false}
+              required
+              maxLength={32}
+              value={value.code}
+              onChange={(e) => onChange({ ...value, code: e.target.value })}
+            />
+          </Field>
+        ) : null}
+      </div>
     </fieldset>
   );
 }
@@ -193,81 +233,128 @@ export function TwoStepCard() {
     e.preventDefault();
     run();
   };
+  const on = state.data?.on;
+  const head = (description: ReactNode) => (
+    <SectionHead
+      icon={ShieldCheck}
+      title="Two-step sign-in"
+      titleId="two-step-title"
+      description={description}
+      aside={on === undefined ? null : on ? <Badge tone="ok">On</Badge> : <Badge>Off</Badge>}
+    />
+  );
 
-  let body;
+  let body: ReactNode;
   if (!state.data) {
-    body = state.error ? <ErrorNotice error={state.error} /> : <Loading />;
+    body = (
+      <div className="settings-panel-body">
+        {head('A code from your phone after your password.')}
+        {state.error ? <ErrorNotice error={state.error} /> : <Loading />}
+      </div>
+    );
   } else if (shownCodes) {
     body = (
       <>
-        <div className="notice ok" role="status">
-          {state.data.on ? 'Two-step sign-in is on. ' : ''}Save these backup codes somewhere safe,
-          away from your phone. Each one works once, if you can't use your authenticator app. They
-          won't be shown again.
+        <div className="settings-panel-body">
+          {head('Backup codes let you in when your phone is not at hand.')}
+          <div className="notice ok" role="status">
+            {state.data.on ? 'Two-step sign-in is on. ' : ''}Save these backup codes somewhere safe,
+            away from your phone. Each one works once, if you can't use your authenticator app. They
+            won't be shown again.
+          </div>
+          <BackupCodes codes={shownCodes} />
         </div>
-        <BackupCodes codes={shownCodes} />
-        <button type="button" onClick={() => setShownCodes(null)}>
-          I've saved them
-        </button>
+        <div className="settings-panel-foot">
+          <button type="button" onClick={() => setShownCodes(null)}>
+            I've saved them
+          </button>
+        </div>
       </>
     );
   } else if (setup) {
+    const key = keyOf(setup.otpauthUri);
     body = (
-      <form className="stack" onSubmit={(e) => submit(e, () => turnOn.mutate())}>
-        <ol className="steps">
-          <li>
-            Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator,
-            1Password, Authy…) and scan this code.
-            <div style={{ margin: '0.75rem 0' }}>
-              <QrCode value={setup.otpauthUri} label="QR code for your authenticator app" />
+      <form onSubmit={(e) => submit(e, () => turnOn.mutate())}>
+        <div className="settings-panel-body">
+          {head('Scan the code with your phone, then type the code it shows.')}
+          <div className="settings-setup">
+            <div className="qr settings-qr">
+              <QrCode
+                value={setup.otpauthUri}
+                label="QR code for your authenticator app"
+                size={176}
+              />
             </div>
-            <span className="muted small">
-              Can't scan it? Type this key into the app instead:{' '}
-              <code data-testid="two-step-key">{keyOf(setup.otpauthUri)}</code>
-            </span>
-          </li>
-          <li>Enter the six-digit code the app shows for Replyo.</li>
-        </ol>
-        <ErrorNotice error={turnOn.error} />
-        <Field label="Code from the app">
-          <input
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            required
-            maxLength={7}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
-        </Field>
-        <div className="row">
-          <button type="submit" disabled={turnOn.isPending}>
-            Turn on
-          </button>
-          <button type="button" className="secondary" onClick={() => setSetup(null)}>
-            Cancel
-          </button>
+            <ol className="settings-steps">
+              <li>
+                <p>
+                  Open an authenticator app on your phone (Google Authenticator, Microsoft
+                  Authenticator, 1Password, Authy…) and scan this code.
+                </p>
+                <div className="settings-key">
+                  <span className="muted small">
+                    Can't scan it? Type this key into the app instead:
+                  </span>
+                  <code data-testid="two-step-key">{key}</code>
+                  <CopyButton value={key.replace(/\s+/g, '')} label="Copy key" />
+                </div>
+              </li>
+              <li>
+                <p>Enter the six-digit code the app shows for Replyo.</p>
+                <ErrorNotice error={turnOn.error} />
+                <Field label="Code from the app">
+                  <input
+                    type="text"
+                    className="settings-otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                    maxLength={7}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                  />
+                </Field>
+              </li>
+            </ol>
+          </div>
+        </div>
+        <div className="settings-panel-foot">
+          <div className="settings-foot-actions">
+            <button type="button" className="secondary" onClick={() => setSetup(null)}>
+              Cancel
+            </button>
+            <button type="submit" disabled={turnOn.isPending}>
+              Turn on
+            </button>
+          </div>
         </div>
       </form>
     );
   } else if (!state.data.on) {
     body = (
-      <form className="stack" onSubmit={(e) => submit(e, () => start.mutate())}>
-        <p style={{ margin: 0 }}>
-          Off. With it on, signing in asks for a code from an app on your phone after your password,
-          so someone who learns your password still can't get in.
-        </p>
-        <ErrorNotice error={start.error} />
-        <Field label="Your password" hint="To start setting it up.">
-          <input
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </Field>
-        <div className="row">
+      <form onSubmit={(e) => submit(e, () => start.mutate())}>
+        <div className="settings-panel-body">
+          {head(
+            "After your password, signing in asks for a code from an app on your phone, so someone who learns your password still can't get in.",
+          )}
+          <ErrorNotice error={start.error} />
+          <div className="settings-fields is-narrow">
+            <Field label="Your password" hint="To start setting it up.">
+              <input
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </Field>
+          </div>
+        </div>
+        <div className="settings-panel-foot">
+          <span className="settings-foot-note">
+            <Smartphone aria-hidden="true" />
+            You'll need an authenticator app on your phone.
+          </span>
           <button type="submit" disabled={start.isPending}>
             Set up two-step sign-in
           </button>
@@ -276,61 +363,77 @@ export function TwoStepCard() {
     );
   } else {
     const left = state.data.backupCodesLeft ?? 0;
-    body = (
-      <div className="stack">
-        <p style={{ margin: 0 }}>
-          <strong>On.</strong> Signing in asks for a code from your authenticator app.{' '}
-          <span className={left <= 3 ? 'warn-text' : 'muted'}>
-            {left === 1 ? '1 backup code left.' : `${left} backup codes left.`}
+    const description =
+      'Signing in asks for a code from your authenticator app after your password.';
+    const codesLeft = (
+      <p className={`settings-codes-left${left <= 3 ? ' is-low' : ''}`}>
+        <KeyRound aria-hidden="true" />
+        {left === 1 ? '1 backup code left.' : `${left} backup codes left.`}
+      </p>
+    );
+    body = confirming ? (
+      <form
+        onSubmit={(e) =>
+          submit(e, () => (confirming === 'off' ? turnOff.mutate() : newCodes.mutate()))
+        }
+      >
+        <div className="settings-panel-body">
+          {head(description)}
+          {codesLeft}
+          <ErrorNotice error={confirming === 'off' ? turnOff.error : newCodes.error} />
+          <ConfirmFields value={confirm} onChange={setConfirm} />
+        </div>
+        <div className="settings-panel-foot">
+          <span className="settings-foot-note">
+            {confirming === 'off'
+              ? 'Signing in will ask for your password only.'
+              : 'New codes replace the ones you have.'}
           </span>
-        </p>
-        {confirming ? (
-          <form
-            className="stack"
-            onSubmit={(e) =>
-              submit(e, () => (confirming === 'off' ? turnOff.mutate() : newCodes.mutate()))
-            }
-          >
-            <ErrorNotice error={confirming === 'off' ? turnOff.error : newCodes.error} />
-            <ConfirmFields value={confirm} onChange={setConfirm} />
-            <div className="row">
-              <button
-                type="submit"
-                className={confirming === 'off' ? 'danger' : ''}
-                disabled={turnOff.isPending || newCodes.isPending}
-              >
-                {confirming === 'off' ? 'Turn off two-step sign-in' : 'Make new backup codes'}
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  setConfirming(null);
-                  setConfirm(emptyConfirm);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        ) : (
-          <div className="row">
+          <div className="settings-foot-actions">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setConfirming(null);
+                setConfirm(emptyConfirm);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className={confirming === 'off' ? 'danger' : ''}
+              disabled={turnOff.isPending || newCodes.isPending}
+            >
+              {confirming === 'off' ? 'Turn off two-step sign-in' : 'Make new backup codes'}
+            </button>
+          </div>
+        </div>
+      </form>
+    ) : (
+      <>
+        <div className="settings-panel-body">
+          {head(description)}
+          {codesLeft}
+        </div>
+        <div className="settings-panel-foot">
+          <span className="settings-foot-note">
+            Lost your phone? Each backup code lets you in once.
+          </span>
+          <div className="settings-foot-actions">
             <button type="button" className="secondary" onClick={() => setConfirming('codes')}>
               New backup codes
             </button>
-            <button type="button" className="secondary" onClick={() => setConfirming('off')}>
+            <button type="button" className="secondary danger" onClick={() => setConfirming('off')}>
               Turn off
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      </>
     );
   }
   return (
-    <section className="card stack" id="two-step" aria-labelledby="two-step-title">
-      <h2 id="two-step-title" style={{ margin: 0 }}>
-        Two-step sign-in
-      </h2>
+    <section className="card settings-panel" id="two-step" aria-labelledby="two-step-title">
       {body}
     </section>
   );
@@ -351,27 +454,36 @@ export function TwoStepNudge() {
   const [hidden, setHidden] = useState(() => hiddenUntil() > Date.now());
   if (!me || me.user.twoStep || me.account?.role !== 'owner' || hidden) return null;
   return (
-    <div className="notice warn row" role="note" data-testid="two-step-nudge">
-      <span>
-        You own this account. Protect it with two-step sign-in: a code from your phone after your
-        password.
+    <div className="notice warn settings-banner" role="note" data-testid="two-step-nudge">
+      <span className="settings-banner-icon" aria-hidden="true">
+        <ShieldCheck />
       </span>
-      <span className="spacer" />
-      <Link to="/account">Turn it on</Link>
-      <button
-        type="button"
-        className="link"
-        onClick={() => {
-          try {
-            localStorage.setItem(NUDGE_KEY, String(Date.now() + 7 * 24 * 3_600_000));
-          } catch {
-            // Private windows may refuse: it simply shows again next time.
-          }
-          setHidden(true);
-        }}
-      >
-        Not now
-      </button>
+      <div className="settings-banner-text">
+        <strong>Protect this account with two-step sign-in</strong>
+        <span>
+          You own this account: after your password, signing in will also ask for a code from your
+          phone.
+        </span>
+      </div>
+      <div className="settings-banner-actions">
+        <Link className="button small" to="/account">
+          Turn it on
+        </Link>
+        <button
+          type="button"
+          className="ghost small"
+          onClick={() => {
+            try {
+              localStorage.setItem(NUDGE_KEY, String(Date.now() + 7 * 24 * 3_600_000));
+            } catch {
+              // Private windows may refuse: it simply shows again next time.
+            }
+            setHidden(true);
+          }}
+        >
+          Not now
+        </button>
+      </div>
     </div>
   );
 }

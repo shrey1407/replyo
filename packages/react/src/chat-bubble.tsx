@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useReplyoContext } from './context.js';
-import { PanelBody, useThemeRoot } from './parts.js';
+import { PanelBody, useDraft, useThemeRoot } from './parts.js';
 import { useReplyoChat } from './use-replyo-chat.js';
 
 export interface ChatBubbleProps {
@@ -32,9 +32,10 @@ const CloseIcon = () => (
 );
 
 /**
- * A launcher in the corner that opens the chat in a small window (full screen on phones).
- * Escape closes it and puts the focus back on the launcher; replies that arrive while it is
- * closed show as a count.
+ * A launcher in the corner that opens the chat in a small window (full screen on phones, where
+ * the launcher steps aside for the window's own close button). Escape closes it and puts the
+ * focus back on the launcher; what was being written stays for next time; replies that arrive
+ * while it is closed show as a count.
  */
 export function ChatBubble({
   defaultOpen = false,
@@ -47,23 +48,34 @@ export function ChatBubble({
   const root = useThemeRoot();
   const { strings } = useReplyoContext();
   const chat = useReplyoChat();
+  const draft = useDraft();
   const [uncontrolled, setUncontrolled] = useState(defaultOpen);
   const open = controlled ?? uncontrolled;
   const launcher = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
   const windowId = useId();
   const titleId = useId();
 
   const setOpen = (next: boolean) => {
+    refocus.current = !next;
     if (controlled === undefined) setUncontrolled(next);
     onOpenChange?.(next);
-    if (!next) launcher.current?.focus();
   };
+  // Closed from the chat: the focus goes back to the launcher once it shows again (on phones
+  // it is hidden while the window is open).
+  useEffect(() => {
+    if (open || !refocus.current) return;
+    refocus.current = false;
+    launcher.current?.focus();
+  }, [open]);
 
-  // Replies that arrived while closed.
+  // Replies that arrived while closed. What the chat holds when it (re)starts is history, not
+  // news: the count starts once it is ready.
   const replies = chat.messages.filter((m) => m.author !== 'visitor').length;
-  const seen = useRef(replies);
-  if (open) seen.current = replies;
-  const unread = open ? 0 : Math.max(0, replies - seen.current);
+  const seen = useRef<number | null>(null);
+  if (chat.status !== 'ready') seen.current = null;
+  else if (open || seen.current === null) seen.current = replies;
+  const unread = open || seen.current === null ? 0 : Math.max(0, replies - seen.current);
 
   useEffect(() => {
     if (!open) return;
@@ -78,12 +90,13 @@ export function ChatBubble({
     <div
       className={`replyo-root replyo-bubble-root ${root.className}${className ? ` ${className}` : ''}`}
       data-position={position}
+      data-open={open ? '' : undefined}
       style={{ ...root.style, ...style }}
     >
       {root.styles}
       {open ? (
         <div className="replyo-window" id={windowId} role="dialog" aria-labelledby={titleId}>
-          <PanelBody autoFocus titleId={titleId} onClose={() => setOpen(false)} />
+          <PanelBody autoFocus titleId={titleId} onClose={() => setOpen(false)} draft={draft} />
         </div>
       ) : null}
       <button

@@ -1,0 +1,1061 @@
+/*
+ * The bot builder: the bot's header and tabs, and its Content, Settings, Publish and Gap list
+ * tabs. Colours come only from the tokens in styles.css. This file loads before styles.css, so
+ * a rule that changes a global one is written one step more specific than it.
+ */
+
+/* ───────────────────────── The bot's header and tabs ───────────────────────── */
+
+.builder-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.builder-header .avatar {
+  box-shadow:
+    var(--shadow-sm),
+    inset 0 0 0 1px rgb(0 0 0 / 6%);
+}
+.builder-header-text {
+  min-width: 0;
+  flex: 1;
+}
+.builder-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.builder-title h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.builder-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.builder-meta svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+/* A status dot inside a badge, in the badge's own colour. */
+.builder-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tabs.builder-tabs {
+  margin: 1.1rem 0 1.5rem;
+}
+.tabs.builder-tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.tabs.builder-tabs a svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  opacity: 0.85;
+}
+/* Phones: words only, so all four tabs fit without a sideways swipe. */
+@media (max-width: 420px) {
+  .tabs.builder-tabs a svg {
+    display: none;
+  }
+}
+
+/* ───────────────────────── Shared parts ───────────────────────── */
+
+/* A card's head: an icon, the title with its actions on the right, and one line under both. */
+.builder-card-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'icon title actions'
+    'icon desc desc';
+  align-items: center;
+  column-gap: 12px;
+  margin-bottom: 16px;
+}
+.builder-card-icon {
+  grid-area: icon;
+  align-self: start;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.builder-card-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.builder-card-icon.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.builder-card-icon.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.builder-card-icon.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.builder-card-icon.muted {
+  background: var(--panel-hover);
+  color: var(--muted);
+}
+.builder-card-title {
+  display: contents;
+}
+.builder-card-title > h2 {
+  grid-area: title;
+  margin: 0;
+  line-height: 1.35;
+  min-width: 0;
+}
+.builder-card-title > p {
+  grid-area: desc;
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  max-width: 72ch;
+}
+.builder-card-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* Phones: the actions go under the line, in line with the title. */
+@media (max-width: 560px) {
+  .builder-card-head {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'icon title'
+      'icon desc'
+      '. actions';
+  }
+  .builder-card-actions {
+    justify-content: flex-start;
+    margin-top: 10px;
+  }
+}
+
+/* Nothing hangs below a card's last part (a table keeps its flush edge). */
+.builder .card > :last-child:not(.table-wrap) {
+  margin-bottom: 0;
+}
+
+/* A web address or a secret in a box, with its buttons beside it. */
+.builder-code-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+code.builder-url {
+  display: block;
+  flex: 1 1 15rem;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+/* Small buttons and links in the builder: 14px icons. */
+.builder button.small svg,
+.builder .button.small svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Row buttons keep their words for screen readers; where a table (or the phone) is narrow, only
+   their icons show. */
+.builder .table-wrap {
+  container-type: inline-size;
+}
+@container (max-width: 740px) {
+  .builder-row-actions .builder-btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .builder-row-actions button.small {
+    width: 30px;
+    padding: 0;
+  }
+}
+@media (max-width: 640px) {
+  .builder-row-actions .builder-btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .builder-row-actions button.small {
+    width: 30px;
+    padding: 0;
+  }
+}
+.builder-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* A quiet "nothing here yet" line, for small lists inside a card. */
+.builder-none {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 13px;
+}
+.builder-none svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+/* A notice with an icon in front. */
+.notice.builder-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.notice.builder-notice > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+}
+.notice.builder-notice.ok > svg {
+  color: var(--ok);
+}
+.notice.builder-notice.warn > svg {
+  color: var(--warn);
+}
+.builder-notice-body {
+  flex: 1;
+  min-width: 0;
+}
+.builder-notice-body > p {
+  margin: 0 0 8px;
+}
+.builder-notice-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* A form with one box and its button on one line (they wrap on phones). */
+.builder-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.builder-inline-form input[type='text'] {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+/* Two fields side by side, one under the other on phones. */
+.builder-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+@media (max-width: 600px) {
+  .builder-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.builder-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.builder-spin {
+  animation: spin 0.9s linear infinite;
+}
+
+/* ───────────────────────── Content ───────────────────────── */
+
+.builder-content {
+  max-width: 980px;
+}
+.segmented.builder-kinds {
+  margin: 0 0 16px;
+}
+.segmented.builder-kinds button {
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 14px;
+}
+.segmented.builder-kinds button svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 520px) {
+  .segmented.builder-kinds {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+}
+.builder-add-fields {
+  padding: 16px 16px 2px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.builder-add-fields input[type='file'] {
+  padding: 20px 16px;
+  background: var(--panel);
+}
+.builder-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  margin-left: 8px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 2px;
+}
+.builder-source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 13rem;
+}
+.builder-source-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.builder-source-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.builder-source-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.builder-source-title {
+  font-weight: 560;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.builder-source-sub {
+  font-size: 12px;
+  color: var(--subtle);
+}
+.builder-source-error {
+  margin-top: 5px;
+  max-width: 34ch;
+  font-size: 12.5px;
+  color: var(--bad);
+}
+.builder-source-note {
+  margin-top: 5px;
+  max-width: 34ch;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.builder-when {
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.builder-faqs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.builder-faq {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.builder-faq:first-child {
+  padding-top: 2px;
+  border-top: none;
+}
+.builder-faq:last-child {
+  padding-bottom: 0;
+}
+.builder-faq-text {
+  flex: 1;
+  min-width: 0;
+}
+.builder-faq-q {
+  margin: 0 0 3px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.builder-faq-a {
+  margin: 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ───────────────────────── Settings ───────────────────────── */
+
+.builder-settings {
+  max-width: 780px;
+}
+.builder-looks > div > .field:last-child {
+  margin-bottom: 0;
+}
+/* Skills: one option per row, with what it does under its name. */
+.builder-options {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+label.check.builder-option,
+.builder-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+label.check.builder-option:first-child,
+.builder-option:first-child {
+  border-top: none;
+}
+label.check.builder-option:hover {
+  background: var(--panel-2);
+}
+.builder-option.is-note {
+  cursor: default;
+  background: var(--panel-2);
+  /* Its icon lines up with the others, which have a checkbox in front. */
+  padding-left: 42px;
+}
+.builder-option input[type='checkbox'] {
+  margin-top: 9px;
+  flex: none;
+}
+.builder-option-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--panel-hover);
+  color: var(--muted);
+}
+.builder-option-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.builder-option:has(input:checked) .builder-option-icon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.builder-option-text {
+  flex: 1;
+  min-width: 0;
+}
+.builder-option-text strong {
+  display: block;
+  font-weight: 600;
+}
+.builder-option-text small {
+  display: block;
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--muted);
+}
+/* Looks: the fields, and a small preview of the chat in the bot's colour. */
+.builder-looks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 250px;
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 680px) {
+  .builder-looks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.builder-color {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.builder-color code {
+  font-size: 12.5px;
+  text-transform: uppercase;
+}
+.builder-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+.builder-preview-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+.builder-preview-window {
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--builder-accent, var(--accent));
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.builder-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 620;
+  min-width: 0;
+}
+.builder-preview-head span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.builder-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px;
+}
+.builder-preview-bubble {
+  max-width: 88%;
+  padding: 6px 10px;
+  border-radius: 13px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.builder-preview-bubble.bot {
+  align-self: flex-start;
+  background: var(--panel-hover);
+  color: var(--text);
+  border-bottom-left-radius: 4px;
+}
+.builder-preview-bubble.me {
+  align-self: flex-end;
+  background: var(--builder-accent, var(--accent));
+  color: var(--on-accent);
+  border-bottom-right-radius: 4px;
+}
+.builder-preview-launcher {
+  align-self: flex-end;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--builder-accent, var(--accent));
+  color: var(--on-accent);
+  box-shadow: var(--shadow);
+}
+.builder-preview-launcher.left {
+  align-self: flex-start;
+}
+.builder-preview-launcher svg {
+  width: 18px;
+  height: 18px;
+}
+.builder-budget input[type='number'] {
+  max-width: 12rem;
+}
+/* The save bar stays in view at the bottom while the settings scroll. */
+.builder-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-lg);
+}
+.builder-savebar .notice {
+  margin-bottom: 10px;
+}
+.builder-savebar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.builder-savebar-status {
+  flex: 1 1 14rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.builder-savebar-status svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ok);
+}
+.builder-savebar-status .builder-dot {
+  color: var(--warn);
+}
+.card.builder-danger {
+  border-color: var(--bad-line);
+}
+
+/* ───────────────────────── Publish ───────────────────────── */
+
+.builder-publish {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.builder-publish-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.builder-publish-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+/* Wide screens: the test chat stays beside everything else. */
+@media (min-width: 1240px) {
+  .builder-publish-grid {
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+  .builder-publish-grid.solo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .builder-publish-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .builder-publish-side {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    top: 20px;
+  }
+  .builder-publish-side .test-chat {
+    height: min(620px, calc(100vh - 250px));
+    min-height: 420px;
+  }
+}
+.builder-publish .test-chat {
+  box-shadow: var(--shadow-sm);
+}
+/* Status: what the bot does now, and the switch. */
+.builder-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.builder-status-icon {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  background: var(--panel-hover);
+  color: var(--muted);
+}
+.builder-status-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.builder-status-icon.ok {
+  background: var(--ok-soft);
+  border-color: var(--ok-line);
+  color: var(--ok);
+}
+.builder-status-icon.warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-line);
+  color: var(--warn);
+}
+.builder-status-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.builder-status-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.builder-status-line h2 {
+  margin: 0;
+}
+.builder-status-text > p {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+.builder-status + * {
+  margin-top: 14px;
+}
+/* A connected app: its name, and what can be done with it. */
+.builder-account {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.builder-account-name {
+  flex: 1 1 10rem;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.builder-account-name svg {
+  width: 15px;
+  height: 15px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--muted);
+}
+/* Numbered steps, each number in a circle. */
+ol.builder-steps {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  counter-reset: builder-step;
+  display: grid;
+  gap: 12px;
+}
+ol.builder-steps > li {
+  position: relative;
+  counter-increment: builder-step;
+  min-height: 24px;
+  padding-left: 36px;
+}
+ol.builder-steps > li::before {
+  content: counter(builder-step);
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent-text);
+}
+ol.builder-steps .builder-code-row {
+  margin-top: 8px;
+}
+.builder-connect {
+  padding: 16px 16px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.builder-connect .field {
+  margin-bottom: 12px;
+}
+.builder-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 0 0;
+}
+.builder-kv dt {
+  font-weight: 600;
+  font-size: 13px;
+}
+.builder-kv dd {
+  margin: 0;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .builder-kv {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .builder-kv dt {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+  }
+}
+/* The shareable link: the QR code beside the address. */
+.builder-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+.builder-link > .qr {
+  flex: none;
+  width: 132px;
+  height: 132px;
+}
+.builder-link-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+.builder-link-body > h3 {
+  margin: 0;
+}
+.builder-link-body > p {
+  margin: -6px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.builder-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .builder-link {
+    flex-direction: column;
+  }
+}
+.builder-web .snippet + .snippet {
+  margin-top: 8px;
+}
+.builder-web .snippet + .builder-inline-form {
+  margin-top: 12px;
+}
+.builder-web .builder-inline-form + .notice {
+  margin-top: 12px;
+}
+.builder-web .builder-link {
+  margin-top: 4px;
+}
+.builder-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.builder-list > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.builder-list > li:first-child {
+  border-top: none;
+}
+.builder-list > li > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.builder-list > li > code {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+.builder-keys td code {
+  white-space: nowrap;
+  word-break: normal;
+}
+.builder-key-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.builder-web .card > .table-wrap {
+  margin-top: 4px;
+}
+.builder-secret {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.builder-secret svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+/* ───────────────────────── Gap list ───────────────────────── */
+
+.builder-gaps {
+  max-width: 880px;
+}
+.builder-gap-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.builder-gap {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.builder-gap:first-child {
+  padding-top: 2px;
+  border-top: none;
+}
+.builder-gap:last-child {
+  padding-bottom: 0;
+}
+.builder-gap-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.builder-gap-count {
+  flex: none;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 6px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.builder-gap-text {
+  flex: 1;
+  min-width: 0;
+}
+.builder-gap-q {
+  margin: 1px 0 2px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.builder-gap-meta {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.builder-gap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+.builder-gap-form {
+  margin: 12px 0 0 52px;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.builder-gap-form .field {
+  margin-bottom: 10px;
+}
+.builder-gap .notice {
+  margin: 10px 0 0 52px;
+}
+@media (max-width: 560px) {
+  .builder-gap-row {
+    flex-wrap: wrap;
+  }
+  .builder-gap-actions {
+    width: 100%;
+    padding-left: 52px;
+  }
+  .builder-gap-form,
+  .builder-gap .notice {
+    margin-left: 0;
+  }
+}

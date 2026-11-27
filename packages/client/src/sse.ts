@@ -60,6 +60,8 @@ export async function readEventStream(options: {
   signal: AbortSignal;
   onOpen: () => void;
   onEvent: (event: SseEvent) => void;
+  /** Anything arrived, `: ping` comments included: the connection is still alive. */
+  onChunk?: () => void;
 }): Promise<StreamResult> {
   const response = await options.fetch(options.url, {
     method: 'GET',
@@ -83,6 +85,7 @@ export async function readEventStream(options: {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      options.onChunk?.();
       parse(decoder.decode(value, { stream: true }));
     }
   } finally {

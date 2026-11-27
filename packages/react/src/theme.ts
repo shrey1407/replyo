@@ -80,17 +80,28 @@ export function autoTheme(options: { light?: Theme; dark?: Theme } & ThemeOption
 
 /** A CSS value can't break out of its declaration: no `;`, braces or tags. */
 const safe = (value: string) => value.replace(/[;{}<>]/g, '');
+/** Nor can a variable's name. */
+const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, '');
 
-/** The dark-mode rule for autoTheme(), scoped to one kit element's class. */
-export function darkModeCss(themeClass: string, theme: Theme): string {
-  if (!theme.darkVars) return '';
-  const body = Object.entries(theme.darkVars)
-    .map(([name, value]) => `${name}:${safe(value)}`)
+const declarations = (vars: ThemeVars) =>
+  Object.entries(vars)
+    .map(([name, value]) => `${safeName(name)}:${safe(value)}`)
     .join(';');
-  return `@media (prefers-color-scheme: dark){.${themeClass}{${body}}}`;
+
+/**
+ * autoTheme()'s stylesheet, scoped to one kit element's class: the light variables, then the
+ * dark ones when the device prefers dark. Both live here because inline variables would always
+ * win over the media query. Empty for a single-mode theme, which goes inline (themeStyle).
+ */
+export function themeCss(themeClass: string, theme: Theme): string {
+  if (!theme.darkVars) return '';
+  return (
+    `.${themeClass}{${declarations(theme.vars)}}` +
+    `@media (prefers-color-scheme: dark){.${themeClass}{${declarations(theme.darkVars)}}}`
+  );
 }
 
-/** The theme as an inline style object. */
+/** A single-mode theme as an inline style object. */
 export function themeStyle(theme: Theme): Record<string, string> {
   return Object.fromEntries(Object.entries(theme.vars).map(([k, v]) => [k, safe(v)]));
 }

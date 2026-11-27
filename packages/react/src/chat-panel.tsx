@@ -1,7 +1,7 @@
 'use client';
 
 import type { CSSProperties } from 'react';
-import { PanelBody, useThemeRoot } from './parts.js';
+import { PanelBody, useDraft, useThemeRoot } from './parts.js';
 
 export interface ChatPanelProps {
   /** Show the bot's name at the top (default: true). */
@@ -23,13 +23,14 @@ export function ChatPanel({
   style,
 }: ChatPanelProps) {
   const root = useThemeRoot();
+  const draft = useDraft();
   return (
     <div
       className={`replyo-root replyo-panel-root ${root.className}${className ? ` ${className}` : ''}`}
       style={{ ...root.style, ...style }}
     >
       {root.styles}
-      <PanelBody showHeader={showHeader} autoFocus={autoFocus} onClose={onClose} />
+      <PanelBody showHeader={showHeader} autoFocus={autoFocus} onClose={onClose} draft={draft} />
     </div>
   );
 }

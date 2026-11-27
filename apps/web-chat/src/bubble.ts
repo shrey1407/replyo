@@ -98,6 +98,10 @@ function start(base: string) {
     if (message?.type === 'replyo:close') {
       setOpen(false);
       button.focus();
+    } else if (message?.type === 'replyo:ready') {
+      // The chat is listening and waits for this to start: who is chatting (null: nobody is
+      // logged in), so a logged-in visitor's chat never begins as an anonymous one.
+      post({ type: 'replyo:identify', token: token ?? null });
     } else if (message?.type === 'replyo:reply' && !open) {
       unread += 1;
       badge.textContent = String(unread);
@@ -141,8 +145,12 @@ async function boot() {
       credentials: 'omit',
     });
     if (!response.ok) {
+      // Not on the list, or the bot is paused (EC-I110): either way, nothing is drawn.
+      const { error } = (await response.json().catch(() => ({}))) as { error?: unknown };
       console.info(
-        `Replyo: the chat isn't shown on ${location.origin} (not an allowed origin for this key).`,
+        error === 'bot_unavailable'
+          ? "Replyo: this chat isn't available right now (the bot isn't live)."
+          : `Replyo: the chat isn't shown on ${location.origin} (not an allowed origin for this key).`,
       );
       return;
     }

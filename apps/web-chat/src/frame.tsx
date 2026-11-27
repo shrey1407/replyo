@@ -1,7 +1,7 @@
 import { ChatPanel, lightTheme, ReplyoProvider, useReplyoChat } from '@replyo/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { readMessage, type ToFrame, type ToHost } from './protocol.js';
+import { connectToHost } from './host.js';
 
 /**
  * The bubble's iframe page (GET /v1/frame?key=…&parent=…): the kit's <ChatPanel /> on Replyo's
@@ -12,13 +12,10 @@ import { readMessage, type ToFrame, type ToHost } from './protocol.js';
 const page = document.getElementById('replyo')!;
 const params = new URLSearchParams(location.search);
 const key = params.get('key') ?? '';
-const parentOrigin = params.get('parent') ?? '';
 const nonce = page.dataset.nonce;
 const accent = page.dataset.accent;
-
-const tellHost = (message: ToHost) => {
-  if (window.parent !== window && parentOrigin) window.parent.postMessage(message, parentOrigin);
-};
+// Listening starts now, before anything renders (see host.ts).
+const host = connectToHost(params.get('parent') ?? '');
 
 /** Tells the page about replies, so the launcher can count them while the chat is closed. */
 function ReplyWatcher() {
@@ -26,29 +23,21 @@ function ReplyWatcher() {
   const replies = messages.filter((m) => m.author !== 'visitor').length;
   const seen = useRef(replies);
   useEffect(() => {
-    if (replies > seen.current) tellHost({ type: 'replyo:reply' });
+    if (replies > seen.current) host.tell({ type: 'replyo:reply' });
     seen.current = replies;
   }, [replies]);
   return null;
 }
 
 function Frame() {
-  const [identityToken, setIdentityToken] = useState<string | null | undefined>(undefined);
+  // The page's latest identify(): a logout or another user switches the chat (EC-P12).
+  const identityToken = useSyncExternalStore(host.subscribe, host.identity);
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== parentOrigin || event.source !== window.parent) return;
-      const message = readMessage<ToFrame>(event.data);
-      if (message?.type === 'replyo:identify') setIdentityToken(message.token);
-    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') tellHost({ type: 'replyo:close' });
+      if (event.key === 'Escape') host.tell({ type: 'replyo:close' });
     };
-    window.addEventListener('message', onMessage);
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('message', onMessage);
-      window.removeEventListener('keydown', onKey);
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
     <ReplyoProvider
@@ -60,10 +49,11 @@ function Frame() {
       theme={lightTheme(accent && /^#[0-9a-f]{3,8}$/i.test(accent) ? { accentColor: accent } : {})}
     >
       <ReplyWatcher />
-      <ChatPanel autoFocus onClose={() => tellHost({ type: 'replyo:close' })} />
+      <ChatPanel autoFocus onClose={() => host.tell({ type: 'replyo:close' })} />
     </ReplyoProvider>
   );
 }
 
-// Written as React; build.mjs compiles it with Preact, which is much smaller.
-createRoot(page).render(<Frame />);
+// Once it's known who is chatting, so the chat starts as them (see host.ts). Written as React;
+// build.mjs compiles it with Preact, which is much smaller.
+void host.ready.then(() => createRoot(page).render(<Frame />));

@@ -1,11 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bot as BotIcon,
+  Contact,
+  Headset,
+  MessageCircleQuestionMark,
+  Plus,
+  Sparkles,
+  type LucideIcon,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { get, post } from '../api';
 import { channelName, TEMPLATES, templateLabel } from '../format';
 import { useCan } from '../session';
 import type { Bot, BotSummary, Template } from '../types';
-import { Badge, BotAvatar, Empty, ErrorNotice, Field, Loading } from '../ui';
+import {
+  Badge,
+  BotAvatar,
+  ChannelIcon,
+  Chip,
+  Empty,
+  ErrorNotice,
+  Field,
+  Loading,
+  PageHeader,
+} from '../ui';
 import { OnboardingChecklist } from './sign-up';
 
 export const STATUS_TONE = { live: 'ok', draft: 'warn', paused: '' } as const;
@@ -24,44 +43,67 @@ export function Bots() {
   const { data, error, isPending } = useBots();
   return (
     <div className="stack">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h1>Bots</h1>
-        {can('bots:write') ? (
-          <Link className="button" to="/bots/new">
-            New bot
-          </Link>
-        ) : null}
-      </div>
+      <PageHeader
+        title="Bots"
+        description="Each bot answers from your content on its own link, your website, Telegram and WhatsApp."
+        actions={
+          can('bots:write') ? (
+            <Link className="button" to="/bots/new">
+              <Plus aria-hidden="true" />
+              New bot
+            </Link>
+          ) : null
+        }
+      />
       {can('bots:write') ? <OnboardingChecklist /> : null}
       <ErrorNotice error={error} />
       {isPending ? <Loading what="your bots" /> : null}
       {data && data.bots.length === 0 ? (
-        <Empty>No bots yet. Make one from a type: it takes a minute.</Empty>
+        <div className="card">
+          <Empty icon={BotIcon}>No bots yet. Make one from a type: it takes a minute.</Empty>
+        </div>
       ) : null}
       <div className="grid">
-        {data?.bots.map((bot) => (
-          <Link key={bot.id} to={`/bots/${bot.id}`} className="card" data-testid="bot-card">
-            <div className="row">
-              <BotAvatar name={bot.name} appearance={bot.appearance} />
-              <div>
-                <h2 style={{ margin: 0 }}>{bot.name}</h2>
-                <span className="muted small">{templateLabel(bot.template)}</span>
+        {data?.bots.map((bot) => {
+          const { ready, total, failed } = bot.sources;
+          return (
+            <Link
+              key={bot.id}
+              to={`/bots/${bot.id}`}
+              className="card bot-card"
+              data-testid="bot-card"
+            >
+              <div className="bot-card-head">
+                <BotAvatar name={bot.name} appearance={bot.appearance} size={40} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <h2>{bot.name}</h2>
+                  <span className="muted small">{templateLabel(bot.template)}</span>
+                </div>
+                <Badge tone={STATUS_TONE[bot.status]}>{STATUS_LABEL[bot.status]}</Badge>
               </div>
-            </div>
-            <p className="row" style={{ marginTop: '0.75rem' }}>
-              <Badge tone={STATUS_TONE[bot.status]}>{STATUS_LABEL[bot.status]}</Badge>
-              <span className="muted small">
-                {bot.sources.ready} of {bot.sources.total} sources ready
-                {bot.sources.failed ? ` · ${bot.sources.failed} failed` : ''}
-              </span>
-            </p>
-            <p className="muted small" style={{ margin: 0 }}>
-              {bot.channels.length === 0
-                ? 'Not connected yet'
-                : bot.channels.map(channelName).join(' · ')}
-            </p>
-          </Link>
-        ))}
+              <div className="bot-card-sources">
+                <span className="small">
+                  {ready} of {total} sources ready
+                  {failed ? <span className="warn-text"> · {failed} failed</span> : null}
+                </span>
+                <div className="meter" aria-hidden="true">
+                  <div style={{ width: `${total ? (ready / total) * 100 : 0}%` }} />
+                </div>
+              </div>
+              <div className="chips">
+                {bot.channels.length === 0 ? (
+                  <span className="muted small">Not connected yet</span>
+                ) : (
+                  bot.channels.map((c) => (
+                    <Chip key={`${c.type}:${c.displayName}`} icon={<ChannelIcon type={c.type} />}>
+                      {channelName(c)}
+                    </Chip>
+                  ))
+                )}
+              </div>
+            </Link>
+          );
+        })}
       </div>
     </div>
   );
@@ -83,56 +125,71 @@ export function NewBot() {
   return (
     <form
       className="stack"
-      style={{ maxWidth: 720 }}
+      style={{ maxWidth: 760 }}
       onSubmit={(e) => {
         e.preventDefault();
         create.mutate();
       }}
     >
-      <h1>New bot</h1>
+      <PageHeader
+        title="New bot"
+        description="Pick a type to start from. You can change everything about it later."
+      />
       <ErrorNotice error={create.error} />
       <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-        <legend style={{ fontWeight: 600, marginBottom: '0.5rem' }}>What kind of bot?</legend>
-        <div className="grid">
-          {TEMPLATES.map((t) => (
-            <label
-              key={t.value}
-              className="card"
-              style={{
-                cursor: 'pointer',
-                borderColor: template === t.value ? 'var(--accent)' : undefined,
-              }}
-            >
-              <input
-                type="radio"
-                name="template"
-                value={t.value}
-                checked={template === t.value}
-                onChange={() => setTemplate(t.value)}
-              />{' '}
-              <strong>{t.label}</strong>
-              <p className="muted small" style={{ margin: '0.4rem 0 0' }}>
-                {t.description}
-              </p>
-            </label>
-          ))}
+        <legend className="visually-hidden">What kind of bot?</legend>
+        <div className="choices">
+          {TEMPLATES.map((t) => {
+            const Icon = TEMPLATE_ICONS[t.value];
+            return (
+              <label key={t.value} className="card choice">
+                <span className="choice-icon" aria-hidden="true">
+                  <Icon />
+                </span>
+                <span style={{ flex: 1 }}>
+                  <strong>{t.label}</strong>
+                  <span className="muted small" style={{ display: 'block', marginTop: 2 }}>
+                    {t.description}
+                  </span>
+                </span>
+                <input
+                  type="radio"
+                  name="template"
+                  value={t.value}
+                  checked={template === t.value}
+                  onChange={() => setTemplate(t.value)}
+                />
+              </label>
+            );
+          })}
         </div>
       </fieldset>
-      <Field label="Name" hint="What people see, e.g. “Kurta Corner Help”.">
-        <input
-          type="text"
-          required
-          maxLength={80}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </Field>
-      <div className="row">
-        <button type="submit" disabled={create.isPending || !name.trim()}>
-          Create bot
-        </button>
-        <Link to="/">Cancel</Link>
+      <div className="card">
+        <Field label="Name" hint="What people see, e.g. “Kurta Corner Help”.">
+          <input
+            type="text"
+            required
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <div className="row">
+          <button type="submit" disabled={create.isPending || !name.trim()}>
+            {create.isPending ? 'Creating…' : 'Create bot'}
+          </button>
+          <Link className="button ghost" to="/">
+            Cancel
+          </Link>
+        </div>
       </div>
     </form>
   );
 }
+
+const TEMPLATE_ICONS: Record<Template, LucideIcon> = {
+  qa: MessageCircleQuestionMark,
+  support: Headset,
+  leads: Contact,
+  custom: Sparkles,
+};

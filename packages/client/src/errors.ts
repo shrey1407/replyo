@@ -10,6 +10,8 @@ export type ReplyoErrorCode =
   | 'web_chat_off'
   | 'bot_check_required'
   | 'bot_check_failed'
+  /** The bot is paused (or a draft, or its account is closing): the chat isn't available now. */
+  | 'bot_unavailable'
   | 'not_found'
   | 'rate_limited'
   | 'server_error'

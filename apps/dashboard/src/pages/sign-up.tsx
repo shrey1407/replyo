@@ -1,10 +1,12 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowLeft, Circle, CircleCheck, MailCheck, MailX, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { ApiError, get, post } from '../api';
 import { useMe, useResetSession } from '../session';
 import type { Me } from '../types';
 import { ErrorNotice, Field } from '../ui';
+import '../styles/auth.css';
 
 /**
  * Open sign-up (Phase 6, D-106): name, email and password, then a confirmation link by email.
@@ -12,15 +14,57 @@ import { ErrorNotice, Field } from '../ui';
  * sign-ups from one address, the server asks for a bot check first (Cloudflare Turnstile).
  */
 
-function AuthCard(props: { title: string; children: React.ReactNode }) {
-  return (
-    <main className="narrow">
-      <p className="brand">Replyo</p>
-      <div className="card stack">
-        <h1>{props.title}</h1>
+/**
+ * The signed-out pages' frame: the brand over one centred card on a soft background, with
+ * small links below it. `inApp` draws just the card, for a page inside the app's own frame.
+ */
+export function AuthCard(props: {
+  title: string;
+  icon?: LucideIcon;
+  tone?: 'ok' | 'warn' | 'bad';
+  lede?: ReactNode;
+  footer?: ReactNode;
+  inApp?: boolean;
+  children?: ReactNode;
+}) {
+  const Icon = props.icon;
+  const card = (
+    <>
+      <div className="card auth-card">
+        <div className="auth-head">
+          {Icon ? (
+            <span className={`auth-icon${props.tone ? ` ${props.tone}` : ''}`} aria-hidden="true">
+              <Icon />
+            </span>
+          ) : null}
+          <h1>{props.title}</h1>
+          {props.lede ? <p className="auth-lede">{props.lede}</p> : null}
+        </div>
         {props.children}
       </div>
+      {props.footer ? <div className="auth-footer">{props.footer}</div> : null}
+    </>
+  );
+  if (props.inApp) return <div className="auth-inset">{card}</div>;
+  return (
+    <main className="auth">
+      <div className="auth-column">
+        <p className="brand">Replyo</p>
+        {card}
+      </div>
     </main>
+  );
+}
+
+/** "← Back to sign in", under a card. */
+export function BackToSignIn() {
+  return (
+    <p>
+      <Link className="auth-back" to="/sign-in">
+        <ArrowLeft aria-hidden="true" />
+        Back to sign in
+      </Link>
+    </p>
   );
 }
 
@@ -49,7 +93,8 @@ function loadTurnstile(): Promise<void> {
   });
 }
 
-function BotCheck(props: { siteKey: string; onToken: (token: string) => void }) {
+/** Cloudflare's "are you a person" check (Turnstile), shown when the server asks for it. */
+export function BotCheck(props: { siteKey: string; onToken: (token: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const { siteKey, onToken } = props;
@@ -72,8 +117,8 @@ function BotCheck(props: { siteKey: string; onToken: (token: string) => void }) 
     };
   }, [siteKey, onToken]);
   return (
-    <div className="stack">
-      <p className="small muted">One quick check that you're a person:</p>
+    <div className="field">
+      <p className="auth-note start">One quick check that you're a person:</p>
       <div ref={box} />
       {failed ? (
         <div className="notice warn">The check didn't load. Refresh the page and try again.</div>
@@ -87,6 +132,9 @@ export function SignUp() {
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [siteKey, setSiteKey] = useState<string | null>(null);
   const [botCheck, setBotCheck] = useState<string | undefined>();
+  // Each refused or used check gets a fresh widget: a token works once, and an old widget
+  // still showing "success" left the button disabled until it expired.
+  const [checkRound, setCheckRound] = useState(0);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const signUp = useMutation({
     mutationFn: () => post('/api/session/sign-up', { ...form, ...(botCheck ? { botCheck } : {}) }),
@@ -95,6 +143,7 @@ export function SignUp() {
       if (err instanceof ApiError && typeof err.details.siteKey === 'string') {
         setSiteKey(err.details.siteKey);
         setBotCheck(undefined);
+        setCheckRound((n) => n + 1);
       }
     },
   });
@@ -106,7 +155,15 @@ export function SignUp() {
   };
   const needsCheck = siteKey !== null && !botCheck;
   return (
-    <AuthCard title="Create your Replyo account">
+    <AuthCard
+      title="Create your Replyo account"
+      lede="Make a bot that answers from your own content, in a few minutes."
+      footer={
+        <p>
+          Already have an account? <Link to="/sign-in">Sign in</Link>
+        </p>
+      }
+    >
       <form onSubmit={submit}>
         {signUp.error instanceof ApiError && signUp.error.code === 'bot_check_required' ? null : (
           <ErrorNotice error={signUp.error} />
@@ -140,18 +197,15 @@ export function SignUp() {
             onChange={(e) => setForm({ ...form, password: e.target.value })}
           />
         </Field>
-        {siteKey ? <BotCheck siteKey={siteKey} onToken={setBotCheck} /> : null}
-        <div className="row">
-          <button type="submit" disabled={signUp.isPending || needsCheck}>
-            {signUp.isPending ? 'Creating…' : 'Create account'}
-          </button>
-          <Link to="/sign-in">I have an account</Link>
-        </div>
+        {siteKey ? <BotCheck key={checkRound} siteKey={siteKey} onToken={setBotCheck} /> : null}
+        <button type="submit" className="auth-submit" disabled={signUp.isPending || needsCheck}>
+          {signUp.isPending ? 'Creating…' : 'Create account'}
+        </button>
+        <p className="auth-note">
+          We'll email you a link to confirm your address. Bots you make answer from your own
+          content; see each bot's privacy page for what it keeps.
+        </p>
       </form>
-      <p className="muted small">
-        We'll email you a link to confirm your address. Bots you make answer from your own content;
-        see each bot's privacy page for what it keeps.
-      </p>
     </AuthCard>
   );
 }
@@ -161,26 +215,29 @@ function CheckYourEmail(props: { email: string }) {
     mutationFn: () => post('/api/session/resend-verification', { email: props.email }),
   });
   return (
-    <AuthCard title="Check your email">
-      <p>
-        If <strong>{props.email}</strong> can be used, a link to confirm it is on its way. It works
-        for 24 hours.
-      </p>
-      <p className="muted small">
+    <AuthCard
+      title="Check your email"
+      icon={MailCheck}
+      lede={
+        <>
+          If <strong>{props.email}</strong> can be used, a link to confirm it is on its way. It
+          works for 24 hours.
+        </>
+      }
+      footer={<BackToSignIn />}
+    >
+      <p className="auth-note">
         Already have an account with this address? The email says so, with a link to sign in.
       </p>
-      <div className="row">
-        <button
-          type="button"
-          className="secondary"
-          disabled={resend.isPending || resend.isSuccess}
-          onClick={() => resend.mutate()}
-        >
-          {resend.isSuccess ? 'Sent again' : 'Send it again'}
-        </button>
-        <Link to="/sign-in">Sign in</Link>
-      </div>
       <ErrorNotice error={resend.error} />
+      <button
+        type="button"
+        className="secondary auth-submit"
+        disabled={resend.isPending || resend.isSuccess}
+        onClick={() => resend.mutate()}
+      >
+        {resend.isSuccess ? 'Sent again' : 'Send it again'}
+      </button>
     </AuthCard>
   );
 }
@@ -203,19 +260,34 @@ export function VerifyEmail() {
   });
   if (!token || verified.isError) {
     return (
-      <AuthCard title="This link didn't work">
-        <p>It may have expired (links work for 24 hours) or been copied only in part.</p>
+      <AuthCard
+        title="This link didn't work"
+        icon={MailX}
+        tone="warn"
+        lede="It may have expired (links work for 24 hours) or been copied only in part."
+        footer={<BackToSignIn />}
+      >
         <form
-          className="stack"
           onSubmit={(e) => {
             e.preventDefault();
             resend.mutate();
           }}
         >
+          <ErrorNotice error={resend.error} />
           <Field label="Your email">
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
           </Field>
-          <button type="submit" disabled={resend.isPending || resend.isSuccess}>
+          <button
+            type="submit"
+            className="auth-submit"
+            disabled={resend.isPending || resend.isSuccess}
+          >
             {resend.isSuccess
               ? 'If the address needs it, a new link is on its way'
               : 'Send a new link'}
@@ -227,14 +299,21 @@ export function VerifyEmail() {
   if (verified.isPending) {
     return (
       <AuthCard title="Confirming…">
-        <p className="muted">One moment.</p>
+        <div className="loading" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>One moment.</span>
+        </div>
       </AuthCard>
     );
   }
   return (
-    <AuthCard title="Your email is confirmed">
-      <p>Sign in to start your first bot.</p>
-      <Link className="button" to="/sign-in">
+    <AuthCard
+      title="Your email is confirmed"
+      icon={CircleCheck}
+      tone="ok"
+      lede="Sign in to start your first bot."
+    >
+      <Link className="button auth-submit" to="/sign-in">
         Sign in
       </Link>
     </AuthCard>
@@ -259,18 +338,16 @@ export function StartAccount() {
   });
   return (
     <form
-      className="stack"
       onSubmit={(e) => {
         e.preventDefault();
         start.mutate();
       }}
     >
-      <h2 style={{ margin: 0 }}>Start your account</h2>
-      <p className="muted small" style={{ margin: 0 }}>
-        Usually your business's name. You can invite your team to it later.
-      </p>
       <ErrorNotice error={start.error} />
-      <Field label="Account name">
+      <Field
+        label="Account name"
+        hint="Usually your business's name. You can invite your team to it later."
+      >
         <input
           type="text"
           required
@@ -279,7 +356,7 @@ export function StartAccount() {
           onChange={(e) => setName(e.target.value)}
         />
       </Field>
-      <button type="submit" disabled={start.isPending}>
+      <button type="submit" className="auth-submit" disabled={start.isPending}>
         {start.isPending ? 'Starting…' : 'Start my account'}
       </button>
     </form>
@@ -304,16 +381,35 @@ export function OnboardingChecklist() {
     { done: s.wentLive, text: 'Put it live', hint: 'Then share its link, or connect Telegram.' },
   ];
   if (items.every((i) => i.done)) return null;
+  const done = items.filter((i) => i.done).length;
+  const next = items.findIndex((i) => !i.done);
   return (
-    <section className="card" data-testid="onboarding">
-      <h2 style={{ marginTop: 0 }}>Getting started</h2>
-      <ol className="steps">
-        {items.map((item) => (
-          <li key={item.text} data-done={item.done}>
-            {item.done ? '✓ ' : ''}
-            <strong>{item.text}</strong> <span className="muted small">{item.hint}</span>
-          </li>
-        ))}
+    <section className="card auth-onboarding" data-testid="onboarding">
+      <div className="auth-onboarding-head">
+        <h2>Getting started</h2>
+        <span className="auth-onboarding-count">
+          {done} of {items.length} done
+        </span>
+      </div>
+      <div className="meter" aria-hidden="true">
+        <div style={{ width: `${(done / items.length) * 100}%` }} />
+      </div>
+      <ol className="auth-steps">
+        {items.map((item, index) => {
+          const Icon = item.done ? CircleCheck : Circle;
+          return (
+            <li key={item.text} data-done={item.done} data-next={index === next ? '' : undefined}>
+              <Icon aria-hidden="true" />
+              <div>
+                <strong>
+                  {item.done ? <span className="visually-hidden">Done: </span> : null}
+                  {item.text}
+                </strong>
+                <span className="auth-step-hint">{item.hint}</span>
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

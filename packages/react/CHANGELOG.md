@@ -4,6 +4,11 @@ All notable changes to `@replyo/react`. The package follows [semver](https://sem
 breaking change needs a new major version, and anything removed is deprecated for one minor
 version first, with a console warning.
 
+## Unreleased
+
+- A paused bot's chat says "This chat isn't available right now." (the new `unavailable`
+  string) instead of an error.
+
 ## 0.1.0 — 24 Nov 2026
 
 First release.

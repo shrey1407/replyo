@@ -24,6 +24,8 @@ export interface Strings {
   page: (page: number) => string;
   botCheck: string;
   error: string;
+  /** The bot is paused (or not live yet): calm, not an error. */
+  unavailable: string;
   newMessages: (count: number) => string;
   helpful: string;
   notHelpful: string;
@@ -53,6 +55,7 @@ export const en: Strings = {
   page: (page) => `p. ${page}`,
   botCheck: 'Please confirm you are a person to start chatting.',
   error: 'Something went wrong. Please try again later.',
+  unavailable: "This chat isn't available right now.",
   newMessages: (count) => (count === 1 ? '1 new message' : `${count} new messages`),
   helpful: 'Helpful',
   notHelpful: 'Not helpful',
@@ -82,6 +85,7 @@ export const hi: Strings = {
   page: (page) => `पृ. ${page}`,
   botCheck: 'चैट शुरू करने के लिए कृपया पुष्टि करें कि आप इंसान हैं।',
   error: 'कुछ गड़बड़ हो गई। कृपया थोड़ी देर बाद फिर कोशिश करें।',
+  unavailable: 'यह चैट अभी उपलब्ध नहीं है।',
   newMessages: (count) => `${count} नए संदेश`,
   helpful: 'मददगार',
   notHelpful: 'मददगार नहीं',

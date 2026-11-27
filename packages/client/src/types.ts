@@ -69,8 +69,12 @@ export type ConnectionState =
   'idle' | 'connecting' | 'live' | 'reconnecting' | 'polling' | 'offline';
 
 export interface ChatState {
-  /** idle → starting → ready; error when the chat can't start (see `error`). */
-  status: 'idle' | 'starting' | 'ready' | 'error';
+  /**
+   * idle → starting → ready; error when the chat can't start (see `error`); unavailable when
+   * the bot is paused, a draft, or its account is closing (`bot_unavailable`): not an error the
+   * person can fix, so say the chat isn't available right now.
+   */
+  status: 'idle' | 'starting' | 'ready' | 'error' | 'unavailable';
   connection: ConnectionState;
   /** Oldest first. */
   messages: readonly ChatMessage[];

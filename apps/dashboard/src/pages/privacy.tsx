@@ -1,4 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bot,
+  Clock,
+  Download,
+  FileText,
+  ShieldCheck,
+  ShieldX,
+  SlidersHorizontal,
+  Trash,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ApiError, get, post } from '../api';
@@ -6,6 +17,8 @@ import { channelLabel, when } from '../format';
 import { useCan } from '../session';
 import type { ChannelType, ConversationDetail } from '../types';
 import { ConfirmDialog, ErrorNotice, Loading } from '../ui';
+import { AuthCard } from './sign-up';
+import '../styles/auth.css';
 
 /**
  * A person's data rights from the dashboard (SECURITY.md §7.3): export what Replyo holds about
@@ -53,7 +66,8 @@ export function ContactPrivacy(props: { conversation: ConversationDetail }) {
         {contact.aiConsentAt ? ` · agreed to AI answers ${when(contact.aiConsentAt)}` : ''}
         {contact.optedOutAt ? ` · opted out ${when(contact.optedOutAt)}` : ''}
       </p>
-      <ErrorNotice error={download.error ?? erase.error} />
+      {/* A failed deletion is told inside its dialog, where the person is looking. */}
+      <ErrorNotice error={download.error} />
       {erase.isSuccess ? (
         <div className="notice ok" role="status">
           Deletion requested. It happens within minutes; the audit log shows when it's done.
@@ -62,16 +76,22 @@ export function ContactPrivacy(props: { conversation: ConversationDetail }) {
             : ''}
         </div>
       ) : (
-        <div className="row">
+        <div className="row" style={{ gap: '0.5rem' }}>
           <button
             type="button"
-            className="secondary"
+            className="secondary small"
             disabled={download.isPending}
             onClick={() => download.mutate()}
           >
+            <Download aria-hidden="true" />
             {download.isPending ? 'Preparing…' : 'Export their data'}
           </button>
-          <button type="button" className="danger" onClick={() => setConfirming(true)}>
+          <button
+            type="button"
+            className="secondary danger small"
+            onClick={() => setConfirming(true)}
+          >
+            <Trash aria-hidden="true" />
             Delete their data
           </button>
         </div>
@@ -83,6 +103,7 @@ export function ContactPrivacy(props: { conversation: ConversationDetail }) {
         typeToConfirm="delete"
         danger
         busy={erase.isPending}
+        error={erase.error}
         onCancel={() => setConfirming(false)}
         onConfirm={() => erase.mutate()}
       >
@@ -127,15 +148,20 @@ export function PrivacyPage() {
     queryFn: () => get<Facts>(`/api/public/bots/${encodeURIComponent(handle ?? '')}/privacy`),
     retry: false,
   });
-  if (facts.isPending) return <Loading />;
-  if (facts.error) {
+  if (facts.isPending) {
     return (
-      <main className="narrow">
-        <div className="card">
-          <h1>Privacy notice</h1>
-          <p>There is no bot here. Check the link you were given.</p>
+      <main className="auth-doc">
+        <div className="auth-doc-body">
+          <Loading what="the privacy notice" />
         </div>
       </main>
+    );
+  }
+  if (facts.error) {
+    return (
+      <AuthCard title="Privacy notice" icon={ShieldX} tone="warn">
+        <p className="auth-note">There is no bot here. Check the link you were given.</p>
+      </AuthCard>
     );
   }
   const f = facts.data;
@@ -143,18 +169,24 @@ export function PrivacyPage() {
   // A chat on a website (Phase 3): no app in between, and the browser keeps a little.
   const web = f.channels.includes('web');
   return (
-    <main className="page" style={{ maxWidth: 760 }}>
-      <article className="card stack">
-        <header>
-          <p className="muted small">Privacy notice</p>
+    <main className="auth-doc">
+      <article className="auth-doc-body">
+        <header className="auth-doc-head">
+          <p className="auth-eyebrow">
+            <ShieldCheck aria-hidden="true" />
+            Privacy notice
+          </p>
           <h1>
             {f.bot} — {f.business}
           </h1>
-          {f.description ? <p>{f.description}</p> : null}
+          {f.description ? <p className="auth-doc-lede">{f.description}</p> : null}
         </header>
 
         <section>
-          <h2>Who answers you</h2>
+          <h2>
+            <Bot aria-hidden="true" />
+            Who answers you
+          </h2>
           <p>
             {f.bot} is an automated assistant for {f.business}. It uses AI to answer from{' '}
             {f.business}'s own information.
@@ -166,7 +198,10 @@ export function PrivacyPage() {
         </section>
 
         <section>
-          <h2>What is collected, and why</h2>
+          <h2>
+            <FileText aria-hidden="true" />
+            What is collected, and why
+          </h2>
           <ul>
             <li>The messages you send and the replies you get, to answer you.</li>
             <li>
@@ -193,7 +228,10 @@ export function PrivacyPage() {
         </section>
 
         <section>
-          <h2>Who else handles it</h2>
+          <h2>
+            <Users aria-hidden="true" />
+            Who else handles it
+          </h2>
           <p>
             {f.business} decides how your data is used; Replyo, the service behind this assistant,
             stores and processes it for them. Your messages pass through the app you chose (Telegram
@@ -204,7 +242,10 @@ export function PrivacyPage() {
         </section>
 
         <section>
-          <h2>How long it is kept</h2>
+          <h2>
+            <Clock aria-hidden="true" />
+            How long it is kept
+          </h2>
           <p>
             Chats are kept for {f.retentionMonths} months after your last message, then deleted
             automatically. Technical copies of incoming messages are deleted after 14 days.
@@ -212,7 +253,10 @@ export function PrivacyPage() {
         </section>
 
         <section>
-          <h2>Your choices</h2>
+          <h2>
+            <SlidersHorizontal aria-hidden="true" />
+            Your choices
+          </h2>
           <ul>
             <li>
               <strong>Stop automated replies:</strong> send /stop on Telegram, or STOP on WhatsApp
@@ -230,7 +274,7 @@ export function PrivacyPage() {
           </ul>
         </section>
 
-        <p className="muted small">Last updated {when(f.updatedAt)}.</p>
+        <p className="auth-doc-foot">Last updated {when(f.updatedAt)}.</p>
       </article>
     </main>
   );
