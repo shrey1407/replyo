@@ -137,6 +137,11 @@ export async function startDashboard(
      * test asks for a short one.
      */
     socketRecheckMs?: number;
+    /**
+     * Sign-up confirms the address by email (on here, so the confirmation flow stays tested;
+     * the product's default is off, D-116, tested with false).
+     */
+    confirmEmail?: boolean;
   } = {},
 ) {
   const telegram: FakeTelegramServer = await startFakeTelegram();
@@ -179,6 +184,7 @@ export async function startDashboard(
     RAZORPAY_KEY_SECRET: telegram.razorpay.keySecret,
     RAZORPAY_WEBHOOK_SECRET: RAZORPAY_WEBHOOK_SECRET,
     RAZORPAY_API_BASE_URL: `${telegram.root}/razorpay`,
+    CONFIRM_SIGN_UP_EMAIL: options.confirmEmail === false ? 'false' : 'true',
   });
   const dashboard = createDashboard({
     pool,

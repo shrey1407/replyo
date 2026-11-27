@@ -1,11 +1,11 @@
 /**
- * Phase 6 end to end: a stranger signs up, confirms their email, starts an account and follows
- * the getting-started checklist to a live bot — a Q&A bot from a few lines of text, tried in
- * the test chat, then chatting on its link page.
+ * Phase 6 end to end: a stranger signs up with an email and a password (no confirmation email:
+ * D-116), starts an account and follows the getting-started checklist to a live bot — a Q&A bot
+ * from a few lines of text, tried in the test chat, then chatting on its link page.
  */
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { failOnDialogs, linkFromEmail, stackReady } from './helpers.js';
+import { failOnDialogs, stackReady } from './helpers.js';
 
 const email = `stranger-${randomBytes(4).toString('hex')}@e2e-c.replyo.test`;
 const password = `e2e-${randomBytes(6).toString('hex')}-pass`;
@@ -24,17 +24,8 @@ test('a stranger signs up and gets a bot live without help', async ({ page }) =>
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Choose a password').fill(password);
   await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
 
-  // The link from the email confirms the address; then sign in.
-  await page.goto(await linkFromEmail(email, /http\S+\/verify-email#token=[A-Za-z0-9_.-]+/));
-  await expect(page.getByRole('heading', { name: 'Your email is confirmed' })).toBeVisible();
-  await page.getByRole('link', { name: 'Sign in' }).click();
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-
-  // No account yet: start one, and land on the checklist.
+  // Signed in at once; no account yet: start one, and land on the checklist.
   await page.getByLabel('Account name').fill('Sana Tutoring');
   await page.getByRole('button', { name: 'Start my account' }).click();
   const checklist = page.getByTestId('onboarding');

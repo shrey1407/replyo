@@ -135,8 +135,24 @@ export function BotCheck(props: { siteKey: string; onToken: (token: string) => v
   );
 }
 
+/**
+ * What the sign-in pages need before anyone signs in: whether sign-up confirms the address by
+ * email (off by default, D-116), and where emails land when Replyo runs on a laptop (Mailpit).
+ */
+export function useSignInOptions() {
+  return useQuery({
+    queryKey: ['sign-in-options'],
+    queryFn: () => get<{ confirmEmail: boolean; mailbox: string | null }>('/api/session/options'),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 export function SignUp() {
   const { data: me } = useMe();
+  const reset = useResetSession();
+  const navigate = useNavigate();
+  const options = useSignInOptions();
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [siteKey, setSiteKey] = useState<string | null>(null);
   const [botCheck, setBotCheck] = useState<string | undefined>();
@@ -145,8 +161,21 @@ export function SignUp() {
   const [checkRound, setCheckRound] = useState(0);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const signUp = useMutation({
-    mutationFn: () => post('/api/session/sign-up', { ...form, ...(botCheck ? { botCheck } : {}) }),
-    onSuccess: () => setSentTo(form.email.trim()),
+    mutationFn: () =>
+      post<Me | { ok: true }>('/api/session/sign-up', {
+        ...form,
+        ...(botCheck ? { botCheck } : {}),
+      }),
+    onSuccess: (result) => {
+      // No email confirmation (D-116): the account is made and you're signed in, straight on
+      // to starting your account. With confirmation on, the link comes by email first.
+      if ('user' in result) {
+        reset(result);
+        void navigate('/');
+        return;
+      }
+      setSentTo(form.email.trim());
+    },
     onError: (err) => {
       if (err instanceof ApiError && typeof err.details.siteKey === 'string') {
         setSiteKey(err.details.siteKey);
@@ -210,8 +239,8 @@ export function SignUp() {
           {signUp.isPending ? 'Creating…' : 'Create account'}
         </button>
         <p className="auth-note">
-          We'll email you a link to confirm your address. Bots you make answer from your own
-          content; see each bot's privacy page for what it keeps.
+          {options.data?.confirmEmail ? 'We’ll email you a link to confirm your address. ' : ''}
+          Bots you make answer from your own content; see each bot's privacy page for what it keeps.
         </p>
       </form>
     </AuthCard>
@@ -224,13 +253,7 @@ export function SignUp() {
  * otherwise people wait for an email that will never arrive.
  */
 export function LocalMailbox() {
-  const mailbox = useQuery({
-    queryKey: ['mailbox'],
-    queryFn: () => get<{ url: string | null }>('/api/session/mailbox'),
-    staleTime: Infinity,
-    retry: false,
-  });
-  const url = mailbox.data?.url;
+  const url = useSignInOptions().data?.mailbox;
   if (!url) return null;
   return (
     <div className="notice auth-mailbox" role="note">

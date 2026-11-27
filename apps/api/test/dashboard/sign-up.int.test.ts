@@ -26,10 +26,10 @@ async function linkTokenFor(email: string, subject: RegExp) {
 }
 
 describe('open sign-up', () => {
-  it('says where emails go only when a local mailbox is set (not here)', async () => {
-    const res = await new Client(h.baseUrl).get('/api/session/mailbox');
+  it('tells the sign-in pages that sign-up confirms by email, and of no local mailbox', async () => {
+    const res = await new Client(h.baseUrl).get('/api/session/options');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ url: null });
+    expect(res.body).toEqual({ confirmEmail: true, mailbox: null });
   });
 
   it('confirm the email, sign in, start an account, and land in it as its owner', async () => {
@@ -141,5 +141,52 @@ describe('open sign-up', () => {
     const fourth = await browser.post<{ error: string }>('/api/accounts', { name: 'Shop 4' });
     expect(fourth.status).toBe(409);
     expect(fourth.body.error).toBe('too_many_accounts');
+  });
+});
+
+describe('sign-up without email confirmation (the default, D-116)', () => {
+  let plain: DashboardHarness;
+  beforeAll(async () => {
+    plain = await startDashboard({ confirmEmail: false });
+  });
+  afterAll(() => plain.close());
+
+  it('signs the new person in at once, with no email', async () => {
+    const browser = new Client(plain.baseUrl);
+    const email = newEmail();
+    const options = await browser.get('/api/session/options');
+    expect(options.body).toEqual({ confirmEmail: false, mailbox: null });
+    const signedUp = await browser.post('/api/session/sign-up', {
+      name: 'Kavya',
+      email,
+      password: PASSWORD,
+    });
+    expect(signedUp.status).toBe(201);
+    expect(signedUp.body).toMatchObject({ user: { email }, account: null });
+    // The cookie came with the answer: the next request is signed in.
+    expect((await browser.get('/api/me')).status).toBe(200);
+    expect(plain.mailer.sent.filter((m) => m.to === email)).toHaveLength(0);
+    // And the password works on its own later.
+    const again = new Client(plain.baseUrl);
+    expect((await again.signIn(email, PASSWORD)).status).toBe(200);
+  });
+
+  it('says plainly when the address already has an account, and signs no one in', async () => {
+    const email = newEmail();
+    const first = new Client(plain.baseUrl);
+    expect(
+      (await first.post('/api/session/sign-up', { name: 'Isha', email, password: PASSWORD }))
+        .status,
+    ).toBe(201);
+    const second = new Client(plain.baseUrl);
+    const taken = await second.post('/api/session/sign-up', {
+      name: 'Someone else',
+      email,
+      password: 'a-different-long-password',
+    });
+    expect(taken.status).toBe(409);
+    expect(taken.body).toMatchObject({ error: 'email_taken' });
+    expect((await second.get('/api/me')).status).toBe(401);
+    expect(plain.mailer.sent.filter((m) => m.to === email)).toHaveLength(0);
   });
 });

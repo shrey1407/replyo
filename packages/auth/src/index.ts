@@ -133,11 +133,18 @@ export interface AuthService {
   ): Promise<{ ok: boolean; setCookies: SetCookies; session: AuthSession | null }>;
   findUserByEmail(email: string): Promise<AuthUser | null>;
   /**
-   * Open sign-up (Phase 6): a new user whose email is confirmed by a link before they can sign
-   * in. An address that already has an account gets the same answer (no account discovery);
-   * its owner is emailed instead.
+   * Open sign-up (Phase 6). With email confirmation on, the new user's address is confirmed by a
+   * link before they can sign in, and an address that already has an account gets the same
+   * answer (no account discovery; its owner is emailed instead) — so the result is always
+   * 'created'. With it off (D-116), 'taken' says the address already has an account, and the
+   * caller signs a 'created' user straight in.
    */
-  signUp(input: { name: string; email: string; password: string; headers: Headers }): Promise<void>;
+  signUp(input: {
+    name: string;
+    email: string;
+    password: string;
+    headers: Headers;
+  }): Promise<'created' | 'taken'>;
   /** False for a bad or expired link. Confirming twice is harmless. */
   verifyEmail(token: string, headers: Headers): Promise<boolean>;
   /** Sends a new confirmation link to an unconfirmed address; says nothing either way. */
@@ -222,6 +229,11 @@ export interface AuthServiceOptions {
   sendVerificationEmail(input: { user: AuthUser; token: string }): Promise<void>;
   /** Someone signed up with an address that already has an account: tell its owner. */
   sendExistingAccountNotice(input: { user: AuthUser }): Promise<void>;
+  /**
+   * Open sign-up confirms the address by email before the first sign-in (the default here).
+   * Off (D-116): no email at sign-up — people sign up with an email and a password and are in.
+   */
+  confirmEmail?: boolean;
   logger: {
     error(obj: object, msg?: string): void;
     warn(obj: object, msg?: string): void;
@@ -240,6 +252,7 @@ const snake = <T extends string>(fields: readonly T[]) =>
 
 export function createAuthService(options: AuthServiceOptions): AuthService {
   const { logger } = options;
+  const confirmEmail = options.confirmEmail ?? true;
   const auth = betterAuth({
     appName: 'Replyo',
     secret: options.secret,
@@ -306,7 +319,7 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       // Open sign-up (Phase 6), reached only through our own route: an address is confirmed
       // by email before its owner can sign in. Invited people's addresses count as confirmed.
       disableSignUp: false,
-      requireEmailVerification: true,
+      requireEmailVerification: confirmEmail,
       autoSignIn: false,
       onExistingUserSignUp: async ({ user }) => {
         await options.sendExistingAccountNotice({ user: toUser(user) });
@@ -324,9 +337,9 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       },
     },
     emailVerification: {
-      sendOnSignUp: true,
+      sendOnSignUp: confirmEmail,
       // An unconfirmed address that tries to sign in gets a fresh link (the answer stays generic).
-      sendOnSignIn: true,
+      sendOnSignIn: confirmEmail,
       // Confirming doesn't sign anyone in: a link in an email is not a password.
       autoSignInAfterVerification: false,
       expiresIn: VERIFY_EMAIL_SECONDS,
@@ -586,15 +599,25 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
 
     async signUp({ name, email, password, headers }) {
       if (!passwordOk(password)) throw new PasswordRuleError();
+      const address = email.trim().toLowerCase();
+      // Without email confirmation the person is signed in at once, so a taken address can't
+      // get the same answer as a new one: say so (D-116).
+      if (!confirmEmail) {
+        const ctx = await auth.$context;
+        if (await ctx.internalAdapter.findUserByEmail(address)) return 'taken';
+      }
       try {
         await auth.api.signUpEmail({
-          body: { name: name.trim(), email: email.trim().toLowerCase(), password },
+          body: { name: name.trim(), email: address, password },
           headers,
         });
       } catch (err) {
-        // A refusal says nothing a caller should pass on: the form answers the same anyway.
+        // With confirmation on, a refusal says nothing a caller should pass on: the form answers
+        // the same anyway. Without it, the only refusal left is a sign-up racing this one.
         if (!isRefusal(err)) throw err;
+        if (!confirmEmail) return 'taken';
       }
+      return 'created';
     },
 
     async verifyEmail(token, headers) {

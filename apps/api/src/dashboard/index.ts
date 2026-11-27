@@ -132,6 +132,8 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     baseUrl: config.DASHBOARD_URL,
     trustedOrigins: [...allowedOrigins],
     secureCookies: config.NODE_ENV === 'production',
+    // Off by default (D-116): signing up signs you in; no confirmation email.
+    confirmEmail: config.CONFIRM_SIGN_UP_EMAIL,
     // Not awaited: answering at once, whether or not the address has an account, gives
     // nothing away through timing.
     sendPasswordReset: ({ user, token }) => {

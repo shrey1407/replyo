@@ -58,6 +58,16 @@ describe('dashboard settings', () => {
     expect(config.TELEGRAM_TRANSPORT).toBe('webhook');
   });
 
+  it('signs up without an email to confirm unless asked to (D-116)', () => {
+    expect(loadDashboardConfig(local).CONFIRM_SIGN_UP_EMAIL).toBe(false);
+    expect(
+      loadDashboardConfig({ ...local, CONFIRM_SIGN_UP_EMAIL: 'true' }).CONFIRM_SIGN_UP_EMAIL,
+    ).toBe(true);
+    expect(problems(() => loadDashboardConfig({ ...local, CONFIRM_SIGN_UP_EMAIL: 'yes' }))).toMatch(
+      /CONFIRM_SIGN_UP_EMAIL must be true or false/,
+    );
+  });
+
   it('points the "check your email" pages at the local mailbox, but only off production', () => {
     expect(loadDashboardConfig(local).DEV_MAILBOX_URL).toBeUndefined();
     const withMailbox = { DEV_MAILBOX_URL: 'http://localhost:8025' };

@@ -116,6 +116,7 @@
 | [D-113](#d-113--costs-take-metas-word-per-message-and-never-guess-a-price) | Costs take Meta's word per message, and never guess a price | 6 |
 | [D-114](#d-114--the-dashboards-look-a-small-design-system-in-plain-css) | The dashboard's look: a small design system in plain CSS | Review |
 | [D-115](#d-115--a-structured-review-each-finding-proven-each-fix-tested) | A structured review: each finding proven, each fix tested | Review |
+| [D-116](#d-116--sign-up-without-a-confirmation-email-behind-a-switch) | Sign-up without a confirmation email, behind a switch | Review |
 
 ---
 
@@ -2399,4 +2400,25 @@ D-030.*
 - **Trade-off:** time spent hardening instead of new features; some low-severity items deferred.
 - **Say it like this:** "I ran an adversarial review by area — denial-of-service, races, money,
   tenant isolation, accessibility — and fixed what we could prove, each with a regression test."
+
+### D-116 · Sign-up without a confirmation email, behind a switch
+**Review · Accepted** · *27 Nov 2026. Changes D-106's default.*
+
+- **Problem:** Open sign-up sent a confirmation link before the first sign-in (D-106). On a
+  laptop that email lands in Mailpit, not a real inbox, and in a demo it's a step that loses
+  people. The owner wants plain email-and-password sign-up for now.
+- **Options:** (a) keep confirmation always; (b) delete it; (c) keep it behind a switch, off by
+  default.
+- **Decision:** (c). `CONFIRM_SIGN_UP_EMAIL` (default false): signing up makes the account and
+  signs you in at once, straight on to starting your account; an address that already has an
+  account gets a plain "sign in instead" (409). With the switch on, D-106's flow runs unchanged:
+  the link first, and the same answer for new and taken addresses. Password reset and team
+  invitations still use email. The sign-in pages ask `GET /api/session/options` which way it is.
+- **Why:** the shortest path to a working account for a demo, with the confirmation flow kept and
+  tested, one setting away.
+- **Trade-off:** with the switch off, anyone can sign up with an address they don't own (until the
+  real owner resets the password), and sign-up says whether an address has an account. The
+  per-address limits and the bot check still apply. Turn it on before real users arrive.
+- **Say it like this:** "Email confirmation is a feature flag — off for a frictionless demo, on
+  for production — and both paths are covered by tests."
 

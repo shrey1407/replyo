@@ -491,4 +491,12 @@ export const dashboardSection = z.object({
    * link to it so people know where to look (http://localhost:8025). Never set in production.
    */
   DEV_MAILBOX_URL: optional(httpUrl()),
+  /**
+   * Open sign-up confirms the address with an emailed link before the first sign-in (D-106).
+   * Off by default (D-116): people sign up with an email and a password and are in at once.
+   */
+  CONFIRM_SIGN_UP_EMAIL: z
+    .enum(['true', 'false'], { message: 'must be true or false' })
+    .default('false')
+    .transform((value) => value === 'true'),
 });

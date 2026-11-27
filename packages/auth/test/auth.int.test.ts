@@ -217,7 +217,7 @@ describe('open sign-up (Phase 6)', () => {
     const before = verifications.length;
     await expect(
       auth.signUp({ name: 'Second', email, password: 'another-password-123', headers: browser() }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('created'); // the same answer as a new address
     expect(verifications.length).toBe(before); // no second account, no second link
     expect(existingNotices.map((u) => u.email)).toContain(email);
     const { rows } = await pool.query(

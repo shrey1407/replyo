@@ -180,6 +180,8 @@ services:
       SMTP_URL: smtp://mailpit:1025
       # Every email lands in Mailpit here: the "check your email" pages link to it.
       DEV_MAILBOX_URL: http://localhost:8025
+      # Sign-up without a confirmation email unless .env asks for one (D-116).
+      CONFIRM_SIGN_UP_EMAIL: ${CONFIRM_SIGN_UP_EMAIL:-false}
       # The dashboard's nginx sits in front of /api (D-072): rate limits use the address before it.
       TRUSTED_PROXY_HOPS: '1'
       # The web chat (/v1, /c/) is reached two ways: directly on port 3000 (the bubble, the link

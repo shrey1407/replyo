@@ -160,14 +160,36 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
         const input = readBody(req, SignUp);
         // Several sign-ups from one address this hour: show you're a person first (D-106).
         if (await limiter.signUpNeedsCheck(ipOf(req))) await passBotCheck(input.botCheck);
-        await auth.signUp({
+        const outcome = await auth.signUp({
           name: input.name,
           email: input.email,
           password: input.password,
           headers: webHeaders(req),
         });
-        // The same answer for a new address and a taken one: no account discovery.
-        res.status(202).json({ ok: true });
+        if (ctx.config.CONFIRM_SIGN_UP_EMAIL) {
+          // The same answer for a new address and a taken one: no account discovery.
+          res.status(202).json({ ok: true });
+          return;
+        }
+        // No email confirmation (D-116): the new person is signed in at once, straight into
+        // starting their account. A taken address is said plainly: the trade-off for no email.
+        if (outcome === 'taken') {
+          throw new HttpError(
+            409,
+            'email_taken',
+            'This email already has a Replyo account. Sign in instead, or reset your password.',
+          );
+        }
+        const result = await auth.signIn({
+          email: input.email,
+          password: input.password,
+          headers: webHeaders(req),
+        });
+        if (!result || 'secondStep' in result) {
+          throw new HttpError(500, 'sign_in_failed', 'Your account is ready: please sign in.');
+        }
+        for (const cookie of result.setCookies) res.append('set-cookie', cookie);
+        res.status(201).json(await me(result.user, result.session));
       },
     },
     {
@@ -255,13 +277,17 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
       },
     },
     {
-      // Where this machine's emails go when Replyo runs on a laptop (Mailpit), so the "check
-      // your email" pages can say so. Null everywhere else: production refuses the setting.
+      // What the sign-in pages need to know before anyone signs in: whether sign-up confirms
+      // the address by email (D-116), and where this machine's emails go when Replyo runs on a
+      // laptop (Mailpit; null everywhere else — production refuses that setting).
       method: 'get',
-      path: '/api/session/mailbox',
+      path: '/api/session/options',
       access: 'public',
       handler(_req, res) {
-        res.json({ url: ctx.config.DEV_MAILBOX_URL ?? null });
+        res.json({
+          confirmEmail: ctx.config.CONFIRM_SIGN_UP_EMAIL,
+          mailbox: ctx.config.DEV_MAILBOX_URL ?? null,
+        });
         return Promise.resolve();
       },
     },

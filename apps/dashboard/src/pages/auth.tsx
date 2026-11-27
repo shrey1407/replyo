@@ -17,7 +17,14 @@ import { initials } from '../format';
 import { useMe, useResetSession } from '../session';
 import type { Me, Role } from '../types';
 import { Badge, ErrorNotice, Field, Loading } from '../ui';
-import { AuthCard, BackToSignIn, BotCheck, LocalMailbox, StartAccount } from './sign-up';
+import {
+  AuthCard,
+  BackToSignIn,
+  BotCheck,
+  LocalMailbox,
+  StartAccount,
+  useSignInOptions,
+} from './sign-up';
 import '../styles/auth.css';
 
 /** Reads a secret from the link's fragment (#token=…): never sent to any server or Referer. */
@@ -29,6 +36,7 @@ export function SignIn() {
   const { data: me } = useMe();
   const reset = useResetSession();
   const navigate = useNavigate();
+  const confirmEmail = useSignInOptions().data?.confirmEmail ?? false;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [secondStep, setSecondStep] = useState(false);
@@ -87,8 +95,10 @@ export function SignIn() {
             New to Replyo? <Link to="/sign-up">Create an account</Link>
           </p>
           <p className="auth-fine">
-            Joining your team's account? Ask its owner to invite you. Just signed up? Confirm your
-            email first: we've sent you a link.
+            Joining your team's account? Ask its owner to invite you.
+            {confirmEmail
+              ? ' Just signed up? Confirm your email first: we’ve sent you a link.'
+              : ''}
           </p>
         </>
       }
