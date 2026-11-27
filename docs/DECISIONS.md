@@ -114,6 +114,8 @@
 | [D-111](#d-111--three-plans-limit-what-is-added-and-the-ai-a-lapsed-account-keeps-everything) | Three plans limit what is added and the AI; a lapsed account keeps everything | 6 |
 | [D-112](#d-112--insights-count-conversation-days-rolled-up-nightly-with-a-live-today) | Insights count conversation-days, rolled up nightly with a live today | 6 |
 | [D-113](#d-113--costs-take-metas-word-per-message-and-never-guess-a-price) | Costs take Meta's word per message, and never guess a price | 6 |
+| [D-114](#d-114--the-dashboards-look-a-small-design-system-in-plain-css) | The dashboard's look: a small design system in plain CSS | Review |
+| [D-115](#d-115--a-structured-review-each-finding-proven-each-fix-tested) | A structured review: each finding proven, each fix tested | Review |
 
 ---
 
@@ -476,7 +478,9 @@
   the application can't export."
 
 ### D-025 · AWS: ECS Fargate + RDS + ElastiCache + S3 in Mumbai, with Terraform
-**Phase 7 · Accepted** · *Moved from Phase 6 by D-053.*
+**Phase 7 · Deferred (not planned)** · *Moved from Phase 6 by D-053. On 25 Nov 2026 the owner
+decided not to deploy to AWS: this stays as the design for running at scale; a later demo may use
+Railway or Vercel.*
 
 - **Options:** one EC2 machine with Docker Compose (cheapest; single point of failure; manual
   patching); ECS Fargate (no servers to patch, rolling deploys, autoscaling); EKS / Kubernetes
@@ -2358,3 +2362,41 @@ D-030.*
 - **Say it like this:** "Vendor pricing is data with an effective date, entered from the
   vendor's rate card; per-message billing classification comes from the vendor's own webhook,
   and anything we can't price is surfaced, not estimated."
+
+### D-114 · The dashboard's look: a small design system in plain CSS
+**Review · Accepted** · *27 Nov 2026, after Phase 6.*
+
+- **Problem:** The dashboard worked but looked unfinished: ten links in one top bar that broke on
+  phones, native form controls, plain-text empty states, no charts, one weight of button for every
+  action, and colours hard-coded across pages.
+- **Options:** (a) move to Tailwind and a component kit (shadcn/Radix) — popular, but every page's
+  markup rewritten and several new dependencies; (b) keep plain CSS and give it a real design system:
+  tokens, a dark theme, shared building blocks, icons.
+- **Decision:** (b). Colour, type, spacing, radius and shadow tokens on `:root`, redefined for dark
+  mode; a sidebar that becomes a drawer under 960 px; shared `PageHeader`, `EmptyState`, `Badge`,
+  `Chip`, `ChannelIcon`, `ConfirmDialog` and a single-series `ColumnChart` (hover and keyboard
+  tooltips, a table view); icons from lucide; page-specific styles in one file per area. Text pairs
+  meet 4.5:1 and control borders 3:1 in both themes.
+- **Why:** the whole look changes without rewriting behaviour, the bundle stays small, and the
+  browser tests — which select by role, label and text — keep passing unchanged.
+- **Trade-off:** no ready-made component library: dialogs, menus and charts are ours to maintain.
+- **Say it like this:** "A token-based design system in plain CSS with a dark theme, accessible
+  building blocks and a responsive shell — a redesign that didn't touch a single test selector."
+
+### D-115 · A structured review: each finding proven, each fix tested
+**Review · Accepted** · *27 Nov 2026, after Phase 6 (docs/REVIEW.md).*
+
+- **Problem:** Six phases of features had been built quickly. Bugs that only show under load,
+  hostile input or bad timing — crashes from one request, quadratic regexes, races between people,
+  money that keeps moving after an account is gone — don't show up in happy-path tests.
+- **Options:** (a) fix things as they're noticed; (b) a review by area, where every finding needs a
+  concrete failure and every fix a test, with the leftovers written down.
+- **Decision:** (b). Six read-only reviewers (security, data, pipeline, API, frontend, build), then
+  fixers per area on separate files who verified each finding against the code before changing it.
+  About 110 findings; the serious ones and most of the rest fixed with tests; the remainder listed in
+  REVIEW.md as known, not forgotten.
+- **Why:** a finding you can make fail is a bug, not an opinion; a fix with a test stays fixed.
+- **Trade-off:** time spent hardening instead of new features; some low-severity items deferred.
+- **Say it like this:** "I ran an adversarial review by area — denial-of-service, races, money,
+  tenant isolation, accessibility — and fixed what we could prove, each with a regression test."
+

@@ -7,7 +7,7 @@
 **Contents:** 1 Components · 2 Life of a message · 3 Queues · 4 Reliability · 5 Conversation
 lifecycle · 6 AI turn · 7 Knowledge and search · 8 Multi-tenancy · 9 Data model · 10 Real-time ·
 11 API and dashboard · 12 Cost tracking · 13 Analytics definitions · 14 Configuration ·
-15 AWS deployment · 16 Observability · 17 Local development · 18 Channels (WhatsApp and Telegram)
+15 Deployment · 16 Observability · 17 Local development · 18 Channels (WhatsApp and Telegram)
 
 ---
 
@@ -20,12 +20,12 @@ lifecycle · 6 AI turn · 7 Knowledge and search · 8 Multi-tenancy · 9 Data mo
 | **dashboard** | Static files on a CDN (React) | The bot builder, conversations, the team inbox, analytics, settings. |
 | **web-chat** | Static files on a CDN | The script-tag bubble (a loader + an iframe page) and the shareable link pages, built from the React kit (§18.10, D-047). |
 | **Developer kit** | npm packages `@replyo/client` and `@replyo/react` | A bot's chat inside a developer's own app: components, themes and a headless hook (§18.10, D-052). |
-| **PostgreSQL + pgvector** | Amazon RDS | Source of truth: every account's bots, content, conversations and embeddings. |
-| **Redis** | Amazon ElastiCache | Job queues, rate-limit counters, WebSocket fan-out, short caches. Disposable (D-004). |
-| **S3** | Amazon S3 | Uploaded files (PDF, CSV) and customer media. |
+| **PostgreSQL + pgvector** | PostgreSQL 17 (a container locally) | Source of truth: every account's bots, content, conversations and embeddings. |
+| **Redis** | Redis 7 (a container locally) | Job queues, rate-limit counters, WebSocket fan-out, short caches. Disposable (D-004). |
+| **Files** | PostgreSQL, for now (D-054) | Uploaded files (PDF, Word, CSV…). Customers' photos and files aren't kept: the dashboard fetches them from the channel when asked (D-105). |
 | **Channel adapters** | Code inside api and worker (`packages/channels`) | Translate each channel — WhatsApp, Telegram, the web — to and from Replyo's own events (§18, D-031). |
 | **mock-channels** | Dev and tests only | Fake WhatsApp Cloud API + fake Telegram Bot API + a fake store API, each with a control API that plays the customer. |
-| External | — | Meta Cloud API, Telegram Bot API, LLM provider, Shopify, businesses' own order APIs (D-048), Amazon SES (email), Sentry, Razorpay. |
+| External | — | Meta Cloud API, Telegram Bot API, LLM provider, Shopify, businesses' own order APIs (D-048), an SMTP server (email), Sentry, Razorpay. |
 
 api and worker are built from the same codebase but run and scale separately (D-002).
 
@@ -599,7 +599,7 @@ business's API can't show one customer another customer's order.
 ```mermaid
 flowchart LR
     U["Owner adds a source"] --> V["Validate type, size, address"]
-    V --> O[("Original kept: Postgres now, S3 in Phase 7")]
+    V --> O[("Original kept in Postgres (D-054)")]
     O --> J["ingest job, one per revision"]
     J --> T["Extract text with its headings"]
     T --> UC{"Same as last time?"}
@@ -931,14 +931,14 @@ Rollups run hourly for "today" and nightly for finished days into `analytics_dai
 ## 14. Configuration
 
 All settings come from environment variables, validated at startup — the process exits with a
-clear message if any is missing or invalid. `.env.example` lists them all; in production, real
-secrets live in AWS Secrets Manager.
+clear message if any is missing or invalid. `.env.example` lists them all; a deployment would
+keep the real secrets in its host's secret store, never in a file (§15).
 
 | Variable | Example / default | Notes |
 |---|---|---|
 | `NODE_ENV` | `development` | |
-| `APP_ENV` | `local` | `local` / `test` / `staging` / `production`. Staging and production require `NODE_ENV=production` and switch on the production rules: TLS for every database and Redis URL, https, no polling, no dev tokens |
-| `APP_BASE_URL` | `http://localhost:3000` | |
+| `APP_ENV` | `local` | `local` / `test` / `staging` / `production`. Staging and production require `NODE_ENV=production` and switch on the production rules: TLS for every database and Redis URL, https everywhere, no polling, no public dev keys or secrets, and the settings marked "production must set it" below |
+| `APP_BASE_URL` | `http://localhost:3000` | The api's public address: webhooks point here. The worker reads it too, so the Telegram drift check compares whole webhook URLs |
 | `DASHBOARD_ORIGINS` | `http://localhost:5173` | CORS and WebSocket origin allowlist |
 | `DATABASE_URL` | `postgres://replyo_app:…@postgres:5432/replyo` | App role (RLS applies) |
 | `DATABASE_OPS_URL` | `postgres://replyo_ops:…` | Maintenance jobs only |
@@ -946,89 +946,59 @@ secrets live in AWS Secrets Manager.
 | `DATABASE_ADMIN_URL` | `postgres://postgres:…` | Bootstrap only: roles, database, extensions (D-041) |
 | `DATABASE_POOL_MAX` | `10` | Connections per process |
 | `REDIS_URL` | `redis://redis:6379` | |
-| `META_APP_SECRET` | *(secret)* | Verifies webhook signatures |
-| `META_VERIFY_TOKEN` | *(secret)* | Webhook setup handshake |
 | `META_GRAPH_API_VERSION` | `v27.0` (released 4 Nov 2026) | Upgraded deliberately |
-| `META_GRAPH_BASE_URL` | `https://graph.facebook.com` | docker compose points it at mock-channels' fake (`/graph`); https in production |
-| `DEV_WA_PHONE_NUMBER_ID`, `DEV_WA_ACCESS_TOKEN` | | Only for the WhatsApp live check (D-034) |
-| `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | docker compose points it at mock-channels unless `.env` says otherwise; CI uses the fake too |
+| `META_GRAPH_BASE_URL` | `https://graph.facebook.com` | docker compose points it at mock-channels' fake (`/graph`); https in production. Each business's WhatsApp app secret and token are stored encrypted with its channel (D-029), not set here |
+| `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | docker compose points it at mock-channels unless `.env` says otherwise; CI uses the fake too. https in production: every Bot API address carries the bot's token |
 | `TELEGRAM_TRANSPORT` | `polling` locally, `webhook` elsewhere | Polling is refused when `NODE_ENV=production` (§18.4) |
 | `DEV_TELEGRAM_BOT_TOKENS` | *(secret)* | Dev seed only: your dev bots, comma-separated (first → Demo Store, second → Demo Clinic, third → Demo Academy). Needs `TELEGRAM_API_BASE_URL=https://api.telegram.org`. Only the one-off migrate container sees them; refused in production |
 | `PRIVACY_POLICY_URL` | `http://localhost:5173/privacy` | Linked from the first-contact notice and `/privacy` (D-037); https in production |
 | `LLM_PROVIDER` | `mock` locally | `openai` (any OpenAI-compatible API, DeepSeek included) or `mock` (free, no key; refused in production) |
 | `LLM_API_KEY` | *(secret)* | Required for `openai`. Set it with `bash scripts/set-llm-key.sh` (hidden input) |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | https in production |
-| `LLM_MODEL_ANSWER` | `gpt-5-mini` | Chosen 24 Nov 2026 on price and quality; `LLM_MODEL_UNDERSTAND` arrives with the understand step (Phase 2) |
+| `LLM_MODEL_ANSWER`, `LLM_MODEL_UNDERSTAND` | `gpt-5-mini`, `gpt-5-nano` | Chosen 24 Nov 2026 on price and quality; the small one rewrites each question for search (D-012) |
 | `LLM_REASONING_EFFORT` | `minimal` | Reasoning models only (newer GPT-5.x use `none`); empty for models that don't reason |
 | `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS` | `2000`, `20000` | The token limit includes hidden reasoning tokens |
-| `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `text-embedding-3-small`, `1536` | |
-| `ENCRYPTION_KEYS` / `KMS_KEY_ID` | *(secret)* | Master keys for tenant tokens (D-044): `<version>:<base64 of 32 bytes>`, comma-separated while rotating; AWS KMS in production (Phase 7). The public dev key is refused in production |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | Must give 1,536 numbers, the size of the vector column (`EMBEDDING_DIMENSIONS` in `packages/db`: a constant, not a setting) |
+| `ENCRYPTION_KEYS` | *(secret)* | Master keys for tenant tokens (D-044): `<version>:<base64 of 32 bytes>`, comma-separated while rotating. The public dev key is refused in production, with or without its padding |
 | `IDENTITY_HASH_PEPPER` | *(secret)* | Keyed hashes of customer identities (Telegram user IDs, phone numbers) in opt-out and erasure records; 32+ characters. The public dev value is refused in production |
-| `AUTH_SECRET` | *(secret)* | Session signing |
-| `S3_BUCKET`, `S3_ENDPOINT` | `replyo-dev`, MinIO URL locally | |
-| `SMTP_URL` / SES settings, `EMAIL_FROM` | Mailpit locally | |
+| `AUTH_SECRET` | *(secret)* | Session signing (§19) |
+| `SMTP_URL`, `EMAIL_FROM` | Mailpit locally | The worker's owner alerts; without `SMTP_URL` it sends none. Wherever email goes out, production refuses a sender on `.local`, `.test` or `example.com` (the dev defaults), so it must be set. The dashboard's own emails: §19 |
+| `SHOPIFY_API_BASE_URL` | unset | Only to send order lookups to the fake Shopify in mock-channels; refused in production |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | unset; docker compose: the fake's | Billing, in Razorpay's test mode only (D-110): a live `rzp_live_` key is refused everywhere. All three or none; `bash scripts/set-razorpay-keys.sh` writes them. The api bills; the worker cancels what is left of a deleted account's subscription (D-108) |
+| `RAZORPAY_API_BASE_URL` | `https://api.razorpay.com` | Or the fake in mock-channels; https in production |
 | `SENTRY_DSN` | empty locally | |
 | `AI_REPLY_DEBOUNCE_MS` | `2500` | Per-business override in settings |
 | `LOG_LEVEL` | `info` | |
 | `WORKER_HEALTH_PORT`, `MOCK_CHANNELS_PORT` | `3001`, `4010` | The worker's health endpoint listens on localhost only |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare's public test keys | The bot check that switches on under attack (D-065). The test keys always pass; production refuses them |
-| `TRUST_PROXY_HOPS` | `0` | Proxies in front of the api (load balancer, CDN): the visitor's IP is that many hops back in `X-Forwarded-For`. Used by the chat API's limits |
+| `TRUST_PROXY_HOPS` | `0`; production must set it | Proxies in front of the api (load balancer, CDN): the visitor's IP is that many hops back in `X-Forwarded-For`. Used by the chat API's limits. Production has no default, 0 included: counting none behind a load balancer would put every visitor in one rate-limit bucket |
 
-## 15. Deployment on AWS (Phase 7)
+## 15. Deployment (not planned now)
 
-```mermaid
-flowchart TB
-    U["Owners and agents"] --> CF["CloudFront + S3 - dashboard, bubble, link pages"]
-    U --> WAF
-    MW["Meta and Telegram webhooks"] --> WAF["AWS WAF"]
-    WAF --> ALB["Load balancer - HTTPS"]
-    subgraph VPC["VPC in ap-south-1 Mumbai"]
-        subgraph PRIV["Private subnets"]
-            API["ECS Fargate: api x2"]
-            WRK["ECS Fargate: worker x2"]
-            RDS[("RDS PostgreSQL, Multi-AZ")]
-            EC[("ElastiCache Redis")]
-        end
-        NAT["NAT gateway"]
-    end
-    ALB --> API
-    API --> RDS
-    API --> EC
-    WRK --> RDS
-    WRK --> EC
-    WRK --> NAT
-    NAT --> EXT["Meta API, Telegram API, LLM API, Shopify"]
-    API --> S3[("S3 - KMS encrypted")]
-    WRK --> S3
-    SM["Secrets Manager + KMS"] -.-> API
-    SM -.-> WRK
-```
+Replyo isn't deployed anywhere: it runs on a laptop with `docker compose up` (§17). The
+production setup once planned for Phase 7, on AWS, has been set aside, and Phase 7 isn't
+planned for now. If Replyo is deployed later, it will more likely be on a simpler host
+(Railway or Vercel, say).
 
-- Everything in `ap-south-1` (Mumbai): stored data stays in India.
-- api and worker run in private subnets; only the load balancer is public. Outbound calls
-  (Meta, Telegram, LLM, Shopify) leave through the NAT gateway.
-- WAF: managed rules + rate rules, plus an IP-set rule for Telegram's published webhook ranges
-  (`149.154.160.0/20`, `91.108.4.0/22`) on `/webhooks/telegram/*`, in count (alert-only) mode,
-  because Telegram says the ranges can change (D-033).
-- RDS: encrypted, TLS enforced, automated backups + point-in-time recovery (14 days), deletion
-  protection, Multi-AZ in production.
-- ElastiCache: TLS + AUTH, `noeviction`, a replica in production.
-- S3: Block Public Access, KMS encryption, lifecycle rules matching retention; the media bucket
-  is not versioned, so erasure really erases.
-- Autoscaling: api on CPU and requests; worker on queue depth.
-- Containers: one bundled file per service on a distroless, non-root image — no shell, no
-  package manager, no `node_modules` (D-040); read-only filesystem.
+Whatever the host, the code already insists on a few things (the production rules in
+`packages/config`, SECURITY.md §5), so a deployment has to bring them:
 
-**Pipeline (GitHub Actions):**
+- `NODE_ENV=production` and `APP_ENV=staging` or `production`.
+- TLS to PostgreSQL (`sslmode=verify-full`) and Redis (`rediss://`), and https for every
+  public address and every outside API.
+- Real secrets from the host's secret store: the public development values of
+  `ENCRYPTION_KEYS`, `IDENTITY_HASH_PEPPER`, `AUTH_SECRET` and the Turnstile keys are refused.
+- `TRUST_PROXY_HOPS` and `TRUSTED_PROXY_HOPS` set to the number of proxies in front, and an
+  `EMAIL_FROM` on a domain you own.
+- Telegram by webhook (polling is refused), the api and the worker as separate processes
+  (D-002), and migrations as a one-off step before new code starts. Migrations stay backward
+  compatible (expand → deploy → contract), so old and new code can run side by side.
 
-1. Every pull request: install → lint → typecheck → unit tests → integration tests (Postgres +
-   Redis service containers) → build → gitleaks → dependency review. CodeQL weekly.
-2. Merge to `main`: build images (tag = git SHA) → Trivy scan → push to ECR → run migrations as a
-   one-off task → rolling deploy to staging (the ECS circuit breaker rolls back failures) → smoke test.
-3. Production: the same image, after a manual approval.
-4. AWS access through GitHub OIDC — no AWS keys stored in GitHub. Actions pinned to commit SHAs.
-5. Migrations are backward compatible (expand → deploy → contract), so old and new code can
-   run side by side during a deploy.
+The images suit any container host: one bundled file per service on a distroless, non-root
+image — no shell, no package manager, no `node_modules` (D-040). CI (`.github/workflows/ci.yml`)
+checks every pull request — format, lint, types, unit and integration tests, both Playwright
+suites, the build, a secret scan, a dependency audit and the Docker images — and the developer
+kit is published to npm from a tag (`release.yml`). There's no deploy pipeline.
 
 ## 16. Observability
 
@@ -1049,14 +1019,14 @@ flowchart TB
   < 20% · Redis memory > 70% · a tenant over budget · Telegram webhook auth failures > 20 in
   5 min · a Telegram drift check finds a foreign webhook URL (immediate).
 - **Tools:** Sentry (errors and performance, release-tagged, personal data scrubbed),
-  CloudWatch, an admin-only queue dashboard (Bull Board).
+  the host's own logs and metrics, an admin-only queue dashboard (Bull Board).
 
 ## 17. Local development
 
 `docker compose up` starts everything with safe defaults — fake WhatsApp, fake Telegram and fake
 AI — so it works with zero keys, and `pnpm demo` plays a customer against it. **To chat for
 real from your phone:** put `DEV_TELEGRAM_BOT_TOKENS` and `TELEGRAM_API_BASE_URL=https://api.telegram.org`
-in `.env` (plus `LLM_API_KEY` once the AI arrives) and run `docker compose up -d --wait` again:
+in `.env` (plus `LLM_API_KEY` for real AI replies) and run `docker compose up -d --wait` again:
 the seed connects your bot to the first demo business. The worker long-polls Telegram (§18.4),
 so no public URL or tunnel is needed. Step by step: the README's "Talk to your bot on real
 Telegram".
@@ -1066,20 +1036,23 @@ Telegram".
 | `postgres` | PostgreSQL 17 + pgvector | 55432 (not 5432, so it runs next to a local PostgreSQL) |
 | `redis` | Redis 7 (`noeviction`) | 56379 |
 | `mailpit` | Catches all emails | 8025 |
-| `mock-channels` | Fake WhatsApp API + fake Telegram Bot API, with a control API that plays the customer | 4010 |
+| `mock-channels` | Fake WhatsApp, Telegram, Shopify and Razorpay, with control APIs that play the customer | 4010 |
 | `migrate` | Bootstrap (roles, database, extensions), migrations and the demo seed, then exits (D-041) | — |
-| `api` | Webhooks, REST, WebSocket | 3000 |
+| `api` | Webhooks, the chat API, the dashboard's API, WebSocket | 3000 |
 | `worker` | Background jobs | — |
-| `dashboard` | React dev server | 5173 |
-| `tunnel` (profile) | cloudflared HTTPS tunnel — only to test real webhooks on your laptop (Telegram webhook mode, or Meta's test number for the WhatsApp live check) | — |
+| `dashboard` | The built dashboard on nginx, which passes `/api`, `/v1` and the WebSocket to the api (D-072) | 5173 |
 
-- Every port is bound to 127.0.0.1. Local S3 joins in Phase 2, with file uploads: MinIO's
-  community Docker images are no longer published (checked 24 Nov 2026), so the choice is made
-  then.
-- Telegram webhook mode on your laptop: `docker compose --profile tunnel up`, put the token in
-  `.env` as `TELEGRAM_BOT_TOKEN` (never on the command line, where shell history keeps it), then
-  `pnpm --filter @replyo/migrate run cli connect-telegram --bot <handle> --transport webhook`
-  (Telegram only calls HTTPS URLs on ports 443, 80, 88 or 8443; the tunnel provides one).
+- Every port is bound to 127.0.0.1. Uploaded files stay in PostgreSQL (D-054), so there's no
+  local S3.
+- `pnpm dev` runs the apps on your machine with hot reload, against `docker compose up -d
+  postgres redis mailpit mock-channels` (the README's "Developing with hot reload").
+- Telegram's webhook mode needs a public HTTPS address (Telegram only calls ports 443, 80, 88
+  or 8443), which a laptop doesn't have, and the compose file has no tunnel: locally the worker
+  polls (§18.4). To try webhooks anyway, bring your own HTTPS tunnel to the api and make it
+  `APP_BASE_URL` (in `.env`, and the worker's in docker-compose.yml, so the drift check
+  agrees), put the token in `.env` as `TELEGRAM_BOT_TOKEN` (never on the command line, where
+  shell history keeps it), then run
+  `pnpm --filter @replyo/migrate run cli connect-telegram --bot <handle> --transport webhook`.
 - The fake Telegram's control API (`/_control/telegram/<bot id>/…`) plays the customer,
   shows what the bot sent and injects failures (flood control, outages). `pnpm demo` and all
   automated tests use it, because CI can't use real Telegram. The fake WhatsApp's control API
@@ -1510,16 +1483,18 @@ with `signIdentityToken()` from `@replyo/client/server`. Its global CSS is an ag
 which the kit's styles survive.
 
 **Checks** (D-069): `pnpm test:e2e` runs Playwright against `test/e2e-stack.ts` (a fresh
-database, the api, the worker with the mock AI, two plain pages and the shop, in one process):
-the shop (anonymous, a logged-in customer on two devices, the CSS reset, the inline panel), the
-bubble on an allowed and a copycat page, and the link page on a computer and a phone. Phase 5's
-skills too: the worker runs with its tools, the stack imports the shop's orders for its pretend
-customers (`DEMO_ORDERS_CSV`), and a lead-capture bot's owner emails go to a mailbox the tests
-read (instead of Mailpit), sent by the housekeeping job every second. The checks: a logged-in
-customer's "where is my order?" gets their orders' status, an anonymous visitor is asked to log
-in, and a lead on a link page is saved (read back from the database) and emailed. `pnpm size`
-enforces the bundle budgets; `pnpm run publish:kit --dry-run` packs and dry-runs the npm publish;
-`.github/workflows/release.yml` publishes on a `kit-v*` tag with trusted publishing.
+database, `<test database>_e2e_web`, the api, the worker with the mock AI, two plain pages and
+the shop, in one process): the shop (anonymous, a logged-in customer on two devices, the CSS
+reset, the inline panel), the bubble on an allowed and a copycat page, and the link page on a
+computer and a phone. Phase 5's skills too: the worker runs with its tools, the stack imports
+the shop's orders for its pretend customers (`DEMO_ORDERS_CSV`), and a lead-capture bot's owner
+emails go to a mailbox the tests read (instead of Mailpit), sent by the housekeeping job every
+second. The checks: a logged-in customer's "where is my order?" gets their orders' status, an
+anonymous visitor is asked to log in, and a lead on a link page is saved (read back from the
+database) and emailed. `pnpm size` enforces the bundle budgets; `pnpm run publish:kit --dry-run`
+packs and dry-runs the npm publish; `.github/workflows/release.yml` publishes on a `kit-v*` tag
+with trusted publishing, from a job that only publishes what an earlier job tested, built and
+packed.
 
 **Wiring:** `apps/api/src/chat/index.ts` (`webChat()`) builds everything above; the api's entry
 point only mounts its routers (`/v1`, and the link pages under `/c`) and ends open event streams
@@ -1682,9 +1657,9 @@ and the Telegram bot's description.
 |---|---|---|
 | `DASHBOARD_URL` | `http://localhost:5173` | Links in emails; its origin is always allowed |
 | `AUTH_SECRET` | *(secret)* | Signs session cookies and CSRF tokens; 32+ characters; the public dev value is refused in production |
-| `SMTP_URL`, `EMAIL_FROM` | `smtp://mailpit:1025` | Invitations and password resets; Mailpit locally |
+| `SMTP_URL`, `EMAIL_FROM` | `smtp://mailpit:1025` | Invitations and password resets; Mailpit locally. Production refuses a sender on `.local`, `.test` or `example.com` (the dev default), so `EMAIL_FROM` must be set |
 | `DASHBOARD_REDIS_PREFIX` | `replyo` | Rate-limit keys and Socket.IO channels |
-| `TRUSTED_PROXY_HOPS` | `1` in Docker | Proxies in front of the api; the client's address for rate limits is the `X-Forwarded-For` entry just before theirs. Only sound when the api can't be reached around them (in Docker its own port is on 127.0.0.1 only; in production, only the load balancer reaches it) |
+| `TRUSTED_PROXY_HOPS` | `1` in Docker | Proxies in front of the api; the client's address for rate limits is the `X-Forwarded-For` entry just before theirs. Only sound when the api can't be reached around them (in Docker its own port is on 127.0.0.1 only; in production, only the load balancer reaches it). Production must set it, 0 included: there's no default |
 
 The api also reads `IDENTITY_HASH_PEPPER`, `PRIVACY_POLICY_URL` and the Telegram and Meta
 settings now, to connect bots and record erasures. The `migrate` container gets `SMTP_URL` and
@@ -1692,5 +1667,5 @@ settings now, to connect bots and record erasures. The `migrate` container gets 
 
 **Trying it on track C's own ports.** `pnpm --filter @replyo/dashboard stack` runs the dashboard
 (3200), api (3201), fake Telegram and WhatsApp (3202) and worker (3203) against the
-`<test database>_e2e` database and Redis database 12; `pnpm --filter @replyo/dashboard e2e` runs
-Playwright against it.
+`<test database>_e2e_dash` database and Redis database 12, with Mailpit for its emails;
+`pnpm --filter @replyo/dashboard e2e` runs Playwright against it (and so does CI).

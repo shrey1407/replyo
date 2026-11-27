@@ -6,14 +6,15 @@ Telegram, WhatsApp, or inside your own app with a ready-made React kit.
 
 Replyo is open source under the [MIT license](LICENSE) ([D-046](docs/DECISIONS.md)).
 
-> Status: **Phases 3 and 4, and Phase 5's engine, built and merged** (25 Nov 2026,
-> [docs/TRACKS.md](docs/TRACKS.md)). Bots answer from their own content on Telegram, WhatsApp
-> and the web: a public chat API, the `@replyo/client` and `@replyo/react` developer kit, a
-> one-line script-tag bubble and a shareable link page per bot. The builder dashboard signs
-> people in by invitation and builds, connects and watches bots. The AI can use tools: orders,
-> products, opening hours, tickets, handoffs and leads. Next: the parts that join them — the
-> dashboard's test chat and web publish options, the team inbox and the leads list. The plan,
-> architecture, security model and design decisions live in [docs/](docs/PLAN.md).
+> Status: **Phases 0 to 6 built** (25 Nov 2026). Bots answer from their own content on
+> Telegram, WhatsApp and the web: a public chat API, the `@replyo/client` and `@replyo/react`
+> developer kit, a one-line script-tag bubble and a shareable link page per bot. The AI can use
+> tools: orders, products, opening hours, tickets, handoffs and leads. The builder dashboard
+> has open sign-up and two-step sign-in, builds, tests, connects and publishes bots, and has the
+> team inbox, leads, insights and costs, plans and billing (Razorpay test mode only), and
+> account export and deletion. Replyo runs on your machine and isn't deployed anywhere: a
+> production deployment (Phase 7) isn't planned for now. The plan, architecture, security
+> model and design decisions live in [docs/](docs/PLAN.md).
 
 ## Quick start
 
@@ -26,14 +27,14 @@ docker compose up --build
 That's it: no keys and no `.env` file needed. It builds the images, creates the database
 roles, applies migrations, seeds three demo businesses and starts everything:
 
-| Service       | URL                          | What it is                                                |
-| ------------- | ---------------------------- | --------------------------------------------------------- |
-| api           | http://localhost:3000/readyz | Webhooks, REST API, WebSocket (grows from Phase 1)        |
-| dashboard     | http://localhost:5173        | React app (placeholder until Phase 4)                     |
-| mock-channels | http://localhost:4010        | Fake WhatsApp and Telegram APIs for development and tests |
-| mailpit       | http://localhost:8025        | Catches every email the app sends                         |
-| PostgreSQL    | 127.0.0.1:55432              | PostgreSQL 17 + pgvector                                  |
-| Redis         | 127.0.0.1:56379              | Queues and caches                                         |
+| Service       | URL                          | What it is                                                               |
+| ------------- | ---------------------------- | ------------------------------------------------------------------------ |
+| api           | http://localhost:3000/readyz | Webhooks, the chat API, the dashboard's API and WebSocket                |
+| dashboard     | http://localhost:5173        | The builder dashboard (React, served by nginx)                           |
+| mock-channels | http://localhost:4010        | Fake WhatsApp, Telegram, Shopify and Razorpay, for development and tests |
+| mailpit       | http://localhost:8025        | Catches every email the app sends                                        |
+| PostgreSQL    | 127.0.0.1:55432              | PostgreSQL 17 + pgvector                                                 |
+| Redis         | 127.0.0.1:56379              | Queues and caches                                                        |
 
 Every port is bound to 127.0.0.1, so nothing is reachable from your network. PostgreSQL and
 Redis use 55432 and 56379 rather than the standard ports, so Replyo runs next to a PostgreSQL
@@ -132,8 +133,8 @@ stops answering for the day once its conversations cost US$2 (`pnpm replyo bot:s
 Each bot learns from its own content: text, Q&A pairs, files (PDF, Word, CSV, text, Markdown)
 and websites, and answers from it, saying "I'm not sure" when the answer isn't there. The demo
 bots come with some content already (a clothing store's policies, a clinic's timings and
-fees), so you can ask them on Telegram straight away. Until the dashboard arrives, you manage
-content from the command line (D-055):
+fees), so you can ask them on Telegram straight away. Add content in the dashboard (see "Use
+the dashboard" below), or from the command line (D-055):
 
 ```bash
 pnpm replyo bots
@@ -161,6 +162,11 @@ pnpm replyo content:list demo-store
 - More commands: `content:text` (a text or Markdown file), `content:resync` (read again; free
   if nothing changed), `content:remove`, `bot:create`, `bot:set` (type, language, contact,
   instructions). The list is at the top of [scripts/replyo.mjs](scripts/replyo.mjs).
+- These `pnpm replyo` commands (content, bots, keys, `invite`, `accounts`, `tickets`,
+  `leads:export` and the rest) are for your own stack: they reach any account and leave no
+  record of who ran them, so they refuse unless `APP_ENV` is `local` or `test`. Anywhere else,
+  people use the dashboard, and Replyo's operators the logged `pnpm replyo admin:*` commands
+  (see "Operator commands" below).
 - With the mock AI, embeddings are made locally for free. With a real key, `text-embedding-3-small`
   costs about $0.02 per million tokens — a 50-page PDF is well under a cent.
 - After pulling new code, rebuild first: `docker compose build migrate`.
@@ -270,7 +276,8 @@ data"). Either way it's gone within a minute, and the audit log says so.
 
 **Without Docker: the dashboard's own stack.** This runs the dashboard (3200), api (3201), fake
 Telegram and WhatsApp (3202) and worker (3203) from source, against a separate test database
-and Redis database 12, with PostgreSQL and Redis from `docker compose up -d postgres redis`:
+and Redis database 12. It needs PostgreSQL, Redis and Mailpit, where its emails go:
+`docker compose up -d postgres redis mailpit`.
 
 ```bash
 pnpm --filter @replyo/dashboard stack
@@ -415,7 +422,8 @@ pnpm replyo hours:set demo-store --week "mon-fri 10:00-19:00; sat 10:00-14:00; s
 pnpm replyo hours demo-store
 ```
 
-Tickets the AI raised for customers (until the team inbox, after Phase 4):
+Tickets the AI raised for customers (the dashboard doesn't list them; the account's export has
+them):
 
 ```bash
 pnpm replyo tickets demo-store
@@ -507,7 +515,8 @@ http://localhost:3000/c/demo-academy, say you're interested in the free demo cla
 with a name and a 10-digit mobile number. `pnpm replyo leads demo-academy` shows the lead, and
 within a minute its email to owner@demoacademy.example is in Mailpit.
 
-The team inbox and the leads list on screen come with the dashboard, after Phase 4.
+On screen, the dashboard's Inbox has every chat handed to a person, and Leads lists the leads
+(see "Use the dashboard").
 
 ### Products
 
@@ -557,41 +566,49 @@ pnpm test
   plain pages, the link page on a phone. Build first:
   `pnpm --filter @replyo/web-chat build && pnpm build:kit && pnpm --filter @replyo/example-shop build`,
   and once: `pnpm exec playwright install chromium`.
+- `pnpm --filter @replyo/dashboard e2e` runs the dashboard's Playwright tests (see "Use the
+  dashboard"); they need Mailpit too: `docker compose up -d postgres redis mailpit`.
 - `pnpm size` checks the bundle-size budget (after the builds above).
 - `pnpm lint`, `pnpm typecheck` and `pnpm format:check` cover code quality.
 - `pnpm secrets:scan` scans the working tree for secrets with gitleaks.
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of this on every pull
-request, plus a full-history secret scan, a dependency audit and a Docker image build.
+request, both Playwright suites included (a failed one keeps its traces), plus a full-history
+secret scan, a dependency audit and a Docker image build.
 
 ## How it is organised
 
 ```text
 apps/
-  api/            Express: health, readiness, the webhooks and the chat API (/v1)
-  worker/         Background jobs: events, AI replies, sends, the reconciler; polls Telegram locally
-  migrate/        Database CLI: bootstrap | migrate | seed | status | all | connect-telegram | connect-whatsapp
-  mock-channels/  Fake WhatsApp Cloud API + fake Telegram Bot API, with a control API
-  dashboard/      React + Vite
+  api/            Express: health, readiness, the webhooks, the chat API (/v1) and the dashboard's API
+  worker/         Background jobs: events, AI replies, sends, reading content, housekeeping; polls Telegram locally
+  migrate/        Database CLI: bootstrap | migrate | seed | status | all, and the `pnpm replyo` commands
+  mock-channels/  Fake WhatsApp, Telegram, Shopify and Razorpay, and a sample store, each with a control API
+  dashboard/      The builder dashboard: React + Vite
   web-chat/       The script-tag bubble (loader + iframe page) and the link pages: the kit in Preact
 packages/
   config/         Environment variables, validated at startup
   observability/  Logger that masks secrets and personal data; Sentry with scrubbing
   db/             SQL migrations, Row-Level Security, withTenant(), schema
-  channels/       Channel adapters for Telegram and WhatsApp: parsing, formatting, API clients
-  llm/            The AI behind an interface: OpenAI (or any compatible API), a mock, costs
-  core/           The pipeline: record updates, process events, consent and STOP, send replies;
-                  the web chat's keys, identity tokens and sessions (core/src/web)
-  live/           Live events for web chats: Redis Streams of IDs, read by the api's SSE
-  client/         @replyo/client: the framework-free chat client (published to npm)
-  react/          @replyo/react: ReplyoProvider, ChatBubble, ChatPanel, useReplyoChat, themes
-examples/
-  shop/           A Next.js shop on the kit, with a pretend login
-e2e/              Playwright tests of the web chat (test/e2e-stack.ts starts what they need)
+  auth/           The dashboard's sign-in (Better Auth as a library): sessions, two-step sign-in
   crypto/         Envelope encryption for bot tokens; keyed hashes of customer identities
   queue/          BullMQ queues, job options and retry backoff
   shared/         IDs, graceful shutdown, health checks
-scripts/          Build script and the Telegram demo
+  channels/       Channel adapters for Telegram, WhatsApp and the web: parsing, formatting, API clients
+  llm/            The AI behind an interface: OpenAI (or any compatible API), a mock, costs
+  core/           The pipeline: record updates, process events, consent and STOP, send replies;
+                  the web chat, the dashboard's work, skills and tools, billing, privacy
+  live/           Live events for web chats: Redis Streams of IDs, read by the api's SSE
+  plugin-api/     The plugin interface: add tools to the AI without editing the core
+  client/         @replyo/client: the framework-free chat client (published to npm)
+  react/          @replyo/react: ReplyoProvider, ChatBubble, ChatPanel, useReplyoChat, themes
+plugins/          Plugins, with a sample that answers "do you deliver to 560001?"
+examples/
+  shop/           A Next.js shop on the kit, with a pretend login
+e2e/              Playwright tests of the web chat (test/e2e-stack.ts starts what they need)
+test/             Shared test helpers: harnesses, the fakes in-process, the web chat's Playwright stack
+eval/             The golden questions behind `pnpm eval`
+scripts/          The `pnpm replyo` commands, the demos, the kit's build and publish, set-*.sh for secrets
 docs/             Plan, architecture, security, edge cases, decisions
 ```
 
@@ -611,8 +628,9 @@ steps are yours:
    repository and the workflow file `release.yml`. In GitHub, add an environment named `npm`
    (Settings → Environments), with a required reviewer if you like.
 5. From then on, a release is: bump both `version` fields and the changelogs, commit, then push a
-   tag `kit-v<version>`. The workflow tests, builds, checks the size and publishes with
-   provenance — no npm token stored anywhere.
+   tag `kit-v<version>`. The workflow tests, builds, checks the size and packs in one job, then
+   publishes those packages with provenance in another, the only one that can — no npm token
+   stored anywhere.
 
 ## Security basics
 

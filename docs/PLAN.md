@@ -887,6 +887,11 @@ defining metrics precisely, percentiles vs averages, pre-aggregation.
 
 ### Phase 7 — Production on AWS
 
+> **Not planned (25 Nov 2026).** Replyo is a personal resume project: it runs locally with one
+> command, and a later demo may go to Railway (the always-on api and worker, Postgres with
+> pgvector, Redis) or Vercel (static parts only). This section is kept as the design for running
+> it at scale. After Phase 6 the codebase was reviewed and hardened instead (docs/REVIEW.md).
+
 **In simple words:** Move from the laptop to a real, monitored, backed-up, auto-deploying setup
 in Mumbai, prove it holds load, and open a live demo you can link from your resume.
 

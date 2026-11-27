@@ -84,7 +84,8 @@ code never mentions a migration number. Track databases are throwaway, so renumb
   56379); if they're down, start only those: `docker compose up -d postgres redis`.
 - **Running an app** (a dev server, Playwright): the main checkout's stack holds ports 3000,
   3001, 4010 and 5173. Use your own range — track A 3100–3199, track C 3200–3299, track B
-  3300–3399 — and your own database (`<your test database>_e2e`), never `replyo`. Mailpit is
+  3300–3399 — and your own databases (`<your test database>_e2e_web` for the web chat's
+  Playwright stack, `…_e2e_dash` for the dashboard's), never `replyo`. Mailpit is
   shared: SMTP on 1025, its web page on 8025.
 - **Don't** run `docker compose up` (the whole stack), `down` or `build` from a track: one
   stack runs at a time, on fixed ports. Full-stack checks happen after merging. Never prune
@@ -109,7 +110,7 @@ the parts that need two tracks:
 - deleting a person's data across every track's tables (contract 5).
 
 When a track is merged, drop its databases: `DROP DATABASE replyo_test_<folder>_<hash>` (and
-`…_upgrade`, `…_e2e`).
+`…_upgrade`, `…_e2e_web`, `…_e2e_dash`).
 
 ## How the merge went (25 Nov 2026)
 
@@ -137,10 +138,11 @@ What the merge found, and what changed:
 
 Left as they are, on purpose:
 
-- Two proxy settings: `TRUST_PROXY_HOPS` for the web chat (`/v1`, `/c/`, reached directly) and
-  `TRUSTED_PROXY_HOPS` for the dashboard's `/api` (behind the dashboard's nginx). Both are
-  right today because different proxies stand in front; they become one setting when everything
-  sits behind one load balancer (Phase 7).
+- Two proxy settings: `TRUST_PROXY_HOPS` for the web chat (`/v1`, `/c/`, reached directly;
+  only the builder's test chat comes through the dashboard's nginx) and `TRUSTED_PROXY_HOPS`
+  for the dashboard's `/api` (behind that nginx). Both are right today because different
+  proxies stand in front; they could become one setting if everything ever sits behind one load
+  balancer. Production must set both on purpose (27 Nov 2026).
 - Two SMTP senders: the dashboard's (invitations, password resets) and the worker's (owner
   alerts). Same `SMTP_URL` and `EMAIL_FROM`; they can share one later.
 
