@@ -11,6 +11,9 @@ const PRICES: Record<string, { input: number; cachedInput: number; output: numbe
   'gpt-5-nano': { input: 0.05, cachedInput: 0.005, output: 0.4 },
   'gpt-5.4-mini': { input: 0.75, cachedInput: 0.75, output: 4.5 },
   'gpt-5.4-nano': { input: 0.2, cachedInput: 0.2, output: 1.25 },
+  // Anthropic, through OpenRouter (checked 28 Nov 2026). Prompts over 100K tokens cost five times
+  // as much; Replyo's prompts stay far below that.
+  'claude-haiku-5.5': { input: 0.1, cachedInput: 0.01, output: 0.5 },
   // Embeddings: input only.
   'text-embedding-3-small': { input: 0.02, cachedInput: 0.02, output: 0 },
   'text-embedding-3-large': { input: 0.13, cachedInput: 0.13, output: 0 },
@@ -18,11 +21,11 @@ const PRICES: Record<string, { input: number; cachedInput: number; output: numbe
 
 /**
  * "gpt-5-mini-2025-08-07" → "gpt-5-mini": snapshots cost the same as their family. OpenRouter
- * names OpenAI's models "openai/gpt-5-mini" and passes OpenAI's prices through, so the prefix is
- * dropped too.
+ * names models after their maker ("openai/gpt-5-mini", "anthropic/claude-haiku-5.5") and passes
+ * the maker's prices through, so the prefix is dropped too.
  */
 function priceFor(model: string) {
-  const name = model.replace(/^(mock|openai)\//, '');
+  const name = model.replace(/^(mock|openai|anthropic)\//, '');
   if (PRICES[name]) return PRICES[name];
   const family = Object.keys(PRICES)
     .filter((key) => name.startsWith(`${key}-`))

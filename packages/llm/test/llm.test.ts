@@ -238,6 +238,7 @@ describe('costs', () => {
     expect(costMicroUsd('gpt-5-mini-2025-08-07', usage)).toBe(675);
     // OpenRouter's name for the same model, at the same price.
     expect(costMicroUsd('openai/gpt-5-mini', usage)).toBe(675);
+    expect(isPriced('anthropic/claude-haiku-5.5')).toBe(true);
     expect(costMicroUsd('some-unknown-model', usage)).toBeUndefined();
   });
 

@@ -110,7 +110,8 @@ For real answers, in your customer's language:
 
 1. Create an API key at platform.openai.com (set a monthly spend limit there first), or at
    openrouter.ai (give the key a credit limit). OpenRouter speaks the same API: an `sk-or-…` key
-   also points Replyo at OpenRouter, with OpenAI's models under its names (`openai/gpt-5-mini`).
+   also points Replyo at OpenRouter, with Claude Haiku 5.5 for answers (the cheapest choice
+   here) and OpenAI's `openai/text-embedding-3-small` for search.
 2. Save it to `.env`. The key is typed hidden, so it never shows on screen or in shell history:
 
    ```bash
