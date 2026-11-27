@@ -1,5 +1,11 @@
 import { randomToken, type Keyring } from '@replyo/crypto';
-import { botPrivacyUrl, isTestContact, resolveBotHandle, webChat } from '@replyo/core';
+import {
+  accountAnswers,
+  botPrivacyUrl,
+  isTestContact,
+  resolveBotHandle,
+  webChat,
+} from '@replyo/core';
 import { schema, withTenant, type Db } from '@replyo/db';
 import type { LiveReader, LiveSubscriber } from '@replyo/live';
 import type { Logger } from '@replyo/observability';
@@ -20,7 +26,10 @@ import {
 } from './limits.js';
 import type { TurnstileVerifier } from './turnstile.js';
 
-const { channels, contacts, conversations } = schema;
+const { bots, channels, contacts, conversations, tenants } = schema;
+
+/** What a paused or draft bot, or a suspended or closing account's, answers (EC-Q07, D-108). */
+const UNAVAILABLE = "This chat isn't available right now.";
 
 /**
  * The public chat API, v1 (ARCHITECTURE §18.10, D-052, D-060 – D-066).
@@ -204,7 +213,9 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
           "This site isn't on the bot's list of allowed websites.",
         );
       }
-      target = { tenantId: key.tenantId, botId: key.botId, apiKeyId: key.keyId };
+      // A key's bot reads as paused while its account is suspended or closing (D-108, EC-I110).
+      if (key.botStatus !== 'live') return fail(res, 403, 'bot_unavailable', UNAVAILABLE);
+      target = { tenantId: key.tenantId, botId: key.botId, apiKeyId: key.keyId, requireLive: true };
       handle = key.handle;
     } else if (body.data.bot) {
       // The shareable link page: Replyo's own origin, live bots only.
@@ -212,7 +223,8 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
         return fail(res, 401, 'unauthorized', 'Start a chat with a publishable key (pk_…).');
       }
       const bot = await resolveBotHandle(pool, body.data.bot);
-      if (!bot || bot.status !== 'live') return fail(res, 404, 'not_found', 'No such bot.');
+      if (!bot) return fail(res, 404, 'not_found', 'No such bot.');
+      if (bot.status !== 'live') return fail(res, 403, 'bot_unavailable', UNAVAILABLE);
       target = { tenantId: bot.tenantId, botId: bot.botId, requireLive: true };
       handle = body.data.bot;
     } else {
@@ -285,9 +297,10 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
       });
     } catch (err) {
       if (err instanceof webChat.WebChatError) {
-        return err.code === 'web_chat_off'
-          ? fail(res, 403, 'web_chat_off', err.message)
-          : fail(res, 404, 'not_found', 'No such bot.');
+        if (err.code === 'web_chat_off') return fail(res, 403, 'web_chat_off', err.message);
+        // Paused (or its account was) since the key was read.
+        if (err.code === 'bot_not_live') return fail(res, 403, 'bot_unavailable', UNAVAILABLE);
+        return fail(res, 404, 'not_found', 'No such bot.');
       }
       throw err;
     }
@@ -377,14 +390,23 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
           displayName: contacts.displayName,
           languageCode: contacts.languageCode,
           channelStatus: channels.status,
+          botStatus: bots.status,
+          account: { status: tenants.status, closesAt: tenants.closesAt },
         })
         .from(contacts)
         .innerJoin(channels, eq(channels.id, contacts.channelId))
+        .innerJoin(bots, eq(bots.id, channels.botId))
+        .innerJoin(tenants, eq(tenants.id, contacts.tenantId))
         .where(eq(contacts.id, session.contactId)),
     );
     if (!row) return fail(res, 401, 'session_expired', 'This session has ended. Start a new one.');
-    // The builder's test chat works while the web chat is off (Phase 4).
-    if (row.channelStatus !== 'active' && !isTestContact(row.externalId)) {
+    // The builder's test chat works before the bot is live and while the web chat is off
+    // (Phase 4); nothing works while the account is suspended or closing — as in the AI turn.
+    const testChat = isTestContact(row.externalId);
+    if (!accountAnswers(row.account) || (row.botStatus !== 'live' && !testChat)) {
+      return fail(res, 403, 'bot_unavailable', UNAVAILABLE);
+    }
+    if (row.channelStatus !== 'active' && !testChat) {
       return fail(res, 403, 'web_chat_off', 'The web chat is switched off for this bot.');
     }
 
@@ -479,6 +501,7 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
   router.get('/v1/events', async (req, res) => {
     const session = await authSession(req, res);
     if (!session) return;
+    const ip = ipOf(req);
     const limited = await limiter.hit([
       {
         name: 'connects_per_session',
@@ -488,12 +511,13 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
       },
       {
         name: 'connects_per_ip',
-        key: keys.ip(ipOf(req), 'connects'),
+        key: keys.ip(ip, 'connects'),
         max: limits.eventConnectsPerIpPerMinute,
         windowMs: MINUTE,
       },
     ]);
     if (!limited.ok) return tooMany(res, limited.retryAfterMs);
+    const token = bearer(req)!;
     await streamEvents(req, res, session, {
       db,
       reader: deps.live.reader,
@@ -502,6 +526,14 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
       logger: deps.logger,
       heartbeatMs: settings.heartbeatMs ?? 15_000,
       maxStreamMs: settings.maxStreamMs ?? 30 * MINUTE,
+      owners: [
+        {
+          key: keys.session(session.tenantId, session.sessionId, 'streams'),
+          max: limits.eventStreamsPerSession,
+        },
+        { key: keys.ip(ip, 'streams'), max: limits.eventStreamsPerIp },
+      ],
+      stillValid: async () => (await webChat.resolveWebSession(pool, token)) !== undefined,
     });
   });
 
@@ -523,6 +555,11 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
       fail(res, 404, 'not_found', 'No such bot for this key.');
       return undefined;
     }
+    // Paused, a draft, or its account suspended or closing (the key's bot reads as paused).
+    if (key.botStatus !== 'live') {
+      fail(res, 403, 'bot_unavailable', UNAVAILABLE);
+      return undefined;
+    }
     return key;
   }
 
@@ -537,11 +574,24 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
     if (!messageText || messageText.length > webChat.WEB_MAX_TEXT) {
       return fail(res, 400, 'invalid_request', `text: 1 to ${webChat.WEB_MAX_TEXT} characters.`);
     }
+    // The bot's limit is the web chat's own: a bot's messages count there however they come.
     const limited = await limiter.hit([
       {
         name: 'server_messages_per_key',
         key: keys.key(key.tenantId, key.keyId, 'server-messages'),
         max: limits.serverMessagesPerKeyPerMinute,
+        windowMs: MINUTE,
+      },
+      {
+        name: 'messages_per_bot',
+        key: keys.bot(key.tenantId, key.botId, 'messages'),
+        max: limits.messagesPerBotPerMinute,
+        windowMs: MINUTE,
+      },
+      {
+        name: 'server_messages_per_account',
+        key: keys.account(key.tenantId, 'server-messages'),
+        max: limits.serverMessagesPerAccountPerMinute,
         windowMs: MINUTE,
       },
     ]);
@@ -575,21 +625,37 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
     void webChat.touchApiKey(db, key.tenantId, key.keyId).catch(() => undefined);
 
     if (body.data.wait) {
-      // Hold on for the reply, up to 30 s (EC-R11); then answer 202 and let it be fetched.
-      const deadline = Date.now() + (settings.waitTimeoutMs ?? 30_000);
-      const sent = { senderId: opened.contact.externalId, clientMessageId };
-      for (let delay = 200; Date.now() < deadline; delay = Math.min(delay * 1.5, 1_000)) {
-        const found = await webChat.webReplies(db, key.tenantId, opened.conversationId, sent);
-        if (found.done) {
-          return res.json({
-            clientMessageId,
-            status: 'answered',
-            message: found.message,
-            replies: found.replies,
-          });
+      // Hold on for the reply, up to 30 s (EC-R11); then answer 202 and let it be fetched. Not
+      // for a caller that has gone, and not through a shutdown: those stop at once.
+      const stop = new AbortController();
+      const onClose = () => stop.abort();
+      res.once('close', onClose);
+      const forget = deps.streams.add(() => stop.abort());
+      try {
+        const deadline = Date.now() + (settings.waitTimeoutMs ?? 30_000);
+        const sent = { senderId: opened.contact.externalId, clientMessageId };
+        for (
+          let delay = 200;
+          forget && !res.destroyed && !stop.signal.aborted && Date.now() < deadline;
+          delay = Math.min(delay * 1.5, 1_000)
+        ) {
+          const found = await webChat.webReplies(db, key.tenantId, opened.conversationId, sent);
+          if (found.done) {
+            return res.json({
+              clientMessageId,
+              status: 'answered',
+              message: found.message,
+              replies: found.replies,
+            });
+          }
+          await sleep(Math.min(delay, Math.max(0, deadline - Date.now())), stop.signal);
         }
-        await sleep(Math.min(delay, Math.max(0, deadline - Date.now())));
+      } finally {
+        forget?.();
+        res.off('close', onClose);
       }
+      // The caller left: nobody to answer.
+      if (res.destroyed) return;
     }
     res.status(202).json({ clientMessageId, status: 'accepted' });
   });
@@ -599,6 +665,15 @@ export function chatRouter(deps: ChatRouterDependencies): Router {
     if (!key) return;
     const query = HistoryQuery.extend({ userId: z.string().min(1).max(128) }).safeParse(req.query);
     if (!query.success) return invalid(res, query.error);
+    const limited = await limiter.hit([
+      {
+        name: 'server_reads_per_key',
+        key: keys.key(key.tenantId, key.keyId, 'server-reads'),
+        max: limits.serverReadsPerKeyPerMinute,
+        windowMs: MINUTE,
+      },
+    ]);
+    if (!limited.ok) return tooMany(res, limited.retryAfterMs);
     const [conversation] = await withTenant(db, key.tenantId, (tx) =>
       tx
         .select({ id: conversations.id })

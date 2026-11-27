@@ -242,6 +242,34 @@ export async function webMessageById(
 }
 
 /**
+ * Several messages of a conversation, as the visitor may see them, in one read (a live stream
+ * catching up). Messages of other conversations, and ones not for the visitor's eyes, are left
+ * out.
+ */
+export async function webMessagesById(
+  db: Db,
+  tenantId: string,
+  conversationId: string,
+  messageIds: readonly string[],
+): Promise<Map<string, WebMessage>> {
+  const found = new Map<string, WebMessage>();
+  if (messageIds.length === 0) return found;
+  const rows = await withTenant(db, tenantId, (tx) =>
+    tx
+      .select(columns)
+      .from(messages)
+      .where(
+        and(inArray(messages.id, [...messageIds]), eq(messages.conversationId, conversationId)),
+      ),
+  );
+  for (const row of rows) {
+    const message = toWebMessage(row);
+    if (message) found.set(message.id, message);
+  }
+  return found;
+}
+
+/**
  * For servers waiting on a reply (POST /v1/bots/:bot/messages with `wait`): the message, once
  * the worker has saved it, and the replies it got, once the AI is done with it.
  */

@@ -55,17 +55,80 @@ export type InstallCheckResult =
   | { status: 'missing'; origin: string }
   | { status: 'unreachable'; reason: string };
 
-/** Finds the bubble's script tag in a page and the key it carries. */
+/** The most of a page the install check fetches, and reads. */
+const MAX_PAGE = 2_000_000;
+const PUBLISHABLE_KEY = /^pk_[A-Za-z0-9_-]{32}$/;
+const isSpace = (c: string | undefined) =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+
+/**
+ * Finds the bubble's script tag in a page and the key it carries. The page is anyone's, so it
+ * is read in one pass with plain string searches: no regular expression runs over it (a crafted
+ * tag made the old patterns backtrack for minutes and stall the server, T-07). Each character
+ * is looked at a bounded number of times, whatever the page holds.
+ */
 export function findBubble(html: string): { found: boolean; keys: string[] } {
+  const page = html.length > MAX_PAGE ? html.slice(0, MAX_PAGE) : html;
   const keys: string[] = [];
   let found = false;
-  for (const tag of html.match(/<script\b[^>]*>/gi) ?? []) {
-    if (!/\bsrc\s*=\s*["']?[^"'\s>]*\/v1\/bubble\.js/i.test(tag)) continue;
-    found = true;
-    const key = /\bdata-key\s*=\s*["']?(pk_[A-Za-z0-9_-]{32})/i.exec(tag)?.[1];
-    if (key) keys.push(key);
+  let at = page.indexOf('<');
+  while (at >= 0) {
+    const after = page[at + 7];
+    const isScript =
+      page.slice(at + 1, at + 7).toLowerCase() === 'script' &&
+      (after === undefined || after === '>' || after === '/' || isSpace(after));
+    if (!isScript) {
+      at = page.indexOf('<', at + 1);
+      continue;
+    }
+    const end = page.indexOf('>', at + 7);
+    if (end < 0) break;
+    const attributes = attributesOf(page.slice(at + 7, end));
+    if ((attributes.get('src') ?? '').toLowerCase().includes('/v1/bubble.js')) {
+      found = true;
+      const key = attributes.get('data-key');
+      if (key && PUBLISHABLE_KEY.test(key)) keys.push(key);
+    }
+    // Whatever came before the tag's end belonged to it: carry on after it.
+    at = page.indexOf('<', end + 1);
   }
   return { found, keys };
+}
+
+/** A tag's attributes (names in lower case; the first of a name wins), read in one pass. */
+function attributesOf(tag: string): Map<string, string> {
+  const attributes = new Map<string, string>();
+  const skipSpace = (i: number) => {
+    while (i < tag.length && (isSpace(tag[i]) || tag[i] === '/')) i += 1;
+    return i;
+  };
+  let i = skipSpace(0);
+  while (i < tag.length) {
+    const nameStart = i;
+    while (i < tag.length && !isSpace(tag[i]) && tag[i] !== '/' && tag[i] !== '=') i += 1;
+    // A stray '=' with no name before it still moves the reading on.
+    const name = tag.slice(nameStart, i).toLowerCase();
+    i = skipSpace(i);
+    let value = '';
+    if (tag[i] === '=') {
+      i += 1;
+      while (i < tag.length && isSpace(tag[i])) i += 1;
+      const quote = tag[i];
+      if (quote === '"' || quote === "'") {
+        const close = tag.indexOf(quote, i + 1);
+        const stop = close < 0 ? tag.length : close;
+        value = tag.slice(i + 1, stop);
+        i = stop + 1;
+      } else {
+        const valueStart = i;
+        while (i < tag.length && !isSpace(tag[i])) i += 1;
+        value = tag.slice(valueStart, i);
+      }
+      i = skipSpace(i);
+    }
+    if (name && !attributes.has(name)) attributes.set(name, value);
+  }
+  return attributes;
 }
 
 const originOf = (value: string | undefined) => {
@@ -239,7 +302,7 @@ export function webRoutes(ctx: DashboardContext): RouteSpec[] {
         let result: InstallCheckResult;
         try {
           const page = await ctx.fetcher(address, {
-            maxBytes: 2_000_000,
+            maxBytes: MAX_PAGE,
             timeoutMs: 8_000,
             accept: 'text/html,application/xhtml+xml',
           });
@@ -261,7 +324,20 @@ export function webRoutes(ctx: DashboardContext): RouteSpec[] {
           }
         } catch (err) {
           if (!(err instanceof FetchRefusedError)) throw err;
-          result = { status: 'unreachable', reason: err.message };
+          // Only a mistake in the address itself is named. Anything about reaching the host (no
+          // such name, a private address, no answer) gets one answer, so the check can't be used
+          // to map names inside our network; the real reason goes to the logs.
+          const fixable = err.reason === 'bad_url' || err.reason === 'blocked_port';
+          if (!fixable) {
+            (res.locals.log ?? ctx.logger).info(
+              { reason: err.reason, status: err.status },
+              'install check could not fetch the page',
+            );
+          }
+          result = {
+            status: 'unreachable',
+            reason: fixable ? err.message : "We couldn't reach that address.",
+          };
         }
         res.json(result);
       },

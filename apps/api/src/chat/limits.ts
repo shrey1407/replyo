@@ -2,10 +2,10 @@ import { identityHash } from '@replyo/crypto';
 import type { Redis } from 'ioredis';
 
 /**
- * Abuse limits for the chat API (ARCHITECTURE §18.10, T-36): per visitor, IP, key and bot, in
- * Redis, as fixed windows. Keys hold IDs and keyed hashes only — an IP address is never stored
- * as is. If Redis is down, requests are let through (the daily AI budget still holds): a chat
- * that works beats a perfect limit.
+ * Abuse limits for the chat API (ARCHITECTURE §18.10, T-36): per visitor, IP, key, bot and
+ * account, in Redis, as fixed windows. Keys hold IDs and keyed hashes only — an IP address is
+ * never stored as is. If Redis is down, requests are let through (the daily AI budget still
+ * holds): a chat that works beats a perfect limit.
  */
 
 export interface ChatLimits {
@@ -18,8 +18,18 @@ export interface ChatLimits {
   messagesPerBotPerMinute: number;
   eventConnectsPerSessionPerMinute: number;
   eventConnectsPerIpPerMinute: number;
-  /** Server-to-server calls with a secret key. */
+  /**
+   * Event streams open at the same time, per session (a visitor's tabs) and per visitor's
+   * address. Counted by each api process for the streams it holds (events.ts).
+   */
+  eventStreamsPerSession: number;
+  eventStreamsPerIp: number;
+  /** Server-to-server calls with a secret key; they count against the bot's limit too. */
   serverMessagesPerKeyPerMinute: number;
+  /** Every server-to-server message of an account, across its bots and keys. */
+  serverMessagesPerAccountPerMinute: number;
+  /** History reads with a secret key (GET /v1/bots/:bot/messages). */
+  serverReadsPerKeyPerMinute: number;
   /** More new sessions a minute than this, and a bot is under attack: the bot check switches on. */
   botCheckSessionsPerMinute: number;
   /** How long the bot check stays on once it switched on. */
@@ -36,7 +46,12 @@ export const DEFAULT_CHAT_LIMITS: ChatLimits = {
   messagesPerBotPerMinute: 2_400,
   eventConnectsPerSessionPerMinute: 30,
   eventConnectsPerIpPerMinute: 120,
+  eventStreamsPerSession: 10,
+  // Generous: whole offices and mobile networks share one address.
+  eventStreamsPerIp: 100,
   serverMessagesPerKeyPerMinute: 600,
+  serverMessagesPerAccountPerMinute: 3_000,
+  serverReadsPerKeyPerMinute: 600,
   botCheckSessionsPerMinute: 120,
   botCheckMinutes: 30,
 };
@@ -59,11 +74,39 @@ local left = redis.call('PTTL', KEYS[1])
 if left < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) left = tonumber(ARGV[1]) end
 return { count, left }`;
 
+// Every rule at once, all or nothing: a hit counts against every rule only when every rule has
+// room, so a request refused by its own visitor's or address's limit uses up nothing shared (the
+// bot's, the key's) — one client can't run a bot's limit down for everyone. KEYS: a counter per
+// rule; ARGV: each rule's max and window (ms), in pairs. Returns { 0, 0 } when counted, else the
+// first full rule's number (from 1) and the time until it empties. (One script, so one Redis:
+// the keys needn't share a cluster slot as long as Redis isn't a cluster.)
+const HIT_ALL = `
+for i, key in ipairs(KEYS) do
+  local count = tonumber(redis.call('GET', key) or '0')
+  if count >= tonumber(ARGV[2 * i - 1]) then
+    local left = redis.call('PTTL', key)
+    if left < 0 then
+      redis.call('PEXPIRE', key, ARGV[2 * i])
+      left = tonumber(ARGV[2 * i])
+    end
+    return { i, left }
+  end
+end
+for i, key in ipairs(KEYS) do
+  if redis.call('INCR', key) == 1 or redis.call('PTTL', key) < 0 then
+    redis.call('PEXPIRE', key, ARGV[2 * i])
+  end
+end
+return { 0, 0 }`;
+
 export const MINUTE = 60_000;
 export const DAY = 24 * 3_600_000;
 
 export interface RateLimiter {
-  /** Counts one hit against every rule; the first rule over its limit says how long to wait. */
+  /**
+   * Counts one hit against every rule — or, when any rule is full, against none of them; the
+   * first full rule says how long to wait.
+   */
   hit(rules: readonly LimitRule[]): Promise<LimitResult>;
   /** Counts without limiting (the bot check's attack detector). */
   count(key: string, windowMs: number): Promise<number>;
@@ -81,14 +124,17 @@ export function createRateLimiter(
   };
   return {
     async hit(rules) {
+      if (rules.length === 0) return { ok: true };
       try {
-        const results = await Promise.all(rules.map((rule) => run(rule.key, rule.windowMs)));
-        for (const [i, [count, left]] of results.entries()) {
-          const rule = rules[i]!;
-          if (count > rule.max) {
-            return { ok: false, rule: rule.name, retryAfterMs: Math.max(left, 1_000) };
-          }
-        }
+        const [full, left] = (await redis.eval(
+          HIT_ALL,
+          rules.length,
+          ...rules.map((rule) => rule.key),
+          ...rules.flatMap((rule) => [String(rule.max), String(rule.windowMs)]),
+        )) as [number, number];
+        const rule = rules[Number(full) - 1];
+        if (rule)
+          return { ok: false, rule: rule.name, retryAfterMs: Math.max(Number(left), 1_000) };
         return { ok: true };
       } catch (err) {
         onError(err);
@@ -126,6 +172,7 @@ export function limitKeys(prefix: string, pepper: string) {
       `${prefix}:t:${tenantId}:rl:bot:${botId}:${what}`,
     key: (tenantId: string, keyId: string, what: string) =>
       `${prefix}:t:${tenantId}:rl:key:${keyId}:${what}`,
+    account: (tenantId: string, what: string) => `${prefix}:t:${tenantId}:rl:account:${what}`,
     contact: (tenantId: string, contactId: string, what: string) =>
       `${prefix}:t:${tenantId}:rl:contact:${contactId}:${what}`,
     session: (tenantId: string, sessionId: string, what: string) =>

@@ -422,9 +422,10 @@ describe('in a chat', () => {
     const [result] = (await clinic.receive(textUpdate('Are you open on Sunday?', person))).ai;
     expect(result).toMatchObject({ status: 'fallback', reason: 'over_budget' });
     expect(h.llm.requests).toHaveLength(calls);
-    // No person behind a Q&A bot: no promise that someone will reply, just the contact.
+    // No person behind a Q&A bot: no promise that someone will reply, just the contact — and
+    // no "ask again soon": the budget is back only at midnight.
     expect(lastTo(clinic, person)).toBe(
-      "Sorry, I can't answer right now. Please ask again in a little while. You can also reach Budget Clinic at the front desk on 080 1234 5678.",
+      "Sorry, I can't answer right now. You can also reach Budget Clinic at the front desk on 080 1234 5678.",
     );
     const runs = await clinic.query((tx) =>
       tx

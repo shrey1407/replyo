@@ -12,7 +12,7 @@ import {
 } from '@replyo/db';
 import { createLogger, flushErrorReports, initSentry, reportError } from '@replyo/observability';
 import { createProducerConnection, createQueues, enqueueEvent } from '@replyo/queue';
-import { createShutdown, redisReadinessCheck } from '@replyo/shared';
+import { createShutdown, redisReadinessCheck, sleep } from '@replyo/shared';
 import { createApp } from './app.js';
 import { webChat } from './chat/index.js';
 import { createDashboard } from './dashboard/index.js';
@@ -97,10 +97,16 @@ server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
 shutdown.register({ name: 'http server', close: () => closeServer(server) });
+// Event streams and servers' `wait` calls end here, and new ones are refused, so nothing held
+// open keeps the HTTP server from closing.
 shutdown.register({ name: 'live streams', close: web.endStreams });
 dashboard.attach(server);
 // Closes before the HTTP server, so open WebSockets don't hold it up.
 shutdown.register({ name: 'dashboard', close: () => dashboard.close() });
+// /readyz says 503 first; a deployed instance then keeps serving for a few seconds, until the
+// load balancer has seen it and stopped sending traffic, before anything closes.
+const deployed = config.APP_ENV === 'staging' || config.APP_ENV === 'production';
+shutdown.register({ name: 'drain', close: () => sleep(deployed ? 5_000 : 0) });
 shutdown.register({ name: 'readiness', close: () => void (shuttingDown = true) });
 
 /** Stops accepting connections and waits for in-flight requests to finish. */

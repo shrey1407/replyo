@@ -27,7 +27,8 @@ export type WebIdentity =
   /** The builder's test chat: a dashboard user trying the bot (WEB_TEST_PREFIX). */
   | { kind: 'test'; userId: string; name?: string | null };
 
-export type WebChatErrorCode = 'bot_not_found' | 'bot_not_live' | 'web_chat_off' | 'invalid_origin';
+export type WebChatErrorCode =
+  'bot_not_found' | 'bot_not_live' | 'web_chat_off' | 'invalid_origin' | 'too_many_keys';
 
 /** A reason the chat can't start; the API maps it to a status code. */
 export class WebChatError extends Error {

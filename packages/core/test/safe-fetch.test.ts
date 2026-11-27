@@ -126,6 +126,11 @@ describe('the safe fetcher, on an allowed site', () => {
     expect(res.body.toString()).toBe('<p>moved here</p>');
   });
 
+  it('a redirect to a broken address is a refusal, not a crash of the process', async () => {
+    routes.set('/broken', (_req, res) => res.writeHead(302, { location: 'http://[' }).end());
+    expect((await refusal(testFetcher()(`${base}/broken`, options)))?.reason).toBe('bad_url');
+  });
+
   it('stops at a redirect loop', async () => {
     routes.set('/loop', (_req, res) => res.writeHead(302, { location: '/loop' }).end());
     expect((await refusal(testFetcher()(`${base}/loop`, options)))?.reason).toBe(
@@ -214,6 +219,35 @@ describe('crawling a site', () => {
     });
     expect(result.pages.map((p) => new URL(p.url).pathname)).toContain('/deeper');
     routes.delete('/sitemap.xml');
+  });
+
+  it('reads a site built to freeze the worker in moments: patterns that backtrack, endless links', async () => {
+    // Each of these took the old regular expressions from seconds to most of an hour.
+    routes.set(
+      '/robots.txt',
+      page(`User-agent: *\nDisallow:${' '.repeat(400_000)}/blocked\r/x`, 'text/plain'),
+    );
+    routes.set(
+      '/sitemap.xml',
+      page(
+        `<urlset><url><loc>${base}/about</loc></url><url><loc>x${' '.repeat(1_500_000)}y</urlset>`,
+        'application/xml',
+      ),
+    );
+    const blocked = Array.from({ length: 3_000 }, (_, i) => `<a href="/blocked/${i}">.</a>`);
+    routes.set(
+      '/',
+      article('Home', 'Welcome.', `<a href="/a${'/'.repeat(200_000)}b">Odd</a>${blocked.join('')}`),
+    );
+    const started = Date.now();
+    const result = await crawlSite(`${base}/`, testFetcher(), DEFAULT_CRAWL_LIMITS);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(result.pages.map((p) => new URL(p.url).pathname).sort()).toEqual(['/', '/about']);
+    // Only so many addresses are kept: 3,000 links don't make 3,000 entries.
+    const refused = result.skipped.filter((s) => s.reason === 'disallowed by robots.txt');
+    expect(refused.length).toBeGreaterThan(0);
+    expect(refused.length).toBeLessThan(1_000);
+    for (const path of ['/robots.txt', '/sitemap.xml', '/']) routes.delete(path);
   });
 
   it("fails clearly when the site itself can't be read", async () => {

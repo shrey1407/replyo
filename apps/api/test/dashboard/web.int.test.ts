@@ -180,10 +180,24 @@ describe('publishing on the web', () => {
       const bot = (
         await boss.client.post<{ id: string }>('/api/bots', { name: 'Bot', template: 'qa' })
       ).body;
-      const reply = await boss.client.post<{ status: string }>(`/api/bots/${bot.id}/web/check`, {
-        url: 'http://127.0.0.1:5432/',
+      const reply = await boss.client.post<{ status: string; reason: string }>(
+        `/api/bots/${bot.id}/web/check`,
+        { url: 'http://127.0.0.1:5432/' },
+      );
+      // A mistake in the address itself is named...
+      expect(reply.body).toEqual({
+        status: 'unreachable',
+        reason: 'Only ports 80 and 443 can be read.',
       });
-      expect(reply.body.status).toBe('unreachable');
+      // ...but not why a host can't be reached: that would map names inside the network.
+      const internal = await boss.client.post<{ status: string; reason: string }>(
+        `/api/bots/${bot.id}/web/check`,
+        { url: 'http://localhost/' },
+      );
+      expect(internal.body).toEqual({
+        status: 'unreachable',
+        reason: "We couldn't reach that address.",
+      });
     } finally {
       await real.close();
     }
@@ -229,5 +243,24 @@ describe('finding the script tag', () => {
       { found: true, keys: [key] },
     );
     expect(findBubble('<script src="/bubble.js"></script>')).toEqual({ found: false, keys: [] });
+    expect(findBubble(`<scripts src="https://r.example/v1/bubble.js">`).found).toBe(false);
+  });
+
+  it('reads a hostile page in one pass: no pattern can make it backtrack (T-07)', () => {
+    const started = performance.now();
+    // Each of these kept the old patterns busy for seconds to minutes.
+    findBubble(`<script ${'src='.repeat(400_000)}>`);
+    findBubble(`<script src=${'/v1/'.repeat(300_000)}>`);
+    findBubble('<script '.repeat(250_000));
+    findBubble(`<script data-key=${'"='.repeat(500_000)}>`);
+    findBubble(`<SCRIPT ${'a '.repeat(900_000)}>`);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    // And it still finds the tag after a pile of other markup.
+    const key = `pk_${'b'.repeat(32)}`;
+    expect(
+      findBubble(
+        `${'<p>x</p>'.repeat(100_000)}<script src="https://r.example/v1/bubble.js?v=2" data-key="${key}" defer></script>`,
+      ),
+    ).toEqual({ found: true, keys: [key] });
   });
 });

@@ -2,7 +2,8 @@
  * Self-healing (ARCHITECTURE §4.1, §18.7): the reconciler finds work that should be moving but
  * isn't, and the drift check notices a webhook someone else changed.
  */
-import { createPool, schema } from '@replyo/db';
+import { createPool, schema, withTenant } from '@replyo/db';
+import { uuidv7 } from '@replyo/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeBotToken, newBotId } from '../../../test/fake-telegram.js';
@@ -11,9 +12,11 @@ import { testUrls } from '../../../test/support.js';
 import { createTestTenant } from '../../../test/tenants.js';
 import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
 import {
+  addMember,
   addTextSource,
   checkTelegramWebhooks,
   connectTelegramBot,
+  createMemoryMailer,
   findStuckWork,
   processEvent,
   recordTelegramUpdate,
@@ -194,5 +197,37 @@ describe('the webhook drift check (EC-N31)', () => {
     });
     // We never quietly set it back: whoever changed it holds the token.
     expect(h.telegram.fake.calls(botId, 'setWebhook')).toHaveLength(setWebhooks);
+  });
+
+  it('catches our own path on someone else’s host, and tells the owners what to do', async () => {
+    const tenantId = await createTestTenant(h.db, 'Copied Path Shop');
+    const [owner] = await h.db
+      .insert(schema.authUsers)
+      .values({ name: 'Meera', email: `${uuidv7()}@owner.example` })
+      .returning();
+    await withTenant(h.db, tenantId, (tx) => addMember(tx, tenantId, owner!.id, 'owner'));
+    const botId = newBotId();
+    const { channelId } = await connectTelegramBot({
+      ...h.deps,
+      tenantId,
+      botId: tenantId,
+      token: fakeBotToken(botId),
+      transport: 'webhook',
+      webhookBaseUrl: 'https://replyo.test/',
+    });
+    const mailer = createMemoryMailer();
+    const deps = { ...h.deps, pool, logger: quiet, webhookBaseUrl: 'https://replyo.test', mailer };
+    expect((await checkTelegramWebhooks(deps)).drifted).not.toContain(channelId);
+
+    // The same path, on the attacker's server: only the whole URL tells them apart.
+    const [ours] = h.telegram.fake.calls(botId, 'setWebhook');
+    const path = new URL(String(ours!.params.url)).pathname;
+    await h.telegram.fake.handle(botId, 'setWebhook', { url: `https://attacker.example${path}` });
+    expect((await checkTelegramWebhooks(deps)).drifted).toContain(channelId);
+
+    const told = mailer.sent.filter((m) => m.to === owner!.email);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.subject).toContain('Telegram bot @');
+    expect(told[0]!.text).toContain('/revoke');
   });
 });

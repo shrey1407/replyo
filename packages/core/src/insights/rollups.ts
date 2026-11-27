@@ -12,6 +12,18 @@ const { tenants } = schema;
  * Days are the account's own (midnight in its time zone, EC-K01). Test chats don't count.
  */
 
+/** Not the team's own test chat from the builder (the contact `alias` stands for). */
+export const notTestChat = (alias: string): SQL =>
+  sql`${sql.raw(alias)}.external_id NOT LIKE ${`${WEB_TEST_PREFIX}%`}`;
+
+/**
+ * A model call (the `llm_runs` row `alias` stands for) that was a reply sent to a customer: as
+ * the plan's monthly count counts them (billing.ts usageIn). Tool rounds and replies held back
+ * are 'reply' calls too, with another outcome.
+ */
+export const aiReplySent = (alias: string): SQL =>
+  sql`${sql.raw(alias)}.purpose = 'reply' AND ${sql.raw(alias)}.outcome = 'replied'`;
+
 /** One row per conversation and day with a customer message, for [from, to). */
 export function factsSql(timezone: string, from: Date, to: Date): SQL {
   const day = (column: SQL) => sql`(${column} AT TIME ZONE ${timezone})::date`;
@@ -51,7 +63,7 @@ export function factsSql(timezone: string, from: Date, to: Date): SQL {
       JOIN conversations c ON c.id = f.conversation_id
       JOIN channels ch ON ch.id = c.channel_id
       JOIN contacts ct ON ct.id = c.contact_id
-     WHERE ct.external_id NOT LIKE ${`${WEB_TEST_PREFIX}%`}`;
+     WHERE ${notTestChat('ct')}`;
 }
 
 /**
@@ -70,7 +82,7 @@ export function costsSql(timezone: string, from: Date, to: Date): SQL {
       SELECT ${day(sql`r.created_at`)} AS day, r.bot_id, coalesce(ch.type, 'none') AS channel_type,
              coalesce(sum(r.cost_micro_usd), 0)::bigint AS ai_micro_usd,
              count(*)::int AS ai_calls,
-             count(*) FILTER (WHERE r.purpose = 'reply')::int AS ai_replies,
+             count(*) FILTER (WHERE ${aiReplySent('r')})::int AS ai_replies,
              count(*) FILTER (WHERE r.cost_micro_usd IS NULL)::int AS unpriced_calls
         FROM llm_runs r
         LEFT JOIN conversations c ON c.id = r.conversation_id
@@ -156,6 +168,9 @@ export const addDays = (day: string, n: number) =>
 /** How far back the first rollup of an account reaches. */
 export const FIRST_ROLLUP_DAYS = 90;
 
+/** The rollups' own space of advisory locks (with the account's hash): an arbitrary constant. */
+export const ROLLUP_LOCK = 61_120_423;
+
 /**
  * Rolls one account up to the start of today: the days since the last run (the last one again,
  * for anything that changed after midnight), or the last 90 days the first time.
@@ -166,8 +181,13 @@ export async function rollupAccount(
   now: Date = new Date(),
 ): Promise<{ facts: number; costs: number; from: string; until: string } | null> {
   return withTenant(db, tenantId, async (tx) => {
-    const [locked] = await tx.select({ id: tenants.id }).from(tenants).for('update');
-    if (!locked) return null;
+    // One rollup per account at a time, without locking the account's row for the whole run
+    // (plan checks, settings and webhooks all read or update it meanwhile).
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(${ROLLUP_LOCK}::int, hashtext(${tenantId}::text))`,
+    );
+    const [account] = await tx.select({ id: tenants.id }).from(tenants);
+    if (!account) return null;
     const { timezone, today, rolledUntil } = await accountDays(tx, now);
     const fromDay = rolledUntil ? addDays(rolledUntil, -1) : addDays(today, -FIRST_ROLLUP_DAYS);
     if (fromDay >= today) return { facts: 0, costs: 0, from: fromDay, until: today };
@@ -202,9 +222,11 @@ export async function rollupAccount(
              c.wa_free_other, c.wa_inr, c.wa_unrated, now()
         FROM (${costsSql(timezone, from, to)}) c`);
 
-    await tx.execute(
-      sql`UPDATE tenants SET insights_rolled_until = ${today}::date WHERE id = ${tenantId}`,
-    );
+    // Moved on only from where this run started: if an operator wound it back meanwhile (a
+    // back-dated WhatsApp rate, admin:wa-rate), the next run redoes those days.
+    await tx.execute(sql`
+      UPDATE tenants SET insights_rolled_until = ${today}::date
+       WHERE id = ${tenantId} AND insights_rolled_until IS NOT DISTINCT FROM ${rolledUntil}::date`);
     return { facts: facts.rowCount ?? 0, costs: costs.rowCount ?? 0, from: fromDay, until: today };
   });
 }

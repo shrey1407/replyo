@@ -4,7 +4,7 @@
  * the queues: one reply per duplicate burst, flood control, pacing.
  */
 import { randomBytes } from 'node:crypto';
-import { addTextSource, recordTelegramUpdate } from '@replyo/core';
+import { addTextSource, recordTelegramUpdate, retryFailedMessage } from '@replyo/core';
 import { createPool, schema, withTenant } from '@replyo/db';
 import { createLogger } from '@replyo/observability';
 import {
@@ -12,10 +12,11 @@ import {
   createWorkerConnection,
   enqueueEvent,
   enqueueIngest,
+  enqueueSend,
   type Queues,
 } from '@replyo/queue';
-import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { and, eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHarness, type Harness, type TestBusiness } from '../../../test/harness.js';
 import { TEST_REDIS_URL, testUrls } from '../../../test/support.js';
 import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
@@ -129,19 +130,40 @@ describe('the Phase 1 pipeline, through real queues', () => {
 
   it("survives Telegram's flood control: waits retry_after, then delivers (EC-N29)", async () => {
     const person = await consentedPerson();
-    h.telegram.fake.injectFailure(shop.botId, {
+    // 3 s: longer than the second kept between messages to a chat, and shorter than the 5 s a
+    // retry waits when Telegram names no time, so only retry_after explains the gap below.
+    const { fake } = h.telegram;
+    fake.injectFailure(shop.botId, {
       method: 'sendMessage',
       errorCode: 429,
-      description: 'Too Many Requests: retry after 1',
-      retryAfter: 1,
+      description: 'Too Many Requests: retry after 3',
+      retryAfter: 3,
     });
-    const started = Date.now();
-    await deliver(textUpdate('are you open today?', person));
-    await waitFor(() => sentTo(person).length === 3 || undefined, {
-      what: 'the reply after flood control',
-      timeoutMs: 10_000,
+    // The fake keeps only the calls that went through: note when it answered 429.
+    const handle = fake.handle.bind(fake);
+    let floodedAt: number | undefined;
+    const watch = vi.spyOn(fake, 'handle').mockImplementation(async (...args) => {
+      const reply = await handle(...args);
+      if (reply[0] === 429) floodedAt ??= Date.now();
+      return reply;
     });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1_000);
+    try {
+      await deliver(textUpdate('are you open today?', person));
+      await waitFor(() => sentTo(person).length === 3 || undefined, {
+        what: 'the reply after flood control',
+        timeoutMs: 10_000,
+      });
+    } finally {
+      watch.mockRestore();
+    }
+    const delivered = fake
+      .calls(shop.botId, 'sendMessage')
+      .filter((c) => String(c.params.chat_id) === String(person.userId))
+      .at(-1)!;
+    expect(floodedAt).toBeDefined();
+    const gap = delivered.at - floodedAt!;
+    expect(gap).toBeGreaterThanOrEqual(2_900);
+    expect(gap).toBeLessThan(5_000);
   });
 
   it('keeps at least a second between messages to the same chat (ARCHITECTURE §4.6)', async () => {
@@ -155,6 +177,45 @@ describe('the Phase 1 pipeline, through real queues', () => {
       .filter((c) => String(c.params.chat_id) === String(person.userId))
       .slice(2);
     expect(fourth!.at - third!.at).toBeGreaterThanOrEqual(900);
+  });
+
+  it('sends a failed reply again at once when the team retries it — not after the reconciler', async () => {
+    const person = await consentedPerson();
+    h.telegram.fake.injectFailure(shop.botId, {
+      method: 'sendMessage',
+      errorCode: 400,
+      description: 'Bad Request: message text is empty',
+    });
+    await deliver(textUpdate('/privacy', person));
+    const failed = await waitFor(
+      async () =>
+        (
+          await withTenant(h.db, shop.tenantId, (tx) =>
+            tx
+              .select({ id: schema.messages.id })
+              .from(schema.messages)
+              .innerJoin(
+                schema.conversations,
+                eq(schema.conversations.id, schema.messages.conversationId),
+              )
+              .innerJoin(schema.contacts, eq(schema.contacts.id, schema.conversations.contactId))
+              .where(
+                and(
+                  eq(schema.contacts.externalId, String(person.userId)),
+                  eq(schema.messages.status, 'failed'),
+                ),
+              ),
+          )
+        )[0],
+      { what: 'the failed reply' },
+    );
+    // Its send job is finished; the retry must not be swallowed by the same job ID.
+    await retryFailedMessage(h.db, shop.tenantId, failed.id);
+    await enqueueSend(queues, { tenantId: shop.tenantId, messageId: failed.id });
+    await waitFor(() => sentTo(person).some((s) => s.text.includes('Privacy')) || undefined, {
+      what: 'the retried reply',
+      timeoutMs: 5_000,
+    });
   });
 
   it('answers a message whose job was lost (Redis down): the reconciler re-queues it (§4.1)', async () => {

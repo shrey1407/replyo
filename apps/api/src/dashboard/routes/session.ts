@@ -15,6 +15,7 @@ import type { DashboardContext, RouteSpec } from '../context.js';
 import { HttpError, webHeaders } from '../http.js';
 import { Email, readBody } from '../input.js';
 import { createMe } from '../me.js';
+import type { Attempt } from '../rate-limit.js';
 
 /**
  * Signing in and out, the account switcher, passwords and invitations. Better Auth does the
@@ -25,13 +26,20 @@ const Token = z.string().regex(/^[A-Za-z0-9_-]{20,200}$/, 'is not a valid link')
 
 const Password = z.string().min(1).max(1_000);
 
-/** Open sign-up (Phase 6, D-106). The token is Cloudflare Turnstile's, when the check is on. */
+/** Cloudflare Turnstile's token, sent once the server asks for the bot check. */
+const BotCheck = z.string().min(1).max(2_048);
+
+const SignIn = z
+  .object({ email: Email, password: Password, botCheck: BotCheck.optional() })
+  .strict();
+
+/** Open sign-up (Phase 6, D-106). */
 const SignUp = z
   .object({
     name: z.string().trim().min(1).max(120),
     email: Email,
     password: Password,
-    botCheck: z.string().min(1).max(2_048).optional(),
+    botCheck: BotCheck.optional(),
   })
   .strict();
 /** Confirmation links carry a signed token (a JWT): longer than the other links' tokens. */
@@ -42,6 +50,31 @@ export const MAX_OWNED_ACCOUNTS = 3;
 export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): RouteSpec[] {
   const { auth, access, pool, db } = ctx;
   const me = createMe(ctx);
+  const ipOf = (req: Parameters<RouteSpec['handler']>[0]) =>
+    clientIp(req, ctx.config.TRUSTED_PROXY_HOPS);
+
+  /** Throws unless the request carries a bot check (Cloudflare Turnstile) that passes. */
+  const passBotCheck = async (token: string | undefined) => {
+    const siteKey = { siteKey: ctx.botCheck.siteKey };
+    if (!token) {
+      throw new HttpError(
+        428,
+        'bot_check_required',
+        'Please show you are a person first.',
+        undefined,
+        siteKey,
+      );
+    }
+    if (!(await ctx.botCheck.verify(token))) {
+      throw new HttpError(
+        403,
+        'bot_check_failed',
+        "That check didn't pass. Please try again.",
+        undefined,
+        siteKey,
+      );
+    }
+  };
 
   return [
     {
@@ -51,19 +84,23 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
       body: 'json',
       limit: { bucket: 'sign-in-ip', by: 'ip', rule: { max: 30, windowSeconds: 60 } },
       async handler(req, res) {
-        const { email, password } = readBody(
-          req,
-          z.object({ email: Email, password: Password }).strict(),
-        );
-        const attempt = await limiter.begin(email);
-        if (!attempt.allowed) throw lockedError(attempt.retryAfter);
+        const { email, password, botCheck } = readBody(req, SignIn);
+        const ip = ipOf(req);
+        let attempt = await limiter.beginSignIn(email, ip, false);
+        if (!attempt.allowed && attempt.reason === 'bot_check') {
+          // Five misses at this address this hour, from anywhere: show you're a person, and
+          // the password is checked. Nobody is locked out by someone else's guesses (EC-I08).
+          await passBotCheck(botCheck);
+          attempt = await limiter.beginSignIn(email, ip, true);
+        }
+        if (!attempt.allowed) throw lockedError();
         const result = await auth.signIn({ email, password, headers: webHeaders(req) });
         if (!result) {
-          await limiter.failed(email, attempt.attempt);
+          await limiter.failedSignIn(email, ip, attempt.attempt);
           // One answer for every failure: no hint whether the address has an account.
           throw new HttpError(401, 'invalid_credentials', 'Invalid email or password.');
         }
-        await limiter.succeeded(email);
+        await limiter.succeededSignIn(email, ip);
         for (const cookie of result.setCookies) res.append('set-cookie', cookie);
         // Two-step sign-in is on: the password was right, a code comes next (D-107).
         if ('secondStep' in result) {
@@ -122,27 +159,7 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
       async handler(req, res) {
         const input = readBody(req, SignUp);
         // Several sign-ups from one address this hour: show you're a person first (D-106).
-        if (await limiter.signUpNeedsCheck(clientIp(req, ctx.config.TRUSTED_PROXY_HOPS))) {
-          const siteKey = { siteKey: ctx.botCheck.siteKey };
-          if (!input.botCheck) {
-            throw new HttpError(
-              428,
-              'bot_check_required',
-              'Please show you are a person first.',
-              undefined,
-              siteKey,
-            );
-          }
-          if (!(await ctx.botCheck.verify(input.botCheck))) {
-            throw new HttpError(
-              403,
-              'bot_check_failed',
-              "That check didn't pass. Please try again.",
-              undefined,
-              siteKey,
-            );
-          }
-        }
+        if (await limiter.signUpNeedsCheck(ipOf(req))) await passBotCheck(input.botCheck);
         await auth.signUp({
           name: input.name,
           email: input.email,
@@ -291,14 +308,17 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
           req,
           z.object({ token: Token, password: Password }).strict(),
         );
-        const ok = await auth.resetPassword(token, password, webHeaders(req));
-        if (!ok) {
+        const user = await auth.resetPassword(token, password, webHeaders(req));
+        if (!user) {
           throw new HttpError(
             400,
             'reset_invalid',
             'This link has expired or was already used. Ask for a new one.',
           );
         }
+        // The link reached the inbox, so this is the owner: sign-in starts over for the
+        // address, and for the IP the reset came from. A stranger who was guessing stays locked.
+        await limiter.passwordReset(user.email, ipOf(req));
         res.json({ ok: true });
       },
     },
@@ -316,7 +336,7 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
         // Guessing the current password counts like guessing it at sign-in (a stolen session
         // must not be able to try passwords freely, then lock the owner out).
         const attempt = await limiter.begin(user.email);
-        if (!attempt.allowed) throw lockedError(attempt.retryAfter);
+        if (!attempt.allowed) throw lockedError();
         const result = await auth.changePassword(webHeaders(req), input);
         if (!result.ok) {
           await limiter.failed(user.email, attempt.attempt);
@@ -451,15 +471,34 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
   ];
 }
 
-/** Sign-in lockouts and reset-email limits, keyed by (a hash of) the email address. */
+/** Emails anyone can make Replyo send to an address, each limited per address (T-77). */
+export type EmailKind = 'existing-account' | 'verify-email' | 'invitation';
+
+/** Sign-in lockouts and email limits, keyed by (a hash of) the email address. */
 export interface SignInLimiter {
   /** Open sign-up: true once an address has signed up a few times this hour (the bot check). */
   signUpNeedsCheck(ip: string): Promise<boolean>;
   /** A new confirmation link: a few an hour per address. */
   allowResendVerification(email: string): Promise<boolean>;
-  /** Claims a password check before it happens (EC-I08); refused while the address is locked. */
-  begin(email: string): Promise<{ allowed: boolean; retryAfter: number; attempt: number }>;
+  /**
+   * Sign-in claims a password check before it happens (EC-I08), for this address from this
+   * IP: a stranger's wrong guesses lock out only the stranger. Once the address has had five
+   * misses this hour from anywhere, refused with 'bot_check' until a bot check has passed.
+   */
+  beginSignIn(email: string, ip: string, botCheckPassed: boolean): Promise<Attempt>;
+  failedSignIn(email: string, ip: string, attempt: number): Promise<void>;
+  succeededSignIn(email: string, ip: string): Promise<void>;
+  /**
+   * Signed in, the password asked again (change it, confirm it's you): counted for the person
+   * wherever they are, so a stolen session can't guess from many IPs. Misses here count for
+   * the address at sign-in too.
+   */
+  begin(email: string): Promise<Attempt>;
   failed(email: string, attempt: number): Promise<void>;
   succeeded(email: string): Promise<void>;
+  /** A password was reset: the address starts over, and so does the IP it was reset from. */
+  passwordReset(email: string, ip: string): Promise<void>;
   allowResetEmail(email: string): Promise<boolean>;
+  /** False once this address has had a few of this kind this hour: then nothing is sent. */
+  allowEmailTo(kind: EmailKind, email: string): Promise<boolean>;
 }

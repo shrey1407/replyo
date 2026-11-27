@@ -24,7 +24,11 @@ const payloadSchema = z.object({
   sender: z.object({
     externalId: z.string().regex(WEB_SENDER_ID),
     displayName: z.string().max(200).optional(),
-    languageCode: z.string().max(16).optional(),
+    // Only a hint (Hindi or not): a long locale is cut, never a reason to drop the message.
+    languageCode: z.preprocess(
+      (code) => (typeof code === 'string' ? code.slice(0, 16) : undefined),
+      z.string().optional(),
+    ),
   }),
   text: z.string().min(1).max(WEB_MAX_INBOUND_TEXT),
   sentAt: z.iso.datetime(),

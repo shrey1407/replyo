@@ -4,6 +4,9 @@ name: Release the developer kit
 # example kit-v0.1.0, matching both packages' version). npm trusted publishing: GitHub proves
 # who is publishing with a short-lived OIDC token, so no npm token is stored anywhere, and npm
 # adds provenance — a public record of which commit and workflow built the release (T-43).
+#
+# Two jobs: the first installs, tests, builds and packs, and can't publish; the second can, and
+# only publishes the first one's tarballs: no dependency's code ever runs next to the token.
 on:
   push:
     tags: ['kit-v*']
@@ -12,15 +15,10 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    name: Publish to npm
+  pack:
+    name: Test, build and pack
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Add protection rules to this environment (Settings → Environments) to require an approval.
-    environment: npm
-    permissions:
-      contents: read
-      id-token: write # trusted publishing and provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,10 +27,41 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       # Nothing is published unless the kit's own tests pass on this exact commit.
       - run: pnpm vitest run --project kit
       - run: pnpm build:kit
-      - run: pnpm size
-      - run: pnpm run publish:kit
+      # The kit's own budgets; the web chat's are checked on every pull request (ci.yml).
+      - run: pnpm size --kit
+      - run: pnpm run publish:kit --pack kit-tarballs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kit-tarballs
+          path: kit-tarballs/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to npm
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Add protection rules to this environment (Settings → Environments) to require an approval.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and provenance
+    steps:
+      # The publish script and the packages' versions only: nothing is installed or built here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kit-tarballs
+          path: kit-tarballs
+      - run: node scripts/publish-kit.mjs --publish kit-tarballs

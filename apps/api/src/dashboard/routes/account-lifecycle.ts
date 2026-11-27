@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import {
   accountClosingMessage,
   accountExportedMessage,
@@ -94,13 +95,31 @@ export function accountLifecycleRoutes(ctx: DashboardContext): RouteSpec[] {
           `attachment; filename="replyo-${slug(account.name)}-${at.toISOString().slice(0, 10)}.zip"`,
         );
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        // The browser went away (closed the tab, lost the connection): stop reading the account.
+        const gone = new AbortController();
+        const stop = () => {
+          if (!res.writableFinished) gone.abort();
+        };
+        res.on('close', stop);
+        if (res.socket?.destroyed) stop();
+        // A slow download slows the reading: wait for the socket to drain, never buffer the ZIP.
+        const write = async (chunk: Uint8Array) => {
+          if (!res.write(chunk)) await once(res, 'drain', { signal: gone.signal });
+        };
         try {
-          const summary = await writeAccountExport(db, tenantId, (chunk) => res.write(chunk), at);
+          const summary = await writeAccountExport(db, tenantId, write, at, gone.signal);
           ctx.logger.info({ tenant_id: tenantId, ...summary }, 'account exported');
           res.end();
         } catch (err) {
-          // The headers are gone: the only honest answer now is a broken download.
-          ctx.logger.error({ err, tenant_id: tenantId }, 'account export failed');
+          if (gone.signal.aborted) {
+            ctx.logger.info(
+              { tenant_id: tenantId },
+              'account export stopped: the download was closed',
+            );
+          } else {
+            // The headers are gone: the only honest answer now is a broken download.
+            ctx.logger.error({ err, tenant_id: tenantId }, 'account export failed');
+          }
           res.destroy();
         }
       },
@@ -125,7 +144,8 @@ export function accountLifecycleRoutes(ctx: DashboardContext): RouteSpec[] {
           );
         }
         await ctx.confirm(req, user, input.confirm);
-        const closesAt = await scheduleClosing(db, tenantId, { userId: user.id });
+        // Its plan is cancelled at Razorpay first; if that fails, nothing is set (502).
+        const closesAt = await scheduleClosing(ctx.billing, tenantId, { userId: user.id });
         await recordAudit(db, {
           tenantId,
           actorUserId: user.id,

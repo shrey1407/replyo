@@ -24,7 +24,11 @@ const rendered = (lang: texts.Lang): [string, string][] => [
   ['handoffText', texts.handoffText(lang, business)],
   ['privacyText', texts.privacyText(lang, business, url)],
   ['stoppedText', texts.stoppedText(lang, business)],
-  ['aiUnavailable', texts.aiUnavailable(lang, business)],
+  ['aiUnavailableNoHandoff', texts.aiUnavailableNoHandoff(lang, business, 'a & b')],
+  [
+    'aiUnavailableNoHandoff, not soon, no contact',
+    texts.aiUnavailableNoHandoff(lang, business, null, false),
+  ],
   ['mediaFallback', texts.mediaFallback(lang, business)],
   ['privateChatsOnly', texts.privateChatsOnly('asha_clinic_bot')],
 ];
@@ -82,6 +86,17 @@ describe('bots without handoff (D-050)', () => {
     expect(texts.botCommands(lang, false).map((c) => c.command)).not.toContain('human');
     expect(texts.botCommands(lang, true).map((c) => c.command)).toContain('human');
   });
+
+  it.each(['en', 'hi'] as const)(
+    '(%s) when the AI can\'t answer: no person, and no "ask again soon" that wouldn\'t help',
+    (lang) => {
+      const person = lang === 'hi' ? 'व्यक्ति' : 'person';
+      const again = lang === 'hi' ? 'फिर पूछें' : 'ask again';
+      expect(texts.aiUnavailableNoHandoff(lang, business, null)).not.toContain(person);
+      expect(texts.aiUnavailableNoHandoff(lang, business, null)).toContain(again);
+      expect(texts.aiUnavailableNoHandoff(lang, business, null, false)).not.toContain(again);
+    },
+  );
 
   it('shares the contact, escaped', () => {
     expect(texts.noHandoffText('en', business, 'a & b')).toContain('a &amp; b');

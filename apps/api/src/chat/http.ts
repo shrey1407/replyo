@@ -10,10 +10,14 @@ export type ChatErrorCode =
   | 'secret_key_in_browser'
   | 'wrong_key_type'
   | 'web_chat_off'
+  // A paused or draft bot, or one of a suspended or closing account (EC-Q07, D-108).
+  | 'bot_unavailable'
   | 'bot_check_required'
   | 'bot_check_failed'
   | 'not_found'
-  | 'rate_limited';
+  | 'rate_limited'
+  // This server is shutting down: connect again (to another one).
+  | 'unavailable';
 
 /** Every chat API error: a stable code for programs, a sentence for people. */
 export function fail(

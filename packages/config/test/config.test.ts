@@ -40,6 +40,8 @@ const productionApi = {
   // Built at runtime, like the other key-shaped values here.
   TURNSTILE_SITE_KEY: ['0x4AAAAAAA', 'B'.repeat(12)].join(''),
   TURNSTILE_SECRET_KEY: ['0x4AAAAAAA', 'C'.repeat(24)].join(''),
+  // The load balancer.
+  TRUST_PROXY_HOPS: '1',
 };
 
 const localWorker = {
@@ -215,9 +217,85 @@ describe('production safety rules', () => {
         DATABASE_OPS_URL: 'postgres://replyo_ops:p@db.internal:5432/replyo',
         DATABASE_MIGRATOR_URL:
           'postgres://replyo_migrator:p@db.internal:5432/replyo?sslmode=disable',
+        DATABASE_ADMIN_URL: 'postgres://postgres:p@db.internal:5432/postgres',
       }),
     );
-    expect(variablesIn(problems).sort()).toEqual(['DATABASE_MIGRATOR_URL', 'DATABASE_OPS_URL']);
+    expect(variablesIn(problems).sort()).toEqual([
+      'DATABASE_ADMIN_URL',
+      'DATABASE_MIGRATOR_URL',
+      'DATABASE_OPS_URL',
+    ]);
+  });
+
+  it('spots the public dev key however it is written (without its padding too)', () => {
+    for (const written of [DEV_ENCRYPTION_KEY, DEV_ENCRYPTION_KEY.replace(/=+$/, '')]) {
+      const problems = problemsOf(() =>
+        loadWorkerConfig({ ...productionWorker, ENCRYPTION_KEYS: `${realKey()}, 2:${written}` }),
+      );
+      expect(variablesIn(problems)).toEqual(['ENCRYPTION_KEYS']);
+    }
+  });
+
+  it("refuses plain http to Telegram in production: every address carries the bot's token", () => {
+    const problems = problemsOf(() =>
+      loadWorkerConfig({ ...productionWorker, TELEGRAM_API_BASE_URL: 'http://telegram.internal' }),
+    );
+    expect(variablesIn(problems)).toEqual(['TELEGRAM_API_BASE_URL']);
+  });
+
+  it('needs the number of proxies in front set on purpose in production, 0 included', () => {
+    const { TRUST_PROXY_HOPS: _hops, ...unset } = productionApi;
+    expect(problemsOf(() => loadApiConfig(unset))).toEqual([
+      'TRUST_PROXY_HOPS is required in production: how many proxies stand in front of the api (0 if none)',
+    ]);
+    expect(
+      variablesIn(problemsOf(() => loadApiConfig({ ...productionApi, TRUST_PROXY_HOPS: '' }))),
+    ).toEqual(['TRUST_PROXY_HOPS']);
+    expect(loadApiConfig({ ...productionApi, TRUST_PROXY_HOPS: '0' }).TRUST_PROXY_HOPS).toBe(0);
+    expect(loadApiConfig(productionApi).TRUST_PROXY_HOPS).toBe(1);
+  });
+
+  it("gives the worker the api's billing settings, with the same rules", () => {
+    const keys = {
+      RAZORPAY_KEY_ID: 'rzp_test_FakeKey00000001',
+      RAZORPAY_KEY_SECRET: 'fake-key-secret-for-tests',
+      RAZORPAY_WEBHOOK_SECRET: 'fake-webhook-secret-for-tests',
+    };
+    expect(loadWorkerConfig({ ...localWorker, ...keys }).RAZORPAY_KEY_ID).toBe(
+      keys.RAZORPAY_KEY_ID,
+    );
+    expect(loadWorkerConfig(localWorker).RAZORPAY_KEY_ID).toBeUndefined(); // billing stays optional
+    // All three or none.
+    const { RAZORPAY_WEBHOOK_SECRET: _webhook, ...partial } = keys;
+    expect(variablesIn(problemsOf(() => loadWorkerConfig({ ...localWorker, ...partial })))).toEqual(
+      ['RAZORPAY_WEBHOOK_SECRET'],
+    );
+    const problems = problemsOf(() =>
+      loadWorkerConfig({
+        ...productionWorker,
+        ...keys,
+        RAZORPAY_API_BASE_URL: 'http://mock-channels:4010/razorpay',
+      }),
+    );
+    expect(variablesIn(problems)).toEqual(['RAZORPAY_API_BASE_URL']);
+  });
+
+  it('wants a real sender address wherever production sends email', () => {
+    const smtp = { SMTP_URL: 'smtps://smtp.mail.internal:465' };
+    // The worker sends owner alerts only with SMTP_URL: without it, no sender is needed.
+    expect(() => loadWorkerConfig(productionWorker)).not.toThrow();
+    for (const from of [undefined, 'Replyo <alerts@replyo.local>', 'alerts@shop.example.com']) {
+      const problems = problemsOf(() =>
+        loadWorkerConfig({ ...productionWorker, ...smtp, EMAIL_FROM: from }),
+      );
+      expect(variablesIn(problems)).toEqual(['EMAIL_FROM']);
+    }
+    const config = loadWorkerConfig({
+      ...productionWorker,
+      ...smtp,
+      EMAIL_FROM: 'Replyo <alerts@mail.replyo.in>',
+    });
+    expect(config.EMAIL_FROM).toBe('Replyo <alerts@mail.replyo.in>');
   });
 });
 

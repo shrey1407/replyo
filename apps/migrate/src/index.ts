@@ -402,6 +402,7 @@ try {
       }
       if (isManageCommand(command)) {
         await runManageCommand(command, process.argv.slice(3), {
+          appEnv: config.APP_ENV,
           withAppDb,
           redisUrl: config.REDIS_URL,
           out: (line) => void process.stdout.write(`${line}\n`),

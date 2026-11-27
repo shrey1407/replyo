@@ -187,7 +187,7 @@ describe("confirm it's you (dangerous actions)", () => {
     ).toBe(200);
   });
 
-  it('counts wrong passwords like sign-in does: five, then a lock for everyone (EC-I08)', async () => {
+  it('counts wrong passwords like sign-in does: five, then a lock (EC-I08)', async () => {
     const person = await personWithTwoStep();
     for (let i = 0; i < 5; i += 1) {
       const reply = await person.browser.post('/api/me/two-step/turn-off', {
@@ -200,8 +200,8 @@ describe("confirm it's you (dangerous actions)", () => {
     });
     expect(locked.status).toBe(429);
     expect(locked.body.error).toBe('locked');
-    // The same lock stops a sign-in with that address.
-    expect((await new Client(h.baseUrl).signIn(person.email, person.password)).status).toBe(429);
+    // The misses count at sign-in too: signing in with that address now needs the bot check.
+    expect((await new Client(h.baseUrl).signIn(person.email, person.password)).status).toBe(428);
   });
 
   it('allows ten codes an hour per person while signed in (T-109)', async () => {
@@ -221,7 +221,7 @@ describe("confirm it's you (dangerous actions)", () => {
   });
 });
 
-describe('making someone an owner (D-107)', () => {
+describe('making someone an owner or an admin (D-107)', () => {
   it("needs the owner to confirm it's them, by invitation or by a role change", async () => {
     const shop = await h.newAccount('Keys Shop');
     const owner = await h.member(shop, 'owner');
@@ -235,7 +235,7 @@ describe('making someone an owner (D-107)', () => {
     expect((await invite()).body.error).toBe('confirm_needed');
     expect((await invite({ password: 'not the password' })).body.error).toBe('wrong_password');
     expect((await invite({ password: owner.password })).status).toBe(201);
-    // Admins and agents still need no password for each other.
+    // Agents still need no password.
     expect(
       (
         await owner.client.post('/api/team/invitations', {
@@ -254,5 +254,38 @@ describe('making someone an owner (D-107)', () => {
     const promoted = await promote({ password: owner.password });
     expect(promoted.status).toBe(200);
     expect(promoted.body.role).toBe('owner');
+  });
+
+  it('asks the same before anyone becomes an admin, but not to step someone down', async () => {
+    const shop = await h.newAccount('Deputy Shop');
+    const owner = await h.member(shop, 'owner');
+    const partner = await h.member(shop, 'owner');
+    const admin = await h.member(shop, 'admin');
+    const helper = await h.member(shop, 'agent');
+    // Admins can make admins too: a stolen admin session can't add one of its own either.
+    const invite = (confirm?: Record<string, string>) =>
+      admin.client.post('/api/team/invitations', {
+        email: `deputy-${h.unique()}@example.com`,
+        role: 'admin',
+        ...(confirm ? { confirm } : {}),
+      });
+    const asked = await invite();
+    expect(asked.body).toMatchObject({ error: 'confirm_needed' });
+    expect(String(asked.body.message)).toContain('an admin');
+    expect((await invite({ password: 'not the password' })).body.error).toBe('wrong_password');
+    expect((await invite({ password: admin.password })).status).toBe(201);
+
+    const promote = (confirm?: Record<string, string>) =>
+      owner.client.patch(`/api/team/members/${helper.userId}`, {
+        role: 'admin',
+        ...(confirm ? { confirm } : {}),
+      });
+    expect((await promote()).body.error).toBe('confirm_needed');
+    expect((await promote({ password: owner.password })).body.role).toBe('admin');
+    // Stepping down gives nothing away: no password.
+    const down = await owner.client.patch(`/api/team/members/${partner.userId}`, { role: 'admin' });
+    expect(down.body.role).toBe('admin');
+    const agent = await owner.client.patch(`/api/team/members/${helper.userId}`, { role: 'agent' });
+    expect(agent.body.role).toBe('agent');
   });
 });

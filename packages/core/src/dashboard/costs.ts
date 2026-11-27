@@ -1,5 +1,6 @@
 import { schema, withTenant, type Db } from '@replyo/db';
 import { sql } from 'drizzle-orm';
+import { spentToday } from '../ai/budget.js';
 import { costRows, currentWaRates } from '../insights/insights.js';
 
 const { bots, tenants } = schema;
@@ -27,7 +28,7 @@ export interface BotBudget {
   botId: string;
   name: string;
   dailyBudgetMicroUsd: number;
-  /** Today's conversation costs, as the budget guard counts them. */
+  /** Today's spend as the budget guard counts it (ai/budget.ts): every call but embeddings. */
   usedTodayMicroUsd: number;
 }
 
@@ -108,31 +109,34 @@ export async function costsByDay(
   const budgets = await withTenant(db, tenantId, async (tx) => {
     const [account] = await tx.select({ timezone: tenants.timezone }).from(tenants);
     const timezone = account?.timezone ?? 'Asia/Kolkata';
-    const startOfToday = sql`date_trunc('day', now() AT TIME ZONE ${timezone}) AT TIME ZONE ${timezone}`;
-    return tx.execute<{
+    const { rows } = await tx.execute<{
       bot_id: string;
       name: string;
       daily_budget_micro_usd: string;
-      used: string;
     }>(sql`
-      SELECT b.id AS bot_id, b.name, b.daily_budget_micro_usd,
-             coalesce((SELECT sum(r.cost_micro_usd) FROM llm_runs r
-                        WHERE r.bot_id = b.id AND r.conversation_id IS NOT NULL
-                          AND r.created_at >= ${startOfToday}), 0) AS used
+      SELECT b.id AS bot_id, b.name, b.daily_budget_micro_usd
         FROM ${bots} b
        WHERE b.deleted_at IS NULL ${options.botId ? sql`AND b.id = ${options.botId}` : sql``}
        ORDER BY b.created_at`);
+    const list: BotBudget[] = [];
+    // Counted exactly as the AI turn's own guard counts it (ai/budget.ts), so the page shows the
+    // bot over its budget exactly when it stops: an erased customer's calls still count, and a
+    // call to a model with no price counts at the guard's high stand-in price.
+    for (const b of rows) {
+      list.push({
+        botId: b.bot_id,
+        name: b.name,
+        dailyBudgetMicroUsd: Number(b.daily_budget_micro_usd),
+        usedTodayMicroUsd: await spentToday(tx, b.bot_id, timezone),
+      });
+    }
+    return list;
   });
 
   return {
     timezone: report.timezone,
     days: [...days.values()],
-    budgets: budgets.rows.map((b) => ({
-      botId: b.bot_id,
-      name: b.name,
-      dailyBudgetMicroUsd: Number(b.daily_budget_micro_usd),
-      usedTodayMicroUsd: Number(b.used),
-    })),
+    budgets,
     byApp: [...apps.values()].sort((a, b) => b.aiMicroUsd - a.aiMicroUsd),
     waRates: await currentWaRates(db),
   };

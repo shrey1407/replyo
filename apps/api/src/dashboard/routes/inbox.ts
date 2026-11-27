@@ -19,7 +19,7 @@ import {
 import { isUuid } from '@replyo/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { member } from '../access.js';
+import { can, member } from '../access.js';
 import type { DashboardContext, RouteSpec } from '../context.js';
 import { queryString } from '../http.js';
 import { idParam, readBody } from '../input.js';
@@ -110,9 +110,12 @@ export function inboxRoutes(ctx: DashboardContext): RouteSpec[] {
       path: '/api/conversations/:conversationId/hand-back',
       access: 'inbox:work',
       async handler(req, res) {
-        const { tenantId } = member(res);
+        const { tenantId, user, role } = member(res);
         const id = idParam(req, 'conversationId', 'That conversation');
-        await handBackToAi(db, tenantId, id);
+        await handBackToAi(db, tenantId, id, {
+          userId: user.id,
+          canAssign: can(role, 'inbox:assign'),
+        });
         changed(tenantId, id);
         res.json({ ok: true });
       },
@@ -122,9 +125,12 @@ export function inboxRoutes(ctx: DashboardContext): RouteSpec[] {
       path: '/api/conversations/:conversationId/resolve',
       access: 'inbox:work',
       async handler(req, res) {
-        const { tenantId } = member(res);
+        const { tenantId, user, role } = member(res);
         const id = idParam(req, 'conversationId', 'That conversation');
-        await resolveConversation(db, tenantId, id);
+        await resolveConversation(db, tenantId, id, {
+          userId: user.id,
+          canAssign: can(role, 'inbox:assign'),
+        });
         changed(tenantId, id);
         res.json({ ok: true });
       },
@@ -214,7 +220,8 @@ export function inboxRoutes(ctx: DashboardContext): RouteSpec[] {
         // Never run as a page, whatever is inside (T-106).
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-        res.setHeader('Cache-Control', 'private, max-age=300');
+        // A customer's photo stays out of every cache, the browser's too (T-108).
+        res.setHeader('Cache-Control', 'no-store');
         res.send(file.body);
       },
     },

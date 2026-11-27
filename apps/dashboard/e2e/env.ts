@@ -1,7 +1,8 @@
 /** Track C's own ports, database and Redis for running the stack (docs/TRACKS.md). */
 import { TEST_DATABASE, testUrls } from '../../../test/support.js';
 
-const database = `${TEST_DATABASE}_e2e`;
+// Not the web chat's Playwright database (_e2e_web): each stack drops its own on start.
+const database = `${TEST_DATABASE}_e2e_dash`;
 const inE2e = (url: string) => url.replace(`/${TEST_DATABASE}`, `/${database}`);
 
 export const E2E = {

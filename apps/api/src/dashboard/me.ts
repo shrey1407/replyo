@@ -25,11 +25,11 @@ export function createMe(ctx: Pick<DashboardContext, 'pool' | 'access' | 'db'>) 
     }
     const active = accounts.find((a) => a.tenantId === activeId);
     // The plan's standing, for the banners every page shows (D-111): a trial running out, a
-    // failed payment, a lapsed plan.
+    // failed payment, a lapsed plan. The plans are read first: inside the account's
+    // transaction, a second connection from the pool could wait on a full pool forever.
+    const plans = active ? await cachedPlans(db) : [];
     const standing = active
-      ? await withTenant(db, active.tenantId, async (tx) =>
-          entitlementsIn(tx, await cachedPlans(db)),
-        )
+      ? await withTenant(db, active.tenantId, (tx) => entitlementsIn(tx, plans))
       : null;
     return {
       user: { id: user.id, name: user.name, email: user.email, twoStep: user.twoStep },

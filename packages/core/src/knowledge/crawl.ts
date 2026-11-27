@@ -5,7 +5,20 @@ import { FetchRefusedError, type SafeFetcher } from './safe-fetch.js';
  * Reading an owner's website (ARCHITECTURE §7): the sitemap first, else links from the start
  * page on the same site; robots.txt respected; at most 50 pages, 2 levels deep, 2 MB and 10 s per
  * page (EC-E05 – EC-E07, EC-E19).
+ *
+ * Everything read here is the site's own text, handled on the worker's one event loop: a
+ * regular expression that backtracks can be made to take minutes on a crafted 2 MB file, and
+ * an endless list can take as long, freezing replies for every account. So the site's files are
+ * read with plain scans, and every list taken from them is capped.
  */
+
+/** Only the start of a robots.txt counts, as for Google (500 KiB); and only so many rules. */
+const ROBOTS_MAX_CHARS = 512 * 1024;
+const ROBOTS_MAX_RULES = 1_000;
+/** `<loc>` entries looked at in one sitemap; only `maxPages` of them are ever read. */
+const SITEMAP_MAX_ENTRIES = 1_000;
+/** Addresses the crawler keeps track of: plenty for 50 pages, and no endless queue. */
+const MAX_KNOWN_URLS = 1_000;
 
 export interface CrawlLimits {
   maxPages: number;
@@ -41,12 +54,16 @@ export function parseRobots(text: string): { disallow: string[]; sitemaps: strin
   const sitemaps: string[] = [];
   let applies = false;
   let inAgents = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/#.*/, '').trim();
-    const match = /^([a-z-]+)\s*:\s*(.*)$/i.exec(line);
-    if (!match) continue;
-    const field = match[1]!.toLowerCase();
-    const value = match[2]!.trim();
+  // Lines end in CR, LF or both (RFC 9309).
+  for (const raw of text.slice(0, ROBOTS_MAX_CHARS).split(/\r\n|\r|\n/)) {
+    const hash = raw.indexOf('#');
+    const line = hash >= 0 ? raw.slice(0, hash) : raw;
+    // "Field: value", split at the colon (a pattern for the whole line backtracked on long ones).
+    const colon = line.indexOf(':');
+    if (colon < 0) continue;
+    const field = line.slice(0, colon).trim().toLowerCase();
+    if (!/^[a-z-]+$/.test(field)) continue;
+    const value = line.slice(colon + 1).trim();
     if (field === 'sitemap') {
       sitemaps.push(value);
     } else if (field === 'user-agent') {
@@ -56,17 +73,49 @@ export function parseRobots(text: string): { disallow: string[]; sitemaps: strin
       inAgents = true;
     } else {
       inAgents = false;
-      if (field === 'disallow' && applies && value) disallow.push(value);
+      if (field === 'disallow' && applies && value && disallow.length < ROBOTS_MAX_RULES) {
+        disallow.push(value);
+      }
     }
   }
   return { disallow, sitemaps };
+}
+
+/**
+ * The addresses in a sitemap's `<loc>` tags (at most `max`), found with `indexOf`: one pass
+ * over the text, however it's written.
+ */
+export function sitemapLocations(xml: string, max: number): string[] {
+  // Tags in any case, as before; only A–Z change, so positions stay the same in both copies.
+  const lower = xml.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  const locations: string[] = [];
+  let at = 0;
+  while (locations.length < max) {
+    const open = lower.indexOf('<loc>', at);
+    if (open < 0) break;
+    const start = open + '<loc>'.length;
+    // The address runs to the next tag, which must close it.
+    const end = lower.indexOf('<', start);
+    if (end < 0) break;
+    if (lower.startsWith('</loc>', end)) {
+      const location = xml.slice(start, end).trim().replaceAll('&amp;', '&');
+      if (location) locations.push(location);
+    }
+    at = end;
+  }
+  return locations;
 }
 
 /** Same page, however it was linked: no fragment, no trailing slash on paths. */
 function normalise(url: string): string {
   const u = new URL(url);
   u.hash = '';
-  if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, '');
+  // A loop from the end: a pattern for "slashes at the end" backtracked on a long run of
+  // slashes in the middle of a path.
+  const path = u.pathname;
+  let end = path.length;
+  while (end > 1 && path[end - 1] === '/') end -= 1;
+  if (end < path.length) u.pathname = path.slice(0, end);
   return u.toString();
 }
 
@@ -101,28 +150,33 @@ export async function crawlSite(
   };
 
   // The sitemap, when there is one, lists the pages the owner wants found.
-  const fromSitemap: string[] = [];
+  const fromSitemap = new Set<string>();
   const sitemapQueue = [...robots.sitemaps, `${origin}/sitemap.xml`].slice(0, 4);
   for (const sitemap of sitemapQueue) {
-    if (fromSitemap.length >= limits.maxPages) break;
+    if (fromSitemap.size >= limits.maxPages || Date.now() > deadline) break;
+    let xml: string;
     try {
-      const xml = await fetchText(sitemap, 'application/xml,text/xml');
-      for (const match of xml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)) {
-        const loc = match[1]!.replace(/&amp;/g, '&');
-        if (/sitemap/i.test(loc) && /\.xml/i.test(loc) && sitemapQueue.length < 6) {
-          sitemapQueue.push(loc); // a sitemap index: read a few of its sitemaps
-        } else if (allowed(loc)) {
-          fromSitemap.push(normalise(loc));
-        }
-      }
+      xml = await fetchText(sitemap, 'application/xml,text/xml');
     } catch {
-      // No sitemap: follow links instead.
+      continue; // No sitemap: follow links instead.
+    }
+    for (const loc of sitemapLocations(xml, SITEMAP_MAX_ENTRIES)) {
+      if (fromSitemap.size >= limits.maxPages || Date.now() > deadline) break;
+      if (/sitemap/i.test(loc) && /\.xml/i.test(loc) && sitemapQueue.length < 6) {
+        sitemapQueue.push(loc); // a sitemap index: read a few of its sitemaps
+        continue;
+      }
+      try {
+        if (allowed(loc)) fromSitemap.add(normalise(loc));
+      } catch {
+        // Not an address: one bad entry doesn't spoil the rest.
+      }
     }
   }
 
   const queue: { url: string; depth: number }[] = [
     { url: normalise(start), depth: 0 },
-    ...[...new Set(fromSitemap)].map((url) => ({ url, depth: limits.maxDepth })),
+    ...[...fromSitemap].map((url) => ({ url, depth: limits.maxDepth })),
   ];
   const seen = new Set(queue.map((q) => q.url));
   const result: CrawlResult = { pages: [], skipped: [] };
@@ -162,6 +216,7 @@ export async function crawlSite(
     }
     if (depth < limits.maxDepth) {
       for (const link of page.links) {
+        if (seen.size >= MAX_KNOWN_URLS) break;
         let next: string;
         try {
           next = normalise(link);

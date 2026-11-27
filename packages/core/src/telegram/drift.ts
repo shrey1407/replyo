@@ -3,15 +3,24 @@ import type { Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
-import { telegramTokenContext } from './connect.js';
+import { ownersOf } from '../accounts/lifecycle.js';
+import { oneLine, type AlertMailer } from '../skills/housekeeping.js';
+import { telegramTokenContext, telegramWebhookUrl } from './connect.js';
 
-const { channels, telegramBots } = schema;
+const { bots, channels, telegramBots } = schema;
 
 export interface DriftCheckDependencies {
   pool: pg.Pool;
   db: Db;
   keyring: Keyring;
   telegramBaseUrl: string;
+  /**
+   * The api's public base URL, which webhooks were set with (APP_BASE_URL): the whole URL must
+   * be ours. Without it only the path is compared — which a copied path on another host passes.
+   */
+  webhookBaseUrl?: string;
+  /** Owners hear about a hijacked bot by email (unset: the log and the dashboard only). */
+  mailer?: AlertMailer;
   logger: {
     warn(obj: object, msg?: string): void;
     error(obj: object, msg?: string): void;
@@ -61,9 +70,11 @@ async function checkOne(
         token: telegramBots.tokenCiphertext,
         username: telegramBots.username,
         webhookKey: channels.webhookKey,
+        name: bots.name,
       })
       .from(telegramBots)
       .innerJoin(channels, eq(channels.id, telegramBots.channelId))
+      .innerJoin(bots, eq(bots.id, channels.botId))
       .where(eq(telegramBots.channelId, channelId)),
   );
   if (!bot?.token || !bot.webhookKey) return false;
@@ -90,7 +101,9 @@ async function checkOne(
     throw err;
   }
 
-  const ours = info.url.endsWith(`/webhooks/telegram/${bot.webhookKey}`);
+  const ours = deps.webhookBaseUrl
+    ? info.url === telegramWebhookUrl(deps.webhookBaseUrl, bot.webhookKey)
+    : info.url.endsWith(`/webhooks/telegram/${bot.webhookKey}`);
   const telegramError = info.last_error_message
     ? `${new Date((info.last_error_date ?? 0) * 1000).toISOString()} ${info.last_error_message}`
     : null;
@@ -115,6 +128,43 @@ async function checkOne(
       { channel_id: channelId, bot: `@${bot.username}` },
       "this bot's webhook was changed by someone else: the token may have leaked",
     );
+    await tellOwners(deps, tenantId, { username: bot.username, name: bot.name });
   }
   return !ours;
+}
+
+/**
+ * The owners are told what happened and what to do (ARCHITECTURE §18.7). Once: the channel is
+ * in `error` now, and only active ones are checked. Best effort — the log and the dashboard
+ * say it too.
+ */
+async function tellOwners(
+  deps: DriftCheckDependencies,
+  tenantId: string,
+  bot: { username: string; name: string },
+) {
+  if (!deps.mailer) return;
+  try {
+    for (const owner of await ownersOf(deps.db, tenantId)) {
+      await deps.mailer.send({
+        to: owner.email,
+        subject: oneLine(
+          `Action needed: Telegram bot @${bot.username} may be in someone else's hands`,
+        ),
+        text: [
+          `Hi ${oneLine(owner.name)},`,
+          '',
+          `Someone changed where the Telegram bot @${bot.username} (${oneLine(bot.name)} on Replyo) sends its messages. Only someone with the bot's token can do that, so the token has probably leaked.`,
+          'Replyo has stopped using the bot, and did not change it back: whoever has the token could simply do it again.',
+          '',
+          `What to do: in Telegram, open @BotFather, send /revoke and choose @${bot.username}. Then connect the bot again on the Bots page with the new token.`,
+        ].join('\n'),
+      });
+    }
+  } catch (err) {
+    deps.logger.warn(
+      { err, tenant_id: tenantId },
+      'could not email the owners about a hijacked bot',
+    );
+  }
 }

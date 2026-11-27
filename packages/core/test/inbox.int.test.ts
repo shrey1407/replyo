@@ -129,7 +129,10 @@ describe('the team inbox', () => {
     });
 
     // Done: resolved, and the AI answers their next message in the same chat.
-    await resolveConversation(h.db, shop.tenantId, conversationId);
+    await resolveConversation(h.db, shop.tenantId, conversationId, {
+      userId: ela,
+      canAssign: false,
+    });
     expect(await listInbox(h.db, shop.tenantId, { userId: ela, filter: 'done' })).toEqual([
       expect.objectContaining({ conversationId, claimedBy: { id: ela, name: 'Ela' } }),
     ]);
@@ -187,12 +190,91 @@ describe('the team inbox', () => {
       }),
     ).rejects.toMatchObject({ code: 'not_a_member' });
 
-    await handBackToAi(h.db, shop.tenantId, chat!.id);
+    const asEla = { userId: ela, canAssign: false };
+    await handBackToAi(h.db, shop.tenantId, chat!.id, asEla);
     const answered = await shop.receive(textUpdate('and to Delhi?', asha));
     expect(answered.ai).toEqual([expect.objectContaining({ status: 'replied' })]);
-    await expect(handBackToAi(h.db, shop.tenantId, chat!.id)).rejects.toMatchObject({
+    await expect(handBackToAi(h.db, shop.tenantId, chat!.id, asEla)).rejects.toMatchObject({
       code: 'not_with_team',
     });
+  });
+
+  it('only the one who claimed a chat — or an owner or admin — hands it back or resolves it (T-103)', async () => {
+    const shop = await h.business('Claimed Shop');
+    const ela = await teammate(shop.tenantId, 'Ela');
+    const ravi = await teammate(shop.tenantId, 'Ravi');
+    const { conversationId } = await handedOver(shop);
+    await claimConversation(h.db, shop.tenantId, { conversationId, userId: ela });
+
+    const asRavi = { userId: ravi, canAssign: false };
+    for (const end of [handBackToAi, resolveConversation]) {
+      await expect(end(h.db, shop.tenantId, conversationId, asRavi)).rejects.toMatchObject({
+        code: 'claimed_by_other',
+        message: 'Ela is handling this chat.',
+      });
+    }
+    expect(await conversationWork(h.db, shop.tenantId, conversationId)).toMatchObject({
+      mode: 'human',
+      handoff: { claimedBy: { id: ela }, endedAt: null },
+    });
+    // An owner or admin may step in.
+    await resolveConversation(h.db, shop.tenantId, conversationId, {
+      userId: ravi,
+      canAssign: true,
+    });
+    expect(await conversationWork(h.db, shop.tenantId, conversationId)).toMatchObject({
+      mode: 'ai',
+      status: 'resolved',
+    });
+  });
+
+  it("never sends the AI's reply once someone has taken the chat over (D-017)", async () => {
+    const shop = await h.business('Race Shop');
+    const ela = await teammate(shop.tenantId, 'Ela');
+    const asha = await consented(shop);
+    const waiting = await shop.receive(textUpdate('Do you deliver to Pune?', asha), {
+      deliver: false,
+    });
+    const aiReply = waiting.ai[0]!.sends[0]!;
+    const before = sentTo(shop, asha).length;
+
+    // Taking over cancels what the AI had queued.
+    await replyAsAgent(h.db, shop.tenantId, {
+      conversationId: waiting.aiTurns[0]!.conversationId,
+      userId: ela,
+      text: 'Ela here!',
+    });
+    expect(
+      await sendOutboundMessage(
+        { tenantId: shop.tenantId, messageId: aiReply, isLastAttempt: false },
+        h.deps,
+      ),
+    ).toEqual({ status: 'skipped', reason: 'cancelled' });
+    expect(sentTo(shop, asha)).toHaveLength(before);
+
+    // A takeover between the send's checks and the send itself: the reply still stays.
+    const bob = await consented(shop);
+    const next = await shop.receive(textUpdate('Is it cotton?', bob), { deliver: false });
+    const late = next.ai[0]!.sends[0]!;
+    const takeOver = () =>
+      shop.query((tx) =>
+        tx
+          .update(schema.conversations)
+          .set({ mode: 'human' })
+          .where(eq(schema.conversations.id, next.aiTurns[0]!.conversationId)),
+      );
+    const outcome = await sendOutboundMessage(
+      { tenantId: shop.tenantId, messageId: late, isLastAttempt: false },
+      {
+        ...h.deps,
+        pacer: {
+          acquire: async () => (await takeOver(), 0),
+          pauseChannel: () => Promise.resolve(),
+        },
+      },
+    );
+    expect(outcome).toEqual({ status: 'cancelled', reason: 'human_took_over' });
+    expect(sentTo(shop, bob).some((m) => m.text.includes('(mock AI)'))).toBe(false);
   });
 
   it('sends a failed reply again, and only a failed one', async () => {

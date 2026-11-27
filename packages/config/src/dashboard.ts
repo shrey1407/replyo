@@ -28,21 +28,8 @@ function dashboardRules<T extends z.ZodType<Record<string, unknown>>>(schema: T)
   return schema.superRefine((env, ctx) => {
     const fail = (key: string, message: string) =>
       ctx.addIssue({ code: 'custom', path: [key], message });
-    // Billing is all or nothing: a key without its secret, or no webhook secret, is a mistake.
-    const billing = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'];
-    const set = billing.filter((key) => env[key] !== undefined);
-    if (set.length > 0 && set.length < billing.length) {
-      for (const key of billing.filter((k) => !set.includes(k))) {
-        fail(key, 'is needed too: set all three Razorpay values, or none');
-      }
-    }
+    // Billing's own rules are in withEnvironmentRules: the worker has the keys too.
     if (env.NODE_ENV !== 'production') return;
-    if (
-      typeof env.RAZORPAY_API_BASE_URL === 'string' &&
-      !env.RAZORPAY_API_BASE_URL.startsWith('https://')
-    ) {
-      fail('RAZORPAY_API_BASE_URL', 'must be https in production');
-    }
     if (env.AUTH_SECRET === DEV_AUTH_SECRET) fail('AUTH_SECRET', 'is the public development value');
     if (typeof env.DASHBOARD_URL === 'string' && !env.DASHBOARD_URL.startsWith('https://')) {
       fail('DASHBOARD_URL', 'must be https in production');

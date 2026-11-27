@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Billing with your own Razorpay test account (Phase 6, D-110): saves its test-mode key ID, key
-# secret and webhook secret to .env, and points the api at Razorpay instead of the local fake.
+# secret and webhook secret to .env, and points the api and worker at Razorpay instead of the fake.
 #
 #   bash scripts/set-razorpay-keys.sh
 #
@@ -10,10 +10,11 @@
 #
 # Where to find them (Razorpay Dashboard, Test Mode switched on):
 #   * Account & Settings → API Keys → Generate Test Key: the key ID and the key secret.
-#   * Account & Settings → Webhooks → Add New Webhook: choose your own webhook secret, the
-#     URL https://<your tunnel>/webhooks/razorpay, and the subscription.* and payment.failed
-#     events. Without a public URL, "Check again" on the Billing page asks Razorpay instead.
-# Then run `docker compose up -d --wait` so the api picks them up.
+#   * Account & Settings → Webhooks → Add New Webhook: choose your own webhook secret (letters,
+#     digits and _ . + / = - only), the URL https://<your tunnel>/webhooks/razorpay, and the
+#     subscription.* and payment.failed events. Without a public URL, "Check again" on the
+#     Billing page asks Razorpay instead.
+# Then run `docker compose up -d --wait` so the api and worker pick them up.
 #
 # To go back to the local fake: delete the four RAZORPAY_ lines from .env.
 set -euo pipefail
@@ -21,6 +22,10 @@ umask 077
 cd "$(dirname "$0")/.."
 
 trap 'stty echo 2>/dev/null || true' EXIT
+
+# The values go into .env as they are, unquoted, where Docker and Node read $, #, quotes and
+# the like differently: only these characters are taken.
+SAFE='^[A-Za-z0-9_.+/=-]+$'
 
 IFS= read -r -p "Razorpay test key ID (rzp_test_…, shown): " key_id
 key_id=${key_id//[[:space:]]/}
@@ -40,12 +45,20 @@ if [[ ${#key_secret} -lt 10 ]]; then
   printf "That key secret looks too short. Nothing saved.\n" >&2
   exit 1
 fi
+if [[ ! $key_secret =~ $SAFE ]]; then
+  printf "That key secret has characters other than letters, digits and _ . + / = -. Nothing saved.\n" >&2
+  exit 1
+fi
 
 IFS= read -rs -p "Webhook secret you chose in Razorpay (hidden), then press Enter: " webhook_secret
 printf '\n' >&2
 webhook_secret=${webhook_secret//[[:space:]]/}
 if [[ ${#webhook_secret} -lt 12 ]]; then
   printf "The webhook secret needs 12 characters or more. Nothing saved.\n" >&2
+  exit 1
+fi
+if [[ ! $webhook_secret =~ $SAFE ]]; then
+  printf "Use only letters, digits and _ . + / = - in the webhook secret (change it in Razorpay too). Nothing saved.\n" >&2
   exit 1
 fi
 

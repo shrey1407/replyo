@@ -15,6 +15,7 @@ import {
   type IngestDependencies,
   type AlertMailer,
   type ProcessEventDependencies,
+  type RazorpayClient,
   type SendDependencies,
 } from '@replyo/core';
 import type { Logger } from '@replyo/observability';
@@ -55,7 +56,11 @@ export function startJobWorkers(options: {
   core: ProcessEventDependencies &
     SendDependencies &
     AiTurnDependencies &
-    IngestDependencies & { mailer?: AlertMailer };
+    IngestDependencies & {
+      mailer?: AlertMailer;
+      /** Razorpay, when its keys are set: a deleted account's subscription is cancelled first. */
+      razorpay?: RazorpayClient | null;
+    };
   /** The burst pause before an AI turn (D-007). */
   aiDebounceMs: number;
   /** Housekeeping (reconciler, webhook drift check). Off in tests that don't need it. */
@@ -64,6 +69,8 @@ export function startJobWorkers(options: {
     waitSeconds?: number;
     sendingSeconds?: number;
     onlyTenants?: readonly string[];
+    /** Where Telegram webhooks point (APP_BASE_URL): the drift check compares the whole URL. */
+    webhookBaseUrl?: string;
   };
   logger: Logger;
 }): JobWorkers {
@@ -170,7 +177,13 @@ export function startJobWorkers(options: {
         QUEUE_NAMES.maintenance,
         async (job) => {
           const deps = { ...core, pool: options.maintenance!.pool, logger };
-          if (job.name === 'telegram-webhook-check') return checkTelegramWebhooks(deps);
+          if (job.name === 'telegram-webhook-check') {
+            const { webhookBaseUrl } = options.maintenance!;
+            return checkTelegramWebhooks({
+              ...deps,
+              ...(webhookBaseUrl ? { webhookBaseUrl } : {}),
+            });
+          }
           // Phase 5: handoff summaries, 15-minute alerts and owner emails.
           if (job.name === 'skills-housekeeping') {
             return runSkillsHousekeeping(deps, { onlyTenants: options.maintenance!.onlyTenants });
@@ -258,11 +271,13 @@ export function startJobWorkers(options: {
     // Imported orders keep keyed hashes of customers' phones and emails (Phase 5): erasure
     // matches them with the same pepper.
     pepper: core.pepper,
-    // Accounts whose owners deleted them 30 days ago go for good (Phase 6, D-108).
+    // Accounts whose owners deleted them 30 days ago go for good (Phase 6, D-108). Without
+    // Razorpay, one with a subscription still open waits for a run that has it.
     closing: {
       keyring: core.keyring,
       telegramBaseUrl: core.telegramBaseUrl,
       ...(core.mailer ? { mailer: core.mailer } : {}),
+      razorpay: core.razorpay ?? null,
     },
     logger,
   });

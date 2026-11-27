@@ -98,6 +98,46 @@ const accentOf = (appearance: Record<string, unknown> | undefined) => {
   return typeof value === 'string' && ACCENT.test(value) ? value : undefined;
 };
 
+const FONT =
+  'font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Noto Sans Devanagari",sans-serif';
+const CARD =
+  'background:#fff;border:1px solid rgba(15,15,30,.08);box-shadow:0 1px 2px rgba(15,15,30,.05),0 24px 60px -24px rgba(15,15,30,.3)';
+
+/**
+ * The link page's look, mobile first. On a phone the chat is the whole page (its own header
+ * names the bot, so the page's heading is there only for screen readers). On a computer the
+ * chat sits in a frame on a soft background tinted with the bot's colour, under its name, with
+ * a QR code card beside it on wide screens to carry on by phone. `--accent` is set per page.
+ */
+const LINK_PAGE_CSS =
+  `html,body{margin:0;height:100%}body{${FONT};color:#18181b;background:#fff;-webkit-font-smoothing:antialiased}` +
+  '.intro{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}' +
+  '#replyo{height:100%}.chat{height:100%}.qr{display:none}' +
+  '.page{height:100vh;height:100dvh;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom)}' +
+  '@media (min-width:721px){' +
+  'html,body{height:auto}' +
+  'body{box-sizing:border-box;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;padding:28px 24px;background:#f3f4f7;' +
+  'background:radial-gradient(900px 480px at 50% -160px,color-mix(in srgb,var(--accent) 22%,transparent),transparent),#f3f4f7}' +
+  '.intro{position:static;width:min(440px,100%);height:auto;margin:0 auto 20px;overflow:visible;clip:auto;white-space:normal;display:flex;align-items:center;gap:14px}' +
+  '.mark{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--accent);color:#fff;font-size:19px;font-weight:700;box-shadow:0 6px 16px -6px var(--accent)}' +
+  '.intro h1{margin:0;font-size:20px;line-height:1.25;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}' +
+  '.intro p{margin:2px 0 0;color:#52525b;font-size:14.5px;line-height:1.4}' +
+  '#replyo{flex:1;display:flex;height:auto}' +
+  '.page{flex:1;display:flex;align-items:center;justify-content:center;gap:28px;height:auto;padding:0}' +
+  `.chat{flex:none;width:min(440px,100%);height:min(700px,calc(100vh - 150px));height:min(700px,calc(100dvh - 150px));min-height:440px;border-radius:20px;overflow:hidden;${CARD}}` +
+  '}' +
+  '@media (min-width:960px){' +
+  '.intro{width:min(692px,100%)}' +
+  `.qr{display:flex;flex-direction:column;align-items:center;gap:12px;width:224px;box-sizing:border-box;padding:20px 18px 18px;border-radius:18px;${CARD};color:#52525b;font-size:13.5px;line-height:1.4;text-align:center}` +
+  '.qr img{display:block;width:176px;height:176px}.qr p{margin:0}' +
+  '}';
+
+/** A link that leads nowhere: a small card saying so. */
+const MISSING_PAGE_CSS =
+  `html,body{margin:0;height:100%}body{${FONT};color:#18181b;background:#f3f4f7;display:grid;place-items:center;padding:24px;box-sizing:border-box}` +
+  `main{max-width:340px;padding:28px;border-radius:18px;text-align:center;${CARD}}` +
+  'h1{margin:0 0 6px;font-size:19px;letter-spacing:-.01em}p{margin:0;color:#52525b;line-height:1.5}p+p{margin-top:6px;font-size:14px}';
+
 export function webPagesRouter(deps: WebPagesDependencies): Router {
   const router = Router();
   const assets = deps.assetsDir ?? findWebChatAssets();
@@ -143,6 +183,13 @@ export function webPagesRouter(deps: WebPagesDependencies): Router {
         message: "This site isn't on the bot's list of allowed websites.",
       });
     }
+    // A paused or draft bot, or an account that is suspended or closing (D-108: its keys all
+    // read 'paused'), draws no bubble at all (EC-I110, EC-Q07).
+    if (key.botStatus !== 'live') {
+      return res
+        .status(403)
+        .json({ error: 'bot_unavailable', message: "This chat isn't available right now." });
+    }
     const [bot] = await withTenant(deps.db, key.tenantId, (tx) =>
       tx
         .select({ name: bots.name, appearance: bots.appearance })
@@ -173,6 +220,18 @@ export function webPagesRouter(deps: WebPagesDependencies): Router {
         nonce,
       );
     }
+    if (key.botStatus !== 'live') {
+      return sendPage(
+        res,
+        {
+          status: 403,
+          frameAncestors,
+          title: 'Not available',
+          body: '<p>This chat isn’t available right now.</p>',
+        },
+        nonce,
+      );
+    }
     const [bot] = await withTenant(deps.db, key.tenantId, (tx) =>
       tx
         .select({ name: bots.name, appearance: bots.appearance })
@@ -198,14 +257,34 @@ export function webPagesRouter(deps: WebPagesDependencies): Router {
     const nonce = randomBytes(16).toString('base64');
     const handle = String(req.params.handle);
     const found = await resolveBotHandle(deps.pool, handle);
-    if (!found || found.status !== 'live' || !assets) {
+    // A real bot that isn't answering now (paused, a draft, its account suspended or closing)
+    // says so, instead of pretending the link is wrong (EC-Q07).
+    if (found && found.status !== 'live' && assets) {
+      return sendPage(
+        res,
+        {
+          status: 503,
+          frameAncestors: "'none'",
+          title: 'Chat not available',
+          head: `<style nonce="${nonce}">${MISSING_PAGE_CSS}</style>`,
+          body:
+            '<main><h1>This chat isn’t available right now</h1>' +
+            '<p>It’s paused for the moment. Please try again later.</p></main>',
+        },
+        nonce,
+      );
+    }
+    if (!found || !assets) {
       return sendPage(
         res,
         {
           status: 404,
           frameAncestors: "'none'",
           title: 'Chat not found',
-          body: '<p>This chat link doesn’t exist.</p>',
+          head: `<style nonce="${nonce}">${MISSING_PAGE_CSS}</style>`,
+          body:
+            '<main><h1>Chat not found</h1><p>This chat link doesn’t exist.</p>' +
+            '<p>Check the address, or ask for a new link.</p></main>',
         },
         nonce,
       );
@@ -218,6 +297,7 @@ export function webPagesRouter(deps: WebPagesDependencies): Router {
     );
     const accent = accentOf(bot?.appearance);
     const name = bot?.name ?? handle;
+    const initial = (Array.from(name.trim())[0] ?? '•').toUpperCase();
     sendPage(
       res,
       {
@@ -225,14 +305,11 @@ export function webPagesRouter(deps: WebPagesDependencies): Router {
         title: `${name} — chat`,
         head:
           `<meta name="description" content="${escapeHtml(`Chat with ${name}`)}">` +
-          `<style nonce="${nonce}">html,body{margin:0;height:100%;background:#eef0f4}` +
-          '.page{display:flex;gap:32px;align-items:center;justify-content:center;height:100vh;height:100dvh;padding:24px;box-sizing:border-box;font-family:system-ui,sans-serif}' +
-          '.chat{width:min(460px,100%);height:min(760px,100%);border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 20px 60px rgba(15,15,30,.15)}' +
-          '.qr{display:flex;flex-direction:column;align-items:center;gap:12px;color:#5f5f6b;font-size:14px}' +
-          '.qr img{background:#fff;border-radius:12px;padding:8px}' +
-          '@media (max-width:720px){.page{padding:0}.chat{width:100%;height:100%;border-radius:0;box-shadow:none}.qr{display:none}}' +
-          '</style>',
+          // The accent passed ACCENT's test: a # and hex digits only.
+          `<style nonce="${nonce}">:root{--accent:${accent ?? '#4f46e5'}}${LINK_PAGE_CSS}</style>`,
         body:
+          `<header class="intro"><span class="mark" aria-hidden="true">${escapeHtml(initial)}</span>` +
+          `<div><h1>${escapeHtml(name)}</h1><p>Ask a question and get an answer straight away, any time.</p></div></header>` +
           `<div id="replyo" data-handle="${escapeHtml(handle)}" data-nonce="${nonce}"${accent ? ` data-accent="${accent}"` : ''}></div>` +
           '<script src="/v1/assets/link.js" defer></script>',
       },

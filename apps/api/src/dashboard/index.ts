@@ -12,6 +12,7 @@ import {
   FILE_LIMITS,
   passwordResetEmail,
   verifyEmailMessage,
+  type MailMessage,
   type Mailer,
   type RazorpayClient,
   type SafeFetcher,
@@ -29,7 +30,7 @@ import type { DashboardContext, RouteSpec } from './context.js';
 import { dashboardErrors } from './http.js';
 import { createLive } from './live.js';
 import { createMe } from './me.js';
-import { createRateLimiter } from './rate-limit.js';
+import { createRateLimiter, type Attempt } from './rate-limit.js';
 import { accountLifecycleRoutes } from './routes/account-lifecycle.js';
 import { billingRoutes } from './routes/billing.js';
 import { insightsRoutes } from './routes/insights.js';
@@ -37,7 +38,7 @@ import { botRoutes } from './routes/bots.js';
 import { contentRoutes } from './routes/content.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { privacyRoutes } from './routes/privacy.js';
-import { sessionRoutes, type SignInLimiter } from './routes/session.js';
+import { sessionRoutes, type EmailKind, type SignInLimiter } from './routes/session.js';
 import { teamRoutes } from './routes/team.js';
 import { twoStepRoutes } from './routes/two-step.js';
 import { createTurnstileVerifier } from '../chat/turnstile.js';
@@ -82,6 +83,8 @@ export interface Dashboard {
 const PER_USER = { max: 600, windowSeconds: 60 };
 /** Sign-ups from one address in an hour before the bot check switches on (D-106). */
 const SIGN_UPS_BEFORE_CHECK = 3;
+/** Emails of one kind anyone can make us send to one address, in an hour (T-77). */
+const EMAILS_PER_ADDRESS = { max: 3, windowSeconds: 3_600 };
 
 export function createDashboard(deps: DashboardDependencies): Dashboard {
   const config = deps.config ?? loadOrExit(() => loadDashboardConfig());
@@ -93,6 +96,35 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...config.DASHBOARD_ORIGINS,
     new URL(config.DASHBOARD_URL).origin,
   ]);
+
+  const limiter = createRateLimiter(redis, {
+    prefix: config.DASHBOARD_REDIS_PREFIX,
+    secret: config.AUTH_SECRET,
+  });
+  const quietly =
+    <T>(fallback: T, work: () => Promise<T>) =>
+    async () => {
+      try {
+        return await work();
+      } catch (err) {
+        logger.warn({ err }, 'rate limit store unavailable');
+        return fallback;
+      }
+    };
+  /** A few emails of each kind an hour per address, so no form can flood an inbox. */
+  const allowEmailTo = (kind: EmailKind, email: string) =>
+    quietly(true, async () => (await limiter.hit(`email-${kind}`, email, EMAILS_PER_ADDRESS)).ok)();
+  /**
+   * Open sign-up's emails (D-106), which anyone can trigger for any address. Not awaited:
+   * answering at once, whether or not the address has an account (or had enough email this
+   * hour, when nothing is sent), gives nothing away through timing.
+   */
+  const sendLimited = (kind: EmailKind, message: MailMessage) => {
+    void (async () => {
+      if (await allowEmailTo(kind, message.to)) await mailer.send(message);
+      else logger.info({ kind }, 'email not sent: enough to this address this hour');
+    })().catch((err: unknown) => logger.warn({ err, kind }, 'email failed'));
+  };
 
   const auth = createAuthService({
     pool,
@@ -116,30 +148,24 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     },
     // Every session already ended; their live connections end too.
     onPasswordReset: (user) => live.events.disconnect({ user: user.id }),
-    // Open sign-up (Phase 6): the same "not awaited" rule, for the same reason.
+    // Open sign-up (Phase 6): sign-up, signing in unconfirmed and "send it again" all end here.
     sendVerificationEmail: ({ user, token }) => {
-      void mailer
-        .send(
-          verifyEmailMessage({ to: user.email, name: user.name, link: links.verifyEmail(token) }),
-        )
-        .catch((err: unknown) => logger.warn({ err }, 'verification email failed'));
+      sendLimited(
+        'verify-email',
+        verifyEmailMessage({ to: user.email, name: user.name, link: links.verifyEmail(token) }),
+      );
       return Promise.resolve();
     },
     sendExistingAccountNotice: ({ user }) => {
-      void mailer
-        .send(
-          existingAccountMessage({ to: user.email, name: user.name, signInLink: links.signIn() }),
-        )
-        .catch((err: unknown) => logger.warn({ err }, 'existing-account email failed'));
+      sendLimited(
+        'existing-account',
+        existingAccountMessage({ to: user.email, name: user.name, signInLink: links.signIn() }),
+      );
       return Promise.resolve();
     },
     logger,
   });
 
-  const limiter = createRateLimiter(redis, {
-    prefix: config.DASHBOARD_REDIS_PREFIX,
-    secret: config.AUTH_SECRET,
-  });
   const access = createAccess({
     db,
     pool,
@@ -162,24 +188,30 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...(deps.socketRecheckMs ? { recheckMs: deps.socketRecheckMs } : {}),
   });
 
-  const quietly =
-    <T>(fallback: T, work: () => Promise<T>) =>
-    async () => {
-      try {
-        return await work();
-      } catch (err) {
-        logger.warn({ err }, 'rate limit store unavailable');
-        return fallback;
-      }
-    };
+  // Who is guessing a password (EC-I08): an address from one IP at sign-in, or the signed-in
+  // person. Email addresses and IPs hold no spaces, so no two guessers share a name.
+  const fromIp = (email: string, ip: string) => `sign-in ${email} ${ip}`;
+  const fromSession = (email: string) => `signed-in ${email}`;
+  // With Redis down, sign-in still works: the passwords are checked, just not counted.
+  const unlimited: Attempt = { allowed: true, attempt: 0 };
   const signInLimiter: SignInLimiter = {
+    beginSignIn: (email, ip, botCheckPassed) =>
+      quietly(unlimited, () => limiter.beginAttempt(fromIp(email, ip), email, !botCheckPassed))(),
+    failedSignIn: (email, ip, attempt) =>
+      quietly(undefined, () => limiter.failedAttempt(fromIp(email, ip), email, attempt))(),
+    succeededSignIn: (email, ip) =>
+      quietly(undefined, () => limiter.succeededAttempt(fromIp(email, ip), email))(),
     begin: (email) =>
-      quietly({ allowed: true, retryAfter: 0, attempt: 0 }, () =>
-        limiter.beginAttempt('sign-in', email),
-      )(),
+      quietly(unlimited, () => limiter.beginAttempt(fromSession(email), email, false))(),
     failed: (email, attempt) =>
-      quietly(undefined, () => limiter.failedAttempt('sign-in', email, attempt))(),
-    succeeded: (email) => quietly(undefined, () => limiter.clearFailures('sign-in', email))(),
+      quietly(undefined, () => limiter.failedAttempt(fromSession(email), email, attempt))(),
+    succeeded: (email) =>
+      quietly(undefined, () => limiter.succeededAttempt(fromSession(email), email))(),
+    passwordReset: (email, ip) =>
+      quietly(undefined, () =>
+        limiter.forgetAttempts(email, [fromIp(email, ip), fromSession(email)]),
+      )(),
+    allowEmailTo,
     signUpNeedsCheck: (ip) =>
       quietly(
         false,
@@ -273,7 +305,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...accountLifecycleRoutes(ctx),
     ...billingRoutes(ctx),
     ...insightsRoutes(ctx),
-    ...teamRoutes(ctx),
+    ...teamRoutes(ctx, signInLimiter),
     ...botRoutes(ctx),
     ...contentRoutes(ctx),
     ...conversationRoutes(ctx),

@@ -40,12 +40,17 @@ const billing = async (member: TestMember) =>
 const days = (iso: string | null) =>
   Math.round((new Date(iso!).getTime() - Date.now()) / 86_400_000);
 
+/** The Razorpay subscription behind a checkout page's address. */
+const subscriptionOf = (url: string) =>
+  /\/razorpay\/checkout\/(sub_[A-Za-z0-9_-]+)$/.exec(url)![1]!;
+const atRazorpay = (id: string) => h.telegram.razorpay.subscriptions.get(id);
+
 /** An owner whose account is on a paid plan, paid on the fake's page. */
 async function paying(planId = 'starter') {
   const shop = await h.newAccount(`Paying ${h.unique()}`);
   const owner = await h.member(shop, 'owner');
   const checkout = await owner.client.post<{ url: string }>('/api/billing/checkout', { planId });
-  const subscriptionId = /\/razorpay\/checkout\/(sub_[A-Za-z0-9_-]+)$/.exec(checkout.body.url)![1]!;
+  const subscriptionId = subscriptionOf(checkout.body.url);
   await h.telegram.razorpay.charge(subscriptionId);
   return { shop, owner, subscriptionId };
 }
@@ -135,6 +140,59 @@ describe('choosing a plan', () => {
     expect(
       (await owner.client.post('/api/billing/checkout', { planId: 'growth' })).body.error,
     ).toBe('already_subscribed');
+  });
+});
+
+describe('one checkout at a time', () => {
+  it('a new checkout cancels the unfinished one first: its page can no longer be paid', async () => {
+    const shop = await h.newAccount('Two Tabs Shop');
+    const owner = await h.member(shop, 'owner');
+    const first = await owner.client.post<{ url: string }>('/api/billing/checkout', {
+      planId: 'starter',
+    });
+    const second = await owner.client.post<{ url: string }>('/api/billing/checkout', {
+      planId: 'growth',
+    });
+    expect(second.body.url).not.toBe(first.body.url);
+    expect(atRazorpay(subscriptionOf(first.body.url))?.status).toBe('cancelled');
+    expect((await billing(owner)).subscription).toMatchObject({
+      planId: 'growth',
+      status: 'created',
+    });
+  });
+
+  it('an older page paid after a newer one was opened is the plan; the newer is cancelled', async () => {
+    const shop = await h.newAccount('Old Tab Shop');
+    const owner = await h.member(shop, 'owner');
+    const older = await owner.client.post<{ url: string }>('/api/billing/checkout', {
+      planId: 'starter',
+    });
+    // A second page, as two checkouts at the same moment (or from before one at a time) left.
+    const newer = h.telegram.razorpay.createSubscription({ plan_id: 'plan_other', notes: {} });
+    await withTenant(h.db, shop, (tx) =>
+      tx.insert(schema.subscriptions).values({
+        tenantId: shop,
+        planId: 'growth',
+        razorpaySubscriptionId: newer.id,
+        status: 'created',
+        shortUrl: newer.short_url,
+      }),
+    );
+    await h.telegram.razorpay.charge(subscriptionOf(older.body.url));
+    await expect.poll(async () => (await billing(owner)).state).toBe('active');
+    expect(await billing(owner)).toMatchObject({
+      plan: { id: 'starter' },
+      subscription: { planId: 'starter', status: 'active' },
+    });
+    await expect.poll(() => atRazorpay(newer.id)?.status).toBe('cancelled');
+    // And it is the one the owner can cancel.
+    const cancelled = await owner.client.post<Billing>('/api/billing/cancel', {
+      confirm: { password: owner.password },
+    });
+    expect(cancelled.body.subscription).toMatchObject({
+      planId: 'starter',
+      cancelsAtCycleEnd: true,
+    });
   });
 });
 
@@ -236,6 +294,44 @@ describe('failed payments', () => {
     const blocked = await owner.client.post('/api/bots', { name: 'Late', template: 'qa' });
     expect(blocked.status).toBe(402);
     expect(String(blocked.body.message)).toMatch(/no paid plan right now/);
+  });
+});
+
+describe('after a payment fails for good', () => {
+  it('the owner can pay again: the halted plan is cancelled, the grace kept meanwhile', async () => {
+    const { owner, subscriptionId } = await paying('starter');
+    await h.telegram.razorpay.failCharge(subscriptionId, true);
+    await expect.poll(async () => (await billing(owner)).state).toBe('halted');
+
+    const again = await owner.client.post<{ url: string }>('/api/billing/checkout', {
+      planId: 'starter',
+    });
+    expect(again.status).toBe(200);
+    expect(atRazorpay(subscriptionId)?.status).toBe('cancelled');
+    // Until the new page is paid, the account works for what is left of its 7 days.
+    const meanwhile = await billing(owner);
+    expect(meanwhile).toMatchObject({
+      lapsed: null,
+      limits: { bots: 3 },
+      subscription: { status: 'created' },
+    });
+    expect(days(meanwhile.graceUntil)).toBe(7);
+
+    await h.telegram.razorpay.charge(subscriptionOf(again.body.url));
+    await expect.poll(async () => (await billing(owner)).state).toBe('active');
+    expect((await billing(owner)).graceUntil).toBeNull();
+  });
+
+  it('or cancel it: it ends now, and the bots stop when the grace runs out', async () => {
+    const { owner, subscriptionId } = await paying('starter');
+    await h.telegram.razorpay.failCharge(subscriptionId, true);
+    await expect.poll(async () => (await billing(owner)).state).toBe('halted');
+    const cancelled = await owner.client.post<Billing>('/api/billing/cancel', {
+      confirm: { password: owner.password },
+    });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body).toMatchObject({ state: 'cancelled', lapsed: null });
+    expect(atRazorpay(subscriptionId)?.status).toBe('cancelled');
   });
 });
 

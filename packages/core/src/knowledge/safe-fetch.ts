@@ -162,12 +162,14 @@ export function createSafeFetcher(config: SafeFetcherConfig = {}): SafeFetcher {
       try {
         addresses = await resolve(host);
       } catch {
-        throw new FetchRefusedError('network', `Could not find ${host}.`);
+        // One message for every address we won't or can't reach: naming the reason would let
+        // anyone map which internal hostnames exist (the reason code stays for logs and tests).
+        throw new FetchRefusedError('network', "We couldn't reach that address.");
       }
     }
     // Every address must be public: a name that points anywhere private is refused outright.
     if (addresses.length === 0 || !addresses.every((a) => allowed(a.address))) {
-      throw new FetchRefusedError('blocked_address', `${host} is not a public website.`);
+      throw new FetchRefusedError('blocked_address', "We couldn't reach that address.");
     }
     return { url, address: addresses[0]!.address, family: addresses[0]!.family };
   }
@@ -209,7 +211,17 @@ export function createSafeFetcher(config: SafeFetcherConfig = {}): SafeFetcher {
           const status = res.statusCode ?? 0;
           if (REDIRECTS.has(status) && res.headers.location) {
             res.resume();
-            resolvePromise({ redirect: new URL(res.headers.location, target.url).toString() });
+            // This runs in an event callback, outside the promise: anything thrown here would be
+            // an uncaught exception that ends the process. A site's own bad redirect is its
+            // problem, so it is a refusal, never a crash.
+            let next: string;
+            try {
+              next = new URL(res.headers.location, target.url).toString();
+            } catch {
+              reject(new FetchRefusedError('bad_url', 'The site redirected to a broken address.'));
+              return;
+            }
+            resolvePromise({ redirect: next });
             return;
           }
           if (status < 200 || status >= 300) {

@@ -1,12 +1,13 @@
 /**
  * Signing in to the dashboard, end to end over HTTP: sessions, lockouts, CSRF and Origin
  * checks, password resets, invitations and switching accounts. Maps to EC-I08 – EC-I11,
- * EC-I15, T-10 and T-11.
+ * EC-I15, T-10, T-11 and T-77.
  */
 import { createInvitation } from '@replyo/core';
 import { schema, withTenant } from '@replyo/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createRateLimiter } from '../../src/dashboard/rate-limit.js';
 import { Client, startDashboard, type DashboardHarness } from './harness.js';
 
 let h: DashboardHarness;
@@ -17,6 +18,18 @@ beforeAll(async () => {
 afterAll(() => h.close());
 
 const tokenFrom = (text: string) => /#token=([A-Za-z0-9_-]+)/.exec(text)?.[1];
+
+/** A browser on another IP than `ip` (each test client picks one at random). */
+function clientNotAt(ip: string): Client {
+  for (;;) {
+    const client = h.client();
+    if (client.ip !== ip) return client;
+  }
+}
+
+/** A sign-in that passes the bot check, as a person (or a bot that solves it) would. */
+const signInChecked = (client: Client, email: string, password: string) =>
+  client.post('/api/session/sign-in', { email, password, botCheck: 'pass' });
 
 describe('sign-in', () => {
   it('signs in, sets a hidden cookie, and starts in the only account', async () => {
@@ -43,26 +56,100 @@ describe('sign-in', () => {
     expect(unknown.body.message).toBe(wrong.body.message);
   });
 
-  it('locks an address after five failures, for a time that grows (EC-I08)', async () => {
+  it('locks out the IP that guessed; anyone else shows the bot check and gets in (EC-I08)', async () => {
     const user = await h.newUser();
+    const stranger = h.client();
     for (let i = 0; i < 5; i += 1) {
-      expect((await h.client().signIn(user.email, `wrong-${i}`)).status).toBe(401);
+      expect((await stranger.signIn(user.email, `wrong-${i}`)).status).toBe(401);
     }
-    // Even the right password waits now.
-    const locked = await h.client().signIn(user.email, user.password);
+    // From there even the right password waits now, for a time it doesn't say, bot check or not.
+    const locked = await stranger.signIn(user.email, user.password);
     expect(locked.status).toBe(429);
     expect(locked.body.error).toBe('locked');
-    expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(locked.body.message).toMatch(/try again later/i);
+    expect(locked.headers.get('retry-after')).toBeNull();
+    expect((await signInChecked(stranger, user.email, user.password)).status).toBe(429);
+
+    // The owner, elsewhere, isn't locked out: they show they're a person, then sign in.
+    const owner = clientNotAt(stranger.ip);
+    const asked = await owner.signIn(user.email, user.password);
+    expect(asked.status).toBe(428);
+    expect(asked.body).toMatchObject({
+      error: 'bot_check_required',
+      siteKey: expect.any(String) as unknown,
+    });
+    const failed = await owner.post('/api/session/sign-in', {
+      email: user.email,
+      password: user.password,
+      botCheck: 'fail',
+    });
+    expect(failed.status).toBe(403);
+    expect((await signInChecked(owner, user.email, user.password)).status).toBe(200);
   });
 
   it('counts each attempt before checking it, so a parallel burst gets no extra guesses', async () => {
+    // From many IPs at once: five are checked, and the rest are asked for the bot check.
     const user = await h.newUser();
-    const replies = await Promise.all(
+    const spread = await Promise.all(
       Array.from({ length: 20 }, (_, i) => h.client().signIn(user.email, `burst-${i}`)),
     );
-    const checked = replies.filter((r) => r.status === 401).length;
-    expect(checked).toBeLessThanOrEqual(6); // five free checks, and at most one after a lock
+    expect(spread.filter((r) => r.status === 401).length).toBeLessThanOrEqual(5);
+    expect(spread.filter((r) => r.status === 428).length).toBeGreaterThanOrEqual(15);
+
+    // From one IP that passes every bot check: five free checks, and at most one after a lock.
+    const other = await h.newUser();
+    const bot = h.client();
+    const replies = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => signInChecked(bot, other.email, `burst-${i}`)),
+    );
+    expect(replies.filter((r) => r.status === 401).length).toBeLessThanOrEqual(6);
     expect(replies.filter((r) => r.status === 429).length).toBeGreaterThanOrEqual(14);
+  });
+
+  it('counts no refused try, so asking while locked keeps nothing locked (EC-I08)', async () => {
+    // The lock-out on its own, so the test can end a lock without waiting for it.
+    const prefix = `test-lockout-${h.unique()}`;
+    const limiter = createRateLimiter(h.redis, {
+      prefix,
+      secret: 'test-lockout-secret-0123456789',
+    });
+    const email = `guessed-${h.unique()}@example.com`;
+    const guesser = `sign-in ${email} 203.0.113.9`;
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      expect(await limiter.beginAttempt(guesser, email, false)).toEqual({ allowed: true, attempt });
+      await limiter.failedAttempt(guesser, email, attempt);
+    }
+    const [fails] = await h.redis.keys(`${prefix}:*:fails`);
+    const [lock] = await h.redis.keys(`${prefix}:*:lock`);
+    await h.redis.expire(fails!, 100);
+    // A hundred tries while locked: all refused, none counted, nothing made to last longer.
+    for (let i = 0; i < 100; i += 1) {
+      expect(await limiter.beginAttempt(guesser, email, false)).toEqual({
+        allowed: false,
+        reason: 'locked',
+      });
+    }
+    expect(await h.redis.get(fails!)).toBe('5');
+    expect(await h.redis.ttl(fails!)).toBeLessThanOrEqual(100);
+    expect(await h.redis.ttl(lock!)).toBeLessThanOrEqual(60);
+
+    // The minute ends: the next check is the sixth, and its lock is a minute, not an hour.
+    await h.redis.del(lock!);
+    expect(await limiter.beginAttempt(guesser, email, false)).toEqual({
+      allowed: true,
+      attempt: 6,
+    });
+    expect(await h.redis.ttl(lock!)).toBeLessThanOrEqual(60);
+    // Another IP for the same address needs the bot check now, but no wait.
+    const elsewhere = `sign-in ${email} 198.51.100.200`;
+    expect(await limiter.beginAttempt(elsewhere, email, true)).toEqual({
+      allowed: false,
+      reason: 'bot_check',
+    });
+    expect(await limiter.beginAttempt(elsewhere, email, false)).toEqual({
+      allowed: true,
+      attempt: 1,
+    });
   });
 
   it('treats guesses at the current password like sign-in guesses', async () => {
@@ -178,6 +265,29 @@ describe('passwords (EC-I09)', () => {
     expect((await h.client().signIn(owner.email, 'a brand new password')).status).toBe(200);
   });
 
+  it('lets the owner straight back in after a reset; a stranger guessing stays locked (EC-I08)', async () => {
+    const user = await h.newUser();
+    // The owner mistyped five times on the laptop; someone else guessed five times elsewhere.
+    const laptop = h.client();
+    const stranger = clientNotAt(laptop.ip);
+    for (let i = 0; i < 5; i += 1) {
+      expect((await signInChecked(laptop, user.email, `mistyped-${i}`)).status).toBe(401);
+      expect((await signInChecked(stranger, user.email, `guess-${i}`)).status).toBe(401);
+    }
+    expect((await laptop.signIn(user.email, user.password)).status).toBe(429);
+
+    const before = h.mailer.sent.length;
+    await laptop.post('/api/password/forgot', { email: user.email });
+    await expect.poll(() => h.mailer.sent.length).toBe(before + 1);
+    const token = tokenFrom(h.mailer.sent.at(-1)!.text)!;
+    expect(
+      (await laptop.post('/api/password/reset', { token, password: 'fresh start 123' })).status,
+    ).toBe(200);
+    // No lock, no bot check for the owner now; the stranger still waits.
+    expect((await laptop.signIn(user.email, 'fresh start 123')).status).toBe(200);
+    expect((await signInChecked(stranger, user.email, 'fresh start 123')).status).toBe(429);
+  });
+
   it('answers the same for unknown addresses, and sends nothing', async () => {
     const before = h.mailer.sent.length;
     const reply = await h.client().post('/api/password/forgot', {
@@ -225,6 +335,7 @@ describe('invitations (EC-I10)', () => {
     const sent = await owner.client.post('/api/team/invitations', {
       email: address,
       role: 'admin',
+      confirm: { password: owner.password },
     });
     expect(sent.status).toBe(201);
     const email = h.mailer.sent.at(-1)!;
@@ -342,7 +453,11 @@ describe('inviting again (EC-I73, EC-I74)', () => {
     const address = `twice-${h.unique()}@example.com`;
     await owner.client.post('/api/team/invitations', { email: address, role: 'agent' });
     const first = tokenFrom(h.mailer.sent.at(-1)!.text)!;
-    await owner.client.post('/api/team/invitations', { email: address, role: 'admin' });
+    await owner.client.post('/api/team/invitations', {
+      email: address,
+      role: 'admin',
+      confirm: { password: owner.password },
+    });
     const second = tokenFrom(h.mailer.sent.at(-1)!.text)!;
     expect((await h.client().post('/api/invitations/lookup', { token: first })).body.state).toBe(
       'revoked',
@@ -359,6 +474,64 @@ describe('inviting again (EC-I73, EC-I74)', () => {
     });
     expect(already.status).toBe(409);
     expect(already.body.error).toBe('already_member');
+  });
+});
+
+describe('emails anyone can make Replyo send (T-77)', () => {
+  /** Emails to an address whose subject matches, once the unawaited ones have had time. */
+  async function settledCount(email: string, subject: RegExp, expected: number) {
+    const count = () =>
+      h.mailer.sent.filter((m) => m.to === email && subject.test(m.subject)).length;
+    await expect.poll(count).toBe(expected);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return count();
+  }
+
+  it('tells an owner "you already have an account" three times an hour at most', async () => {
+    const user = await h.newUser();
+    for (let i = 0; i < 5; i += 1) {
+      const reply = await h.client().post('/api/session/sign-up', {
+        name: 'Someone else',
+        email: user.email,
+        password: 'another-password-1',
+        botCheck: 'pass',
+      });
+      // The same answer every time, sent or not: nothing to learn from it.
+      expect(reply.status).toBe(202);
+      expect(reply.body).toEqual({ ok: true });
+    }
+    expect(await settledCount(user.email, /already have a Replyo account/, 3)).toBe(3);
+  });
+
+  it('sends a confirmation link three times an hour at most, however it is asked for', async () => {
+    const email = `unconfirmed-${h.unique()}@example.com`;
+    const password = 'a-long-enough-password';
+    await h
+      .client()
+      .post('/api/session/sign-up', { name: 'Ana', email, password, botCheck: 'pass' });
+    // Signing in before confirming sends a fresh link (D-106); so does "send it again".
+    for (let i = 0; i < 3; i += 1) {
+      expect((await h.client().signIn(email, password)).status).toBe(401);
+    }
+    expect((await h.client().post('/api/session/resend-verification', { email })).status).toBe(202);
+    expect(await settledCount(email, /Confirm your email/, 3)).toBe(3);
+  });
+
+  it('emails an address three invitations an hour at most, whichever accounts send them', async () => {
+    const address = `popular-${h.unique()}@example.com`;
+    const one = await h.member(await h.newAccount('Shop One'), 'owner');
+    const two = await h.member(await h.newAccount('Shop Two'), 'owner');
+    for (const owner of [one, one, two, two]) {
+      const invited = await owner.client.post('/api/team/invitations', {
+        email: address,
+        role: 'agent',
+      });
+      // Saved, and answered the same, emailed or not.
+      expect(invited.status).toBe(201);
+    }
+    expect(h.mailer.sent.filter((m) => m.to === address)).toHaveLength(3);
+    const team = await two.client.get<{ invitations: { email: string }[] }>('/api/team');
+    expect(team.body.invitations.map((i) => i.email)).toContain(address);
   });
 });
 

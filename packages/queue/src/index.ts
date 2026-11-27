@@ -179,8 +179,13 @@ export async function requeue<T extends object>(
   return true;
 }
 
+/**
+ * A reply can be queued again after its job finished — the inbox's "Retry" on a failed one —
+ * so a finished job with its ID is replaced (requeue), not silently kept. Sending checks the
+ * message's own status first, so a reply already sent is never sent twice.
+ */
 export const enqueueSend = (queues: Pick<Queues, 'outbound'>, job: SendMessageJob) =>
-  queues.outbound.add('send-message', job, { jobId: jobIds.sendMessage(job.messageId) });
+  requeue(queues.outbound, 'send-message', job, jobIds.sendMessage(job.messageId));
 
 export const enqueueIngest = (queues: Pick<Queues, 'ingest'>, job: IngestJob) =>
   queues.ingest.add('ingest', job, { jobId: jobIds.ingest(job.sourceId, job.revision) });

@@ -7,6 +7,7 @@ import {
   loadMigrations,
   MigrationError,
   requiredSchemaVersion,
+  splitStatements,
 } from '../src/index.js';
 
 async function dirWith(files: Record<string, string>): Promise<string> {
@@ -44,5 +45,34 @@ describe('loadMigrations', () => {
   it('finds the real migrations next to the package', async () => {
     const migrations = await loadMigrations(defaultMigrationsDir());
     expect(migrations[0]?.file).toBe('0001_foundations.sql');
+  });
+});
+
+describe('splitStatements', () => {
+  it('splits a no-transaction file into its statements, comments left out', () => {
+    const sql = [
+      '-- migrate:no-transaction',
+      '-- Why; with a semicolon in the comment;',
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS a_idx',
+      "  ON t (a) WHERE b = 'x;y';",
+      '',
+      'CREATE INDEX CONCURRENTLY b_idx ON t (b);  ',
+      'CREATE INDEX CONCURRENTLY c_idx ON t (c)',
+    ].join('\n');
+    expect(splitStatements(sql)).toEqual([
+      "CREATE INDEX CONCURRENTLY IF NOT EXISTS a_idx\n  ON t (a) WHERE b = 'x;y'",
+      'CREATE INDEX CONCURRENTLY b_idx ON t (b)',
+      'CREATE INDEX CONCURRENTLY c_idx ON t (c)',
+    ]);
+  });
+
+  it('runs the real no-transaction migrations one statement at a time', async () => {
+    for (const migration of await loadMigrations(defaultMigrationsDir())) {
+      if (migration.transactional) continue;
+      // Each piece is exactly one statement: no semicolon left inside any of them.
+      for (const statement of splitStatements(migration.sql)) {
+        expect(statement, migration.file).not.toContain(';');
+      }
+    }
   });
 });

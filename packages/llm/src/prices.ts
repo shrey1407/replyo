@@ -26,6 +26,17 @@ function priceFor(model: string) {
   return family ? PRICES[family] : undefined;
 }
 
+/** Whether calls to `model` get a real price (the worker warns at start when they won't). */
+export const isPriced = (model: string) => priceFor(model) !== undefined;
+
+/**
+ * For daily budgets only: a call to a model missing from the table counts at this price —
+ * deliberately above every model in it — so the budget still stops a bot whose calls can't be
+ * priced, erring towards stopping early. The call's own cost stays unknown (NULL), and the
+ * Costs page keeps showing it as unpriced.
+ */
+export const BUDGET_FALLBACK_PRICE = { input: 2.5, cachedInput: 2.5, output: 15 } as const;
+
 /**
  * Cost in millionths of a dollar (integers, D-021: money is never a float in the database).
  * Reasoning tokens are billed as output tokens and already counted in `outputTokens`.

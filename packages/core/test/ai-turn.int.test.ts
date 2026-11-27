@@ -4,7 +4,7 @@
  */
 import { MockLlmProvider } from '@replyo/llm';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHarness, schema, type Harness, type TestBusiness } from '../../../test/harness.js';
 import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
 import {
@@ -72,11 +72,20 @@ async function arrive(business: TestBusiness, update: Record<string, unknown>) {
 const turn = (
   business: TestBusiness,
   request: AiTurnRequest,
-  options: { isLastAttempt?: boolean; llm?: MockLlmProvider; owner?: string } = {},
+  options: {
+    isLastAttempt?: boolean;
+    llm?: MockLlmProvider;
+    owner?: string;
+    logger?: { warn(obj: object, msg?: string): void };
+  } = {},
 ) =>
   runAiTurn(
     { tenantId: business.tenantId, ...request },
-    { ...h.deps, ...(options.llm ? { llm: options.llm } : {}) },
+    {
+      ...h.deps,
+      ...(options.llm ? { llm: options.llm } : {}),
+      ...(options.logger ? { logger: options.logger } : {}),
+    },
     {
       leaseOwner: options.owner ?? `job-${request.messageId}`,
       isLastAttempt: options.isLastAttempt ?? true,
@@ -96,6 +105,67 @@ const aiStateOf = async (business: TestBusiness, messageId: string) =>
 const runsFor = (business: TestBusiness, conversationId: string) =>
   business.query((tx) =>
     tx.select().from(schema.llmRuns).where(eq(schema.llmRuns.conversationId, conversationId)),
+  );
+
+const messageText = async (business: TestBusiness, id: string) =>
+  (
+    await business.query((tx) =>
+      tx.select().from(schema.messages).where(eq(schema.messages.id, id)),
+    )
+  )[0]?.text;
+
+const handoffsOf = (business: TestBusiness, conversationId: string) =>
+  business.query((tx) =>
+    tx.select().from(schema.handoffs).where(eq(schema.handoffs.conversationId, conversationId)),
+  );
+
+/** Model calls this bot made today, as `llm_runs` rows (no conversation unless given). */
+const spend = (business: TestBusiness, rows: Partial<typeof schema.llmRuns.$inferInsert>[]) =>
+  business.query((tx) =>
+    tx.insert(schema.llmRuns).values(
+      rows.map((row) => ({
+        tenantId: business.tenantId,
+        botId: business.replyoBotId,
+        purpose: 'reply' as const,
+        provider: 'mock',
+        model: 'gpt-5-mini',
+        latencyMs: 1,
+        outcome: 'replied' as const,
+        ...row,
+      })),
+    ),
+  );
+
+const setBudget = (business: TestBusiness, microUsd: number) =>
+  business.query((tx) =>
+    tx
+      .update(schema.bots)
+      .set({ dailyBudgetMicroUsd: microUsd })
+      .where(eq(schema.bots.id, business.replyoBotId)),
+  );
+
+const endTrial = (business: TestBusiness) =>
+  business.query((tx) =>
+    tx
+      .update(schema.tenants)
+      .set({ billingState: 'trialing', trialEndsAt: new Date(Date.now() - 60_000) })
+      .where(eq(schema.tenants.id, business.tenantId)),
+  );
+
+/** Fills the last hour of a chat with AI replies, up to the cap (§4.6). */
+const fifteenAiReplies = (business: TestBusiness, conversationId: string) =>
+  business.query((tx) =>
+    tx.insert(schema.messages).values(
+      Array.from({ length: 15 }, () => ({
+        tenantId: business.tenantId,
+        conversationId,
+        channelId: business.channelId,
+        direction: 'outbound' as const,
+        author: 'ai' as const,
+        text: 'earlier reply',
+        status: 'sent' as const,
+      })),
+    ),
   );
 
 describe('an AI turn', () => {
@@ -258,27 +328,22 @@ describe('debounce, lease and check-before-send (D-007)', () => {
     expect(await aiStateOf(shop, request.messageId)).toBe('skipped');
   });
 
-  it('stops after 15 AI replies in an hour (bot loops, §4.6)', async () => {
+  it('stops after 15 AI replies in an hour (bot loops, §4.6), handing the chat to a person', async () => {
     const bot = await consented(shop);
     const request = await arrive(shop, textUpdate('hi again', bot));
-    await shop.query(async (tx) => {
-      const [conversation] = await tx
-        .select()
-        .from(schema.conversations)
-        .where(eq(schema.conversations.id, request.conversationId));
-      await tx.insert(schema.messages).values(
-        Array.from({ length: 15 }, () => ({
-          tenantId: shop.tenantId,
-          conversationId: conversation!.id,
-          channelId: shop.channelId,
-          direction: 'outbound' as const,
-          author: 'ai' as const,
-          text: 'earlier reply',
-          status: 'sent' as const,
-        })),
-      );
-    });
-    expect(await turn(shop, request)).toMatchObject({ status: 'skipped', reason: 'reply_cap' });
+    await fifteenAiReplies(shop, request.conversationId);
+    const before = h.llm.requests.length;
+    const result = await turn(shop, request);
+    expect(result).toMatchObject({ status: 'handoff', reason: 'reply_cap' });
+    expect(h.llm.requests).toHaveLength(before);
+    expect(await messageText(shop, result.sends[0]!)).toBe(texts.handoffText('en', 'Kurta Corner'));
+    // It reaches the inbox, saying why.
+    expect(await handoffsOf(shop, request.conversationId)).toEqual([
+      expect.objectContaining({
+        reason: 'ai',
+        note: expect.stringContaining('15 replies') as unknown,
+      }),
+    ]);
   });
 });
 
@@ -318,16 +383,116 @@ describe('when the model fails (§4.8)', () => {
       },
     ],
     ['the answer is unusable', () => new MockLlmProvider({ respond: () => ({ wrong: 'shape' }) })],
-  ])('sends the polite fallback when %s', async (_case, makeLlm) => {
+  ])('hands the chat to a person, saying why, when %s', async (_case, makeLlm) => {
     const person = await consented(shop);
     const request = await arrive(shop, textUpdate('anyone there?', person));
-    const result = await turn(shop, request, { llm: makeLlm(), isLastAttempt: true });
-    expect(result.status).toBe('fallback');
-    const [reply] = await shop.query((tx) =>
-      tx.select().from(schema.messages).where(eq(schema.messages.id, result.sends[0]!)),
+    const logger = { warn: vi.fn() };
+    const result = await turn(shop, request, { llm: makeLlm(), isLastAttempt: true, logger });
+    expect(result).toMatchObject({ status: 'handoff', reason: 'ai' });
+    // A promise someone keeps: the chat is in the inbox, with what went wrong.
+    expect(await messageText(shop, result.sends[0]!)).toBe(texts.handoffText('en', 'Kurta Corner'));
+    const [handoff] = await handoffsOf(shop, request.conversationId);
+    expect(handoff).toMatchObject({ reason: 'ai', endedAt: null });
+    expect(handoff?.note).toMatch(/^The AI could not answer \((timeout|invalid_output)\)\.$/);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ conversation_id: request.conversationId }),
+      'the AI could not answer',
     );
-    expect(reply?.text).toBe(texts.aiUnavailable('en', 'Kurta Corner'));
-    expect(await aiStateOf(shop, request.messageId)).toBe('failed');
+    expect(await aiStateOf(shop, request.messageId)).toBe('answered');
+  });
+
+  it('promises no one, on a bot with no person behind it (D-050)', async () => {
+    const faq = await h.business('FAQ Corner', { template: 'qa' });
+    const person = await consented(faq);
+    const request = await arrive(faq, textUpdate('anyone there?', person));
+    const llm = new MockLlmProvider();
+    llm.failNext('timeout');
+    const result = await turn(faq, request, { llm, isLastAttempt: true });
+    expect(result).toMatchObject({ status: 'fallback', reason: 'timeout' });
+    expect(await messageText(faq, result.sends[0]!)).toBe(
+      texts.aiUnavailableNoHandoff('en', 'FAQ Corner', null),
+    );
+    expect(await handoffsOf(faq, request.conversationId)).toEqual([]);
+    expect(await aiStateOf(faq, request.messageId)).toBe('failed');
+  });
+});
+
+describe('limits never leave a customer in silence (D-111, §4.6)', () => {
+  it("the month's AI replies used up: a bot with a person hands the chat to the inbox", async () => {
+    const shopUp = await h.business('Plan Shop');
+    const person = await consented(shopUp);
+    await endTrial(shopUp);
+    const result = await shopUp.receive(textUpdate('Still there?', person));
+    expect(result.ai[0]).toMatchObject({ status: 'handoff', reason: 'plan_limit' });
+    expect(sentTo(shopUp, person).at(-1)?.text).toBe(texts.handoffText('en', 'Plan Shop'));
+    expect(await handoffsOf(shopUp, result.aiTurns[0]!.conversationId)).toEqual([
+      expect.objectContaining({
+        reason: 'ai',
+        note: expect.stringContaining('used up') as unknown,
+      }),
+    ]);
+  });
+
+  it('a bot without a person says so once, not once per message', async () => {
+    const faq = await h.business('Quiet FAQ', {
+      template: 'qa',
+      fallbackContact: 'hi@faq.example',
+    });
+    const person = await consented(faq);
+    await endTrial(faq);
+    const first = await faq.receive(textUpdate('Still there?', person));
+    expect(first.ai[0]).toMatchObject({ status: 'skipped', reason: 'plan_limit' });
+    expect(sentTo(faq, person).at(-1)?.text).toBe(
+      texts.aiUnavailableNoHandoff('en', 'Quiet FAQ', 'hi@faq.example', false),
+    );
+    const told = sentTo(faq, person).length;
+    const second = await faq.receive(textUpdate('Hello??', person));
+    expect(second.ai[0]).toMatchObject({ status: 'skipped', reason: 'plan_limit', sends: [] });
+    expect(sentTo(faq, person)).toHaveLength(told);
+
+    // The hourly reply cap: one notice an hour, saying to ask again later.
+    const other = await consented(faq);
+    await faq.query((tx) =>
+      tx
+        .update(schema.tenants)
+        .set({ trialEndsAt: new Date(Date.now() + 86_400_000) })
+        .where(eq(schema.tenants.id, faq.tenantId)),
+    );
+    const capped = await arrive(faq, textUpdate('one more', other));
+    await fifteenAiReplies(faq, capped.conversationId);
+    const once = await turn(faq, capped);
+    expect(once).toMatchObject({ status: 'skipped', reason: 'reply_cap' });
+    expect(await messageText(faq, once.sends[0]!)).toBe(
+      texts.aiUnavailableNoHandoff('en', 'Quiet FAQ', 'hi@faq.example'),
+    );
+    const again = await arrive(faq, textUpdate('and another', other));
+    expect(await turn(faq, again)).toMatchObject({ status: 'skipped', sends: [] });
+  });
+});
+
+describe("the bot's daily AI budget (ARCHITECTURE §12)", () => {
+  it("isn't given back when a customer's data is erased (their calls lose the chat)", async () => {
+    const budgetShop = await h.business('Budget Shop');
+    await setBudget(budgetShop, 1_000);
+    // Erasure keeps the calls but unlinks them from the chat (conversation_id NULL).
+    await spend(budgetShop, [{ costMicroUsd: 1_000 }]);
+    const person = await consented(budgetShop);
+    const result = await budgetShop.receive(textUpdate('what are your prices?', person));
+    expect(result.ai[0]).toMatchObject({ status: 'handoff', reason: 'budget' });
+  });
+
+  it("counts a model with no price at a high one; reading content in doesn't count", async () => {
+    const pricey = await h.business('Unpriced Shop');
+    await setBudget(pricey, 3_000);
+    // Reading the bot's content in: never stops the bot, whatever it cost.
+    await spend(pricey, [{ purpose: 'embed', costMicroUsd: 50_000_000 }]);
+    const person = await consented(pricey);
+    expect((await pricey.receive(textUpdate('hi there', person))).ai[0]?.status).toBe('replied');
+
+    // 2,000 input tokens of an unknown model: unpriced, but $0.005 at $2.50/M, over $0.003.
+    await spend(pricey, [{ model: 'some-new-model', costMicroUsd: null, inputTokens: 2_000 }]);
+    const later = await pricey.receive(textUpdate('and delivery?', person));
+    expect(later.ai[0]).toMatchObject({ status: 'handoff', reason: 'budget' });
   });
 });
 

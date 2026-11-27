@@ -1,7 +1,7 @@
 import { telegram, web, whatsapp, type InboundEvent, type InboundMessage } from '@replyo/channels';
 import { identityHash, randomToken, type Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { complianceIntent } from '../compliance.js';
 import { hasConsent } from '../consent.js';
 import { queueReply } from '../outbound/queue.js';
@@ -126,16 +126,15 @@ export async function processEvent(
 
     if (event.status !== 'received') {
       // A retried job: re-queue whatever this event left waiting (enqueueing is idempotent).
-      const [queued, waiting] = await Promise.all([
-        tx
-          .select({ id: messages.id })
-          .from(messages)
-          .where(and(eq(messages.sourceEventId, eventId), eq(messages.status, 'queued'))),
-        tx
-          .select({ messageId: messages.id, conversationId: messages.conversationId })
-          .from(messages)
-          .where(and(eq(messages.sourceEventId, eventId), eq(messages.aiState, 'pending'))),
-      ]);
+      // One query at a time on the transaction's connection.
+      const queued = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.sourceEventId, eventId), eq(messages.status, 'queued')));
+      const waiting = await tx
+        .select({ messageId: messages.id, conversationId: messages.conversationId })
+        .from(messages)
+        .where(and(eq(messages.sourceEventId, eventId), eq(messages.aiState, 'pending')));
       return { status: 'already_done', sends: queued.map((m) => m.id), aiTurns: waiting };
     }
 
@@ -183,8 +182,14 @@ export async function processEvent(
     if (channel.type === 'telegram') {
       inbound = telegram.parseTelegramUpdate(event.payload);
     } else if (channel.type === 'web') {
-      // Saved by the chat API after it checked the session (ARCHITECTURE §18.10).
+      // Saved by the chat API after it checked the session (ARCHITECTURE §18.10): one it can't
+      // read is a bug between the two, never a visitor's doing — worth a look.
       inbound = web.parseWebEvent(event.payload);
+      for (const item of inbound) {
+        if (item.type === 'ignored') {
+          deps.logger.warn({ event_id: eventId, reason: item.reason }, 'web event ignored');
+        }
+      }
     } else {
       // Only this channel's number: a Meta app can send several numbers to one URL (EC-A09).
       inbound = whatsapp.parseWhatsAppWebhook(event.payload).flatMap((item) => {
@@ -468,7 +473,7 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
   // is kept even when a person is handling the chat.
   const sharedPhone =
     ctx.channelType === 'telegram' && event.contact
-      ? await recordSharedPhone(ctx.tx, contact.id, event.contact, deps.pepper)
+      ? await recordSharedPhone(ctx.tx, contact, event.contact, deps.pepper)
       : undefined;
 
   // An ordinary message. Opted out or with a person: saved for the team, no automated reply.
@@ -516,13 +521,42 @@ async function handleMessage(ctx: Context, event: InboundMessage, deps: ProcessE
   // Voice notes, photos and files without text: the AI can't read them yet (D-028). A phone the
   // customer just shared goes to the AI, which carries on with what they had asked.
   if (event.kind !== 'text' && !event.text?.trim() && sharedPhone !== 'verified') {
-    await reply(texts.mediaFallback(lang, ctx.business), 'conversation');
+    // An album is one message per photo (EC-N21): one "please type" for all of them.
+    if (!(event.mediaGroupId && (await albumAnswered(ctx, conversation.id, event, stored.id)))) {
+      await reply(texts.mediaFallback(lang, ctx.business), 'conversation');
+    }
     return true;
   }
   // For the AI. Its job runs after a short pause, so a burst gets one reply (D-007).
   await ctx.tx.update(messages).set({ aiState: 'pending' }).where(eq(messages.id, stored.id));
   ctx.aiTurns.push({ conversationId: conversation.id, messageId: stored.id });
   return true;
+}
+
+/**
+ * Another item of the same album is already in: it got the "please type" reply, or went to the
+ * AI with the album's caption. Albums arrive as separate events for one chat, and saving each
+ * locks the conversation's row (upsertConversation) until it commits, so the next item sees it.
+ */
+async function albumAnswered(
+  ctx: Context,
+  conversationId: string,
+  event: InboundMessage,
+  storedId: string,
+): Promise<boolean> {
+  const [sibling] = await ctx.tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.direction, 'inbound'),
+        sql`${messages.payload} ->> 'media_group_id' = ${event.mediaGroupId!}`,
+        ne(messages.id, storedId),
+      ),
+    )
+    .limit(1);
+  return sibling !== undefined;
 }
 
 async function sendNotice(

@@ -8,7 +8,7 @@ export {
   type MockResponder,
 } from './mock.js';
 export { createOpenAiProvider, type OpenAiOptions } from './openai.js';
-export { costMicroUsd } from './prices.js';
+export { BUDGET_FALLBACK_PRICE, costMicroUsd, isPriced } from './prices.js';
 export {
   NO_USAGE,
   type ChatTurn,

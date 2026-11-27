@@ -40,6 +40,17 @@ const optional = <T extends z.ZodType>(schema: T) =>
 const port = (fallback: number) =>
   z.coerce.number().int().min(1, 'must be a port number').max(65535).default(fallback);
 
+/**
+ * How many proxies stand in front of the api, 0 to 5. No default here: production must say
+ * (0 included), and elsewhere a missing value means 0 (DEV_DEFAULTS, below).
+ */
+const proxyHops = () =>
+  z
+    .string({
+      error: 'is required in production: how many proxies stand in front of the api (0 if none)',
+    })
+    .pipe(z.coerce.number<string>().int().min(0, 'must be 0 to 5').max(5, 'must be 0 to 5'));
+
 const commaList = z
   .string()
   .optional()
@@ -126,16 +137,15 @@ export const DEV_ENCRYPTION_KEY = Buffer.from('replyo-dev-only-key-do-not-use!!'
 export const DEV_IDENTITY_HASH_PEPPER = 'replyo-dev-only-pepper-do-not-use-in-production';
 
 const KEYRING_ENTRY = /^\d{1,5}:[A-Za-z0-9+/]+={0,2}$/;
+/** The key in one keyring entry, "<version>:<base64>", as bytes. */
+const keyBytes = (entry: string) => Buffer.from(entry.slice(entry.indexOf(':') + 1), 'base64');
+const DEV_KEY_BYTES = Buffer.from(DEV_ENCRYPTION_KEY, 'base64');
 const encryptionKeys = required().refine(
   (value) =>
     value
       .split(',')
       .map((entry) => entry.trim())
-      .every(
-        (entry) =>
-          KEYRING_ENTRY.test(entry) &&
-          Buffer.from(entry.slice(entry.indexOf(':') + 1), 'base64').length === 32,
-      ),
+      .every((entry) => KEYRING_ENTRY.test(entry) && keyBytes(entry).length === 32),
   'must be "<version>:<base64 of 32 bytes>", comma-separated (e.g. 1:<key>)',
 );
 
@@ -189,6 +199,11 @@ export const migrateLlmSection = llmSection.extend({
 
 export const workerSection = z.object({
   WORKER_HEALTH_PORT: port(3001),
+  /**
+   * The api's public base URL, as the api has it: Telegram webhooks point here, and the drift
+   * check wants the whole URL to be ours. Unset, it compares only the path.
+   */
+  APP_BASE_URL: optional(httpUrl()),
 });
 
 /** Only `bootstrap` (role passwords) and `seed` need these; plain `migrate` runs without them. */
@@ -225,9 +240,10 @@ export const webChatSection = z.object({
   TURNSTILE_SECRET_KEY: required().default(TURNSTILE_TEST_SECRET_KEY),
   /**
    * How many proxies (load balancer, CDN) stand in front of the api: the visitor's IP is the
-   * address that many hops back in X-Forwarded-For. 0 on a laptop, where nothing is in front.
+   * address that many hops back in X-Forwarded-For. Required in production; 0 elsewhere, where
+   * nothing is in front.
    */
-  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  TRUST_PROXY_HOPS: proxyHops(),
 });
 
 /**
@@ -255,9 +271,38 @@ type EnvRecord = Record<string, unknown>;
 
 const TLS_SSLMODES = new Set(['require', 'verify-ca', 'verify-full']);
 
+/**
+ * Settings whose laptop value would be a quiet mistake in production, so there they must be set
+ * on purpose. Counting no proxies behind a load balancer, every visitor has the load balancer's
+ * address, and they all share one rate-limit bucket. Elsewhere a missing one gets this value.
+ */
+const DEV_DEFAULTS: Readonly<Record<string, string>> = {
+  TRUST_PROXY_HOPS: '0',
+  TRUSTED_PROXY_HOPS: '0',
+};
+
+/** Fills in DEV_DEFAULTS outside production. `FOO=` counts as not set, as everywhere here. */
+function withDevDefaults(input: unknown): unknown {
+  if (typeof input !== 'object' || input === null) return input;
+  const env: EnvRecord = { ...input };
+  for (const [key, value] of Object.entries(DEV_DEFAULTS)) {
+    if (env[key] === '') delete env[key];
+    if (env[key] === undefined && env.NODE_ENV !== 'production') env[key] = value;
+  }
+  return env;
+}
+
+/**
+ * Domains that never receive mail (RFC 2606, RFC 6761). The development senders use one, so a
+ * deployment that forgets EMAIL_FROM is refused rather than mailing people from nowhere.
+ */
+const RESERVED_DOMAIN =
+  /(^|\.)(local|localhost|test|example|invalid)$|(^|\.)example\.(com|net|org)$/i;
+const senderDomain = (from: string) => /@([^\s<>@]+)>?$/.exec(from)?.[1];
+
 /** Adds the production safety rules (SECURITY.md §5) to a combined schema. */
 export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
-  return schema.superRefine((env: EnvRecord, ctx) => {
+  const checked = schema.superRefine((env: EnvRecord, ctx) => {
     const fail = (key: string, message: string) =>
       ctx.addIssue({ code: 'custom', path: [key], message });
 
@@ -272,9 +317,22 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     if (production && !deployed) {
       fail('APP_ENV', 'must be "staging" or "production" when NODE_ENV is production');
     }
+    // Billing is all or nothing: a key without its secret, or no webhook secret, is a mistake.
+    const billing = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'];
+    const set = billing.filter((key) => env[key] !== undefined);
+    if (set.length > 0 && set.length < billing.length) {
+      for (const key of billing.filter((k) => !set.includes(k))) {
+        fail(key, 'is needed too: set all three Razorpay values, or none');
+      }
+    }
     if (!production) return;
 
-    for (const key of ['DATABASE_URL', 'DATABASE_OPS_URL', 'DATABASE_MIGRATOR_URL']) {
+    for (const key of [
+      'DATABASE_URL',
+      'DATABASE_OPS_URL',
+      'DATABASE_MIGRATOR_URL',
+      'DATABASE_ADMIN_URL',
+    ]) {
       const value = env[key];
       if (typeof value !== 'string') continue;
       const sslmode = parseUrl(value)?.searchParams.get('sslmode');
@@ -297,12 +355,20 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     if (env.TELEGRAM_TRANSPORT === 'polling') {
       fail('TELEGRAM_TRANSPORT', 'polling is for local development only; use webhook');
     }
+    // Every Bot API address carries the bot's token.
+    if (
+      typeof env.TELEGRAM_API_BASE_URL === 'string' &&
+      !env.TELEGRAM_API_BASE_URL.startsWith('https://')
+    ) {
+      fail('TELEGRAM_API_BASE_URL', 'must be https in production');
+    }
     if (Array.isArray(env.DEV_TELEGRAM_BOT_TOKENS) && env.DEV_TELEGRAM_BOT_TOKENS.length > 0) {
       fail('DEV_TELEGRAM_BOT_TOKENS', 'must not be set in production');
     }
+    // Compared as bytes: the same key can be written with or without its "=" padding.
     if (
       typeof env.ENCRYPTION_KEYS === 'string' &&
-      env.ENCRYPTION_KEYS.includes(DEV_ENCRYPTION_KEY)
+      env.ENCRYPTION_KEYS.split(',').some((entry) => keyBytes(entry.trim()).equals(DEV_KEY_BYTES))
     ) {
       fail('ENCRYPTION_KEYS', 'contains the public development key');
     }
@@ -336,7 +402,25 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     if (env.SHOPIFY_API_BASE_URL !== undefined) {
       fail('SHOPIFY_API_BASE_URL', 'is for development and tests only (the fake Shopify)');
     }
+    if (
+      typeof env.RAZORPAY_API_BASE_URL === 'string' &&
+      !env.RAZORPAY_API_BASE_URL.startsWith('https://')
+    ) {
+      fail('RAZORPAY_API_BASE_URL', 'must be https in production');
+    }
+    // Only where mail goes out: the worker sends none without SMTP_URL, plain `migrate` none.
+    if (typeof env.EMAIL_FROM === 'string' && env.SMTP_URL !== undefined) {
+      const domain = senderDomain(env.EMAIL_FROM);
+      if (!domain || RESERVED_DOMAIN.test(domain)) {
+        fail(
+          'EMAIL_FROM',
+          'must be set in production, to an address on your own domain (not .local, .test or example.com)',
+        );
+      }
+    }
   });
+  // DEV_DEFAULTS go in before anything is checked; in production nothing is filled in.
+  return z.preprocess(withDevDefaults, checked);
 }
 
 // ---- Phase 4: the dashboard (sign-in, email, live updates) ----
@@ -395,7 +479,8 @@ export const dashboardSection = z.object({
   /**
    * How many proxies in front of the api add to X-Forwarded-For (nginx in Docker: 1; the CDN and
    * load balancer in production). The client's address, for rate limits, is the one before
-   * them. 0 trusts nobody and uses the connection's own address.
+   * them. 0 trusts nobody and uses the connection's own address. Required in production; 0
+   * elsewhere.
    */
-  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  TRUSTED_PROXY_HOPS: proxyHops(),
 });

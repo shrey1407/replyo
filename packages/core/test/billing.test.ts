@@ -46,6 +46,23 @@ describe('limitsNow', () => {
     }
   });
 
+  it('an active plan not heard of for a week past its paid month stops, as a failed payment', () => {
+    for (const billingState of ['active', 'past_due'] as const) {
+      // Renewed late: still within the 7 days.
+      expect(
+        limits({ billingState, paidUntil: new Date(NOW.getTime() - 6 * day) }).lapsed,
+      ).toBeNull();
+      expect(limits({ billingState, paidUntil: new Date(NOW.getTime() - 8 * day) })).toEqual({
+        limits: { bots: 0, aiReplies: 0, members: 0 },
+        lapsed: 'payment_failed',
+      });
+    }
+    // Given by Replyo: no month to run out.
+    expect(
+      limits({ billingState: 'comp', paidUntil: new Date(NOW.getTime() - 30 * day) }).lapsed,
+    ).toBeNull();
+  });
+
   it('a halted payment keeps the plan for its 7 days of grace, then stops', () => {
     expect(
       limits({ billingState: 'halted', graceUntil: new Date(NOW.getTime() + day) }).lapsed,
@@ -62,6 +79,18 @@ describe('limitsNow', () => {
     ).toBeNull();
     expect(
       limits({ billingState: 'cancelled', paidUntil: new Date(NOW.getTime() - 1) }).lapsed,
+    ).toBe('cancelled');
+  });
+
+  it('a halted plan cancelled (to pay again, or for good) keeps what grace it had', () => {
+    const halted = { paidUntil: new Date(NOW.getTime() - 3 * day) };
+    expect(
+      limits({ ...halted, billingState: 'cancelled', graceUntil: new Date(NOW.getTime() + day) })
+        .lapsed,
+    ).toBeNull();
+    expect(
+      limits({ ...halted, billingState: 'cancelled', graceUntil: new Date(NOW.getTime() - 1) })
+        .lapsed,
     ).toBe('cancelled');
   });
 

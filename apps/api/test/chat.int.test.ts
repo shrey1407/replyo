@@ -1,12 +1,13 @@
 /**
  * The public chat API over HTTP (ARCHITECTURE §18.10), against real Postgres and Redis: keys and
  * origins (T-34, T-42), identity tokens (T-33), messages saved once (EC-R03), live events that
- * resume (EC-R04), server-to-server calls (EC-R11), abuse limits and the bot check (T-36).
+ * resume (EC-R04), server-to-server calls (EC-R11), abuse limits and the bot check (T-36), and
+ * paused bots and accounts (EC-Q07, EC-I110).
  */
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { updateBot, webChat } from '@replyo/core';
-import { uuidv7 } from '@replyo/shared';
+import { sleep, uuidv7 } from '@replyo/shared';
 import { withTenant } from '@replyo/db';
 import { createLiveSubscriber } from '@replyo/live';
 import { createLogger } from '@replyo/observability';
@@ -19,8 +20,8 @@ import { TEST_REDIS_URL } from '../../../test/support.js';
 import { waitFor } from '../../../test/wait.js';
 import { createWebHarness, type WebHarness, type WebTestBot } from '../../../test/web.js';
 import { createApp } from '../src/app.js';
-import { createLiveStreams } from '../src/chat/events.js';
-import { createRateLimiter, type ChatLimits } from '../src/chat/limits.js';
+import { createLiveStreams, MAX_REPLAY } from '../src/chat/events.js';
+import { createRateLimiter, type ChatLimits, type RateLimiter } from '../src/chat/limits.js';
 import { chatRouter } from '../src/chat/router.js';
 
 const PUBLIC_ORIGIN = 'http://replyo.test';
@@ -41,6 +42,7 @@ function makeApp(
   options: {
     waitTimeoutMs?: number;
     enqueueEvent?: (job: { tenantId: string; eventId: string }) => Promise<unknown>;
+    limiter?: RateLimiter;
   } = {},
 ) {
   const streams = createLiveStreams();
@@ -52,7 +54,7 @@ function makeApp(
         pool: w.pool,
         db: w.harness.db,
         keyring: w.deps.keyring,
-        limiter: createRateLimiter(w.redis),
+        limiter: options.limiter ?? createRateLimiter(w.redis),
         live: {
           reader: w.reader,
           subscriber: createLiveSubscriber(subscriberConnection, { prefix: w.prefix }),
@@ -99,6 +101,20 @@ const generous: Partial<ChatLimits> = {
   botCheckSessionsPerMinute: 10_000,
 };
 
+/** An app of a test's own on a port of its own, for live events (they need a real socket). */
+async function listen(own: ReturnType<typeof makeApp>['app']) {
+  const s = await new Promise<Server>((resolve) => {
+    const started = own.listen(0, '127.0.0.1', () => resolve(started));
+  });
+  return {
+    url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`,
+    close: async () => {
+      s.closeAllConnections();
+      await new Promise<void>((resolve) => s.close(() => resolve()));
+    },
+  };
+}
+
 let app: ReturnType<typeof makeApp>['app'];
 let streams: ReturnType<typeof makeApp>['streams'];
 let server: Server;
@@ -109,6 +125,8 @@ const clientId = () => `c-${Date.now()}-${(counter += 1)}`;
 beforeAll(async () => {
   w = await createWebHarness();
   subscriberConnection = new Redis(TEST_REDIS_URL, { maxRetriesPerRequest: null });
+  // Every test app subscribes on this one connection.
+  subscriberConnection.setMaxListeners(50);
   shop = await w.bot({ name: 'Kurta Corner', identity: true, allowedOrigins: [SHOP] });
   ({ app, streams } = makeApp(generous));
   server = await new Promise<Server>((resolve) => {
@@ -167,9 +185,9 @@ interface SseEvent {
 }
 
 /** A live-events connection, read the way a browser's fetch would. */
-async function openEvents(token: string, lastEventId?: string) {
+async function openEvents(token: string, lastEventId?: string, base = baseUrl) {
   const controller = new AbortController();
-  const response = await fetch(`${baseUrl}/v1/events`, {
+  const response = await fetch(`${base}/v1/events`, {
     headers: {
       authorization: `Bearer ${token}`,
       origin: SHOP,
@@ -524,11 +542,101 @@ describe('GET /v1/events: live events', () => {
     await waitFor(() => stale.ended || undefined, { what: 'the stream to end' });
   });
 
-  it('ends open streams on shutdown, so clients reconnect elsewhere', async () => {
+  it('ends open streams on shutdown, and refuses new ones, so clients reconnect elsewhere', async () => {
+    const own = makeApp(generous);
+    const server = await listen(own.app);
+    try {
+      const { token } = await session();
+      const live = await openEvents(token, undefined, server.url);
+      await live.until((e) => e.some((x) => x.event === 'ready'));
+      own.streams.endAll();
+      await waitFor(() => live.ended || undefined, { what: 'the stream to end' });
+      const late = await openEvents(token, undefined, server.url);
+      expect(late.status).toBe(503);
+      expect(own.streams.size).toBe(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('opens nothing for a client that left while its session was being checked', async () => {
+    const real = createRateLimiter(w.redis);
+    let checked = 0;
+    // A limiter that takes its time, like a busy Redis: the client gives up meanwhile.
+    const slow: RateLimiter = {
+      ...real,
+      hit: async (rules) => {
+        checked += 1;
+        await sleep(300);
+        return real.hit(rules);
+      },
+    };
+    const own = makeApp(generous, { limiter: slow });
+    const server = await listen(own.app);
+    try {
+      const { token } = await session();
+      const controller = new AbortController();
+      const leaving = fetch(`${server.url}/v1/events`, {
+        headers: { authorization: `Bearer ${token}`, origin: SHOP },
+        signal: controller.signal,
+      }).catch(() => undefined);
+      await waitFor(() => checked > 0 || undefined, { what: 'the limits check' });
+      controller.abort();
+      await leaving;
+      await sleep(600);
+      expect(own.streams.size).toBe(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('caps the streams open at once per session and per address, and frees a place on close', async () => {
+    const own = makeApp({ ...generous, eventStreamsPerSession: 2, eventStreamsPerIp: 3 });
+    const server = await listen(own.app);
+    const open = (token: string) => openEvents(token, undefined, server.url);
+    try {
+      const a = await session();
+      const b = await session();
+      const a1 = await open(a.token);
+      const a2 = await open(a.token);
+      const a3 = await open(a.token);
+      expect([a1.status, a2.status, a3.status]).toEqual([200, 200, 429]);
+      const b1 = await open(b.token);
+      // The address now has three open.
+      const b2 = await open(b.token);
+      expect([b1.status, b2.status]).toEqual([200, 429]);
+      a1.close();
+      await waitFor(() => own.streams.size === 2 || undefined, { what: 'a place freed' });
+      const b3 = await open(b.token);
+      expect(b3.status).toBe(200);
+      for (const stream of [a2, b1, b3]) stream.close();
+      await waitFor(() => own.streams.size === 0 || undefined, { what: 'every place freed' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('says "reset" to a client too far behind, instead of replaying it all', async () => {
     const { token } = await session();
-    const live = await openEvents(token);
-    await live.until((e) => e.some((x) => x.event === 'ready'));
-    streams.endAll();
+    const resolved = await webChat.resolveWebSession(w.pool, token);
+    const target = { tenantId: resolved!.tenantId, conversationId: resolved!.conversationId };
+    for (let i = 0; i <= MAX_REPLAY; i += 1) {
+      await w.deps.live!.publish(target, { type: 'typing', typing: i % 2 === 0 });
+    }
+    const behind = await openEvents(token, '0-0');
+    await behind.until((e) => e.some((x) => x.event === 'reset'), 'reset');
+    await waitFor(() => behind.ended || undefined, { what: 'the stream to end' });
+    expect(behind.events.filter((e) => e.event === 'typing')).toEqual([]);
+  });
+
+  it('ends an open stream soon after its key is revoked', async () => {
+    const bot = await w.bot({ allowedOrigins: [SHOP] });
+    const started = await startSession({}, { key: bot.publishableKey });
+    const live = await openEvents(bodyOf<{ token: string }>(started).token);
+    await live.until((e) => e.some((x) => x.event === 'ready'), 'ready');
+    const keys = await webChat.listApiKeys(w.harness.db, bot.tenantId, bot.botId);
+    const publishable = keys.find((k) => k.kind === 'publishable')!;
+    await webChat.revokeApiKey(w.harness.db, bot.tenantId, bot.botId, publishable.id);
     await waitFor(() => live.ended || undefined, { what: 'the stream to end' });
   });
 });
@@ -581,6 +689,68 @@ describe('server to server, with a secret key', () => {
     }
   });
 
+  it('stops waiting once the caller has gone, and through a shutdown answers 202 at once', async () => {
+    const own = makeApp(generous, { waitTimeoutMs: 20_000 });
+    const server = await listen(own.app);
+    const bot = await w.bot();
+    const call = (userId: string, signal?: AbortSignal) =>
+      fetch(`${server.url}/v1/bots/${bot.handle}/messages`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${bot.secretKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ user: { id: userId }, text: 'Anyone?', wait: true }),
+        signal,
+      });
+    autoWork = false;
+    try {
+      const controller = new AbortController();
+      const gone = call('gone-1', controller.signal).catch(() => undefined);
+      await waitFor(() => own.streams.size === 1 || undefined, { what: 'the wait to start' });
+      controller.abort();
+      await gone;
+      await waitFor(() => own.streams.size === 0 || undefined, { what: 'the wait to stop' });
+
+      const before = Date.now();
+      const waiting = call('slow-2');
+      await waitFor(() => own.streams.size === 1 || undefined, { what: 'the wait to start' });
+      own.streams.endAll();
+      expect((await waiting).status).toBe(202);
+      expect((await call('slow-3')).status).toBe(202);
+      expect(Date.now() - before).toBeLessThan(10_000);
+    } finally {
+      autoWork = true;
+      await server.close();
+    }
+  });
+
+  it("counts a server's messages against the bot's limit and its account's", async () => {
+    const bot = await w.bot();
+    const post = (target: ReturnType<typeof makeApp>['app'], userId: string) =>
+      request(target)
+        .post(`/v1/bots/${bot.handle}/messages`)
+        .set('authorization', `Bearer ${bot.secretKey}`)
+        .send({ user: { id: userId }, text: 'hi' });
+    autoWork = false;
+    try {
+      const perBot = makeApp({ ...generous, messagesPerBotPerMinute: 2 }).app;
+      const statuses = [];
+      for (const user of ['b1', 'b2', 'b3']) statuses.push((await post(perBot, user)).status);
+      expect(statuses).toEqual([202, 202, 429]);
+      const other = await w.bot();
+      const perAccount = makeApp({ ...generous, serverMessagesPerAccountPerMinute: 1 }).app;
+      const first = await request(perAccount)
+        .post(`/v1/bots/${other.handle}/messages`)
+        .set('authorization', `Bearer ${other.secretKey}`)
+        .send({ user: { id: 'a1' }, text: 'hi' });
+      const second = await request(perAccount)
+        .post(`/v1/bots/${other.handle}/messages`)
+        .set('authorization', `Bearer ${other.secretKey}`)
+        .send({ user: { id: 'a2' }, text: 'hi' });
+      expect([first.status, second.status]).toEqual([202, 429]);
+    } finally {
+      autoWork = true;
+    }
+  });
+
   it('needs a secret key, for the right bot', async () => {
     const res = await request(app)
       .post(`/v1/bots/${shop.handle}/messages`)
@@ -608,6 +778,40 @@ describe('abuse limits and the bot check (T-36, EC-P05)', () => {
         if (res.status === 429) expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
       }
       expect(statuses).toEqual([202, 202, 202, 429]);
+    } finally {
+      autoWork = true;
+    }
+  });
+
+  it("counts nothing for a visitor turned away by their own limit: the bot's stays for others", async () => {
+    const bot = await w.bot({ allowedOrigins: [SHOP] });
+    const strict = makeApp({
+      ...generous,
+      messagesPerVisitorPerMinute: 2,
+      messagesPerBotPerMinute: 4,
+    }).app;
+    const visitorToken = async () => {
+      const res = await startSession({}, { key: bot.publishableKey });
+      expect(res.status).toBe(201);
+      return bodyOf<{ token: string }>(res).token;
+    };
+    const sendAs = (token: string) =>
+      request(strict)
+        .post('/v1/messages')
+        .set('authorization', `Bearer ${token}`)
+        .set('origin', SHOP)
+        .send({ text: 'hello', clientMessageId: clientId() });
+    autoWork = false;
+    try {
+      const flooder = await visitorToken();
+      const statuses: number[] = [];
+      for (let i = 0; i < 10; i += 1) statuses.push((await sendAs(flooder)).status);
+      expect(statuses).toEqual([202, 202, ...Array<number>(8).fill(429)]);
+      // Eight refusals later the bot has used 2 of its 4: two more visitors get through...
+      expect((await sendAs(await visitorToken())).status).toBe(202);
+      expect((await sendAs(await visitorToken())).status).toBe(202);
+      // ...and then the bot's own limit holds.
+      expect((await sendAs(await visitorToken())).status).toBe(429);
     } finally {
       autoWork = true;
     }
@@ -647,6 +851,58 @@ describe('abuse limits and the bot check (T-36, EC-P05)', () => {
     });
     expect(errorOf(await start({ turnstileToken: 'fail' }))).toBe('bot_check_failed');
     expect((await start({ turnstileToken: 'pass' })).status).toBe(201);
+  });
+});
+
+describe('paused bots and paused accounts (EC-Q07, D-108, EC-I110)', () => {
+  const server = (bot: WebTestBot) =>
+    request(app)
+      .post(`/v1/bots/${bot.handle}/messages`)
+      .set('authorization', `Bearer ${bot.secretKey}`)
+      .send({ user: { id: 'crm-1' }, text: 'hi' });
+
+  it('starts no chat and takes no message for a paused bot, by key, link or server', async () => {
+    const bot = await w.bot({ allowedOrigins: [SHOP] });
+    const started = await startSession({}, { key: bot.publishableKey });
+    expect(started.status).toBe(201);
+    const { token } = bodyOf<{ token: string }>(started);
+    await updateBot(w.harness.db, bot.tenantId, bot.botId, { status: 'paused' });
+
+    const byKey = await startSession({}, { key: bot.publishableKey });
+    expect([byKey.status, errorOf(byKey)]).toEqual([403, 'bot_unavailable']);
+    const byLink = await startSession({ bot: bot.handle }, { key: null, origin: PUBLIC_ORIGIN });
+    expect([byLink.status, errorOf(byLink)]).toEqual([403, 'bot_unavailable']);
+    const message = await send(token, 'Still there?');
+    expect([message.status, errorOf(message)]).toEqual([403, 'bot_unavailable']);
+    const fromServer = await server(bot);
+    expect([fromServer.status, errorOf(fromServer)]).toEqual([403, 'bot_unavailable']);
+
+    await updateBot(w.harness.db, bot.tenantId, bot.botId, { status: 'live' });
+    expect((await send(token, 'Back again?')).status).toBe(202);
+  });
+
+  it("answers no one while the account is closing, not even the builder's test chat", async () => {
+    const bot = await w.bot({ allowedOrigins: [SHOP] });
+    const { token } = bodyOf<{ token: string }>(
+      await startSession({}, { key: bot.publishableKey }),
+    );
+    const dashboard = 'https://dashboard.replyo.test';
+    const test = await webChat.startTestChat(w.harness.db, {
+      tenantId: bot.tenantId,
+      botId: bot.botId,
+      userId: uuidv7(),
+      name: 'Asha',
+      origin: dashboard,
+    });
+    await withTenant(w.harness.db, bot.tenantId, (tx) =>
+      tx.update(schema.tenants).set({ closesAt: new Date(Date.now() + 30 * 86_400_000) }),
+    );
+    expect(errorOf(await startSession({}, { key: bot.publishableKey }))).toBe('bot_unavailable');
+    expect(errorOf(await send(token, 'Hello?'))).toBe('bot_unavailable');
+    expect(errorOf(await send(test.token, 'Testing', clientId(), dashboard))).toBe(
+      'bot_unavailable',
+    );
+    expect(errorOf(await server(bot))).toBe('bot_unavailable');
   });
 });
 

@@ -2,7 +2,8 @@ import { schema, withTenant, type Db } from '@replyo/db';
 import { sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { ownersOf } from '../accounts/lifecycle.js';
-import { cachedPlans, entitlementsIn, usageIn } from '../billing/billing.js';
+import { spentToday } from '../ai/budget.js';
+import { cachedPlans, entitlementsIn, monthStart, usageIn } from '../billing/billing.js';
 import { budgetAlertMessage, planRepliesAlertMessage, type MailMessage } from '../mail.js';
 import type { AlertMailer } from '../skills/housekeeping.js';
 import { accountDays } from './rollups.js';
@@ -43,35 +44,35 @@ export async function usageAlertsFor(
 ): Promise<number> {
   const plans = await cachedPlans(deps.db);
   const due = await withTenant(deps.db, tenantId, async (tx) => {
-    const { timezone, today } = await accountDays(tx, now);
+    const { timezone } = await accountDays(tx, now);
     const [account] = await tx.select({ name: tenants.name }).from(tenants);
     const list: Due[] = [];
-    const budgets = await tx.execute<{
-      id: string;
-      name: string;
-      budget: string;
-      used: string;
-    }>(sql`
-      SELECT b.id, b.name, b.daily_budget_micro_usd AS budget,
-             coalesce((SELECT sum(r.cost_micro_usd) FROM llm_runs r
-                        WHERE r.bot_id = b.id AND r.conversation_id IS NOT NULL
-                          AND r.created_at >= (${today}::date::timestamp AT TIME ZONE ${timezone})), 0) AS used
+    const budgets = await tx.execute<{ id: string; name: string; budget: string }>(sql`
+      SELECT b.id, b.name, b.daily_budget_micro_usd AS budget
         FROM ${bots} b
        WHERE b.deleted_at IS NULL AND b.daily_budget_micro_usd > 0`);
+    // Today as the budget guard sees it: the database's clock (fixed for this transaction, as
+    // in spentToday), in the account's time zone.
+    const { rows: clock } = await tx.execute<{ today: string }>(
+      sql`SELECT (now() AT TIME ZONE ${timezone})::date::text AS today`,
+    );
     for (const b of budgets.rows) {
-      const threshold = reached(Number(b.used), Number(b.budget));
+      // Counted exactly as the AI turn's own guard counts it (ai/budget.ts): the 100 % email
+      // goes when the bot stops, and erasing a customer doesn't give the day's budget back.
+      const used = await spentToday(tx, b.id, timezone);
+      const threshold = reached(used, Number(b.budget));
       if (!threshold) continue;
       list.push({
         kind: 'bot_budget',
         subjectId: b.id,
-        period: today,
+        period: clock[0]!.today,
         threshold,
         message: (owner) =>
           budgetAlertMessage({
             to: owner.email,
             name: owner.name,
             botName: b.name,
-            usedMicroUsd: Number(b.used),
+            usedMicroUsd: used,
             budgetMicroUsd: Number(b.budget),
             threshold,
           }),
@@ -84,7 +85,10 @@ export async function usageAlertsFor(
       list.push({
         kind: 'ai_replies',
         subjectId: tenantId,
-        period: today.slice(0, 7),
+        // The month usageIn counts (billing's, in UTC), not the account's own: on the 1st in
+        // India, before 05:30, last month's replies would otherwise be filed under the new
+        // month, and the new month's own email would never go.
+        period: monthStart(now).toISOString().slice(0, 7),
         threshold,
         message: (owner) =>
           planRepliesAlertMessage({

@@ -3,6 +3,7 @@ import { parse as parseCsv } from 'csv-parse/sync';
 import { parseHTML } from 'linkedom';
 import mammoth from 'mammoth';
 import { extractText, getDocumentProxy } from 'unpdf';
+import { docxTextParts, DocxRefusedError } from './docx-zip.js';
 
 /**
  * Turning content into text with its structure kept (ARCHITECTURE §7): each section knows the
@@ -77,6 +78,20 @@ function decodeUtf8(bytes: Buffer): string {
   }
 }
 
+/**
+ * "## Refunds ##" → level 2, "Refunds". A scan, not a pattern: the regular expression used
+ * before took minutes on one long line with a run of spaces in it, freezing the worker.
+ */
+function markdownHeading(line: string): { level: number; title: string } | undefined {
+  let level = 0;
+  while (level <= 6 && line[level] === '#') level += 1;
+  if (level < 1 || level > 6 || !/\s/.test(line.charAt(level))) return undefined;
+  const text = line.slice(level).trim();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '#') end -= 1; // closing "#"s
+  return { level, title: text.slice(0, end).trim() };
+}
+
 /** Plain text or Markdown: "#" headings start new sections. */
 export function textToSections(text: string, title: string): Section[] {
   const sections: Section[] = [];
@@ -89,11 +104,11 @@ export function textToSections(text: string, title: string): Section[] {
     lines = [];
   };
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    const heading = markdownHeading(line);
     if (heading) {
       flush();
-      headings.splice(heading[1]!.length - 1);
-      headings[heading[1]!.length - 1] = heading[2]!;
+      headings.splice(heading.level - 1);
+      headings[heading.level - 1] = heading.title;
       continue;
     }
     lines.push(line);
@@ -274,12 +289,29 @@ async function pdfToSections(bytes: Buffer, title: string): Promise<Section[]> {
   return sections;
 }
 
+const DOCX_DAMAGED = 'This Word file could not be read. It may be damaged.';
+const DOCX_TOO_BIG_MESSAGE =
+  'This Word file unpacks to more than we can read safely. Split it into smaller files, or save it as a PDF.';
+
+/** Pictures aren't read at all: they hold no text, and unpacking them only costs memory. */
+const skipPictures = mammoth.images.imgElement(() => Promise.resolve({ src: '' }));
+
 async function docxToSections(bytes: Buffer, title: string): Promise<Section[]> {
+  let textParts: Buffer;
   try {
-    const { value } = await mammoth.convertToHtml({ buffer: bytes });
+    textParts = await docxTextParts(bytes); // a ZIP bomb stops here (T-08)
+  } catch (err) {
+    const tooBig = err instanceof DocxRefusedError && err.problem === 'too_big';
+    throw new ExtractError(tooBig ? DOCX_TOO_BIG_MESSAGE : DOCX_DAMAGED);
+  }
+  try {
+    const { value } = await mammoth.convertToHtml(
+      { buffer: textParts },
+      { convertImage: skipPictures },
+    );
     return htmlToSections(value, title);
   } catch {
-    throw new ExtractError('This Word file could not be read. It may be damaged.');
+    throw new ExtractError(DOCX_DAMAGED);
   }
 }
 

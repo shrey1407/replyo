@@ -164,7 +164,7 @@ describe('reading content', () => {
     const source = await addWebsiteSource(h.db, tenantId, tenantId, { url: 'http://127.0.0.1/' });
     expect(await ingest(tenantId, source.id)).toMatchObject({
       status: 'failed',
-      error: expect.stringContaining('not a public website') as unknown,
+      error: expect.stringContaining("couldn't reach that address") as unknown,
     });
   });
 });

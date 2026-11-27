@@ -9,15 +9,15 @@ import {
   eq,
   gte,
   inArray,
-  isNotNull,
   isNull,
   lt,
   notInArray,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm';
 import { accountAnswers } from '../accounts/lifecycle.js';
-import { cachedPlans, mayReply, type Plan } from '../billing/billing.js';
+import { cachedPlans, mayReply, monthStart, type Plan } from '../billing/billing.js';
 import { botProfile, type BotSkills } from '../bots.js';
 import { hasConsent } from '../consent.js';
 import { isTestContact, verifiedIdentityOf } from '../identity.js';
@@ -30,6 +30,7 @@ import {
   type AnswerOutcome,
   type ModelCall,
 } from './answer.js';
+import { spentToday } from './budget.js';
 import type { BotProfile, ChannelType, PromptMessage } from './prompt.js';
 import { redactSensitive } from './redact.js';
 import { startTyping, type TypingDependencies } from './typing.js';
@@ -115,6 +116,12 @@ const AI_REPLIES_PER_HOUR = 15;
 const INBOUND_PER_MINUTE = 20;
 const SENT_STATUSES = ['sent', 'delivered', 'read'] as const;
 
+/** Why a limit handed the chat over, for the team: the handoff's note (its reason is "ai"). */
+const LIMIT_NOTES = {
+  plan_limit: "The plan's AI replies for this month are used up.",
+  reply_cap: `The AI sent ${AI_REPLIES_PER_HOUR} replies in this chat within an hour, its limit.`,
+} as const;
+
 type Pending = Pick<
   typeof messages.$inferSelect,
   'id' | 'kind' | 'text' | 'payload' | 'providerMessageId'
@@ -140,9 +147,13 @@ interface Prepared {
 
 type Preparation = { kind: 'ready'; prepared: Prepared } | { kind: 'done'; result: AiTurnResult };
 
-const done = (status: AiTurnResult['status'], reason?: string): Preparation => ({
+const done = (
+  status: AiTurnResult['status'],
+  reason?: string,
+  sends: string[] = [],
+): Preparation => ({
   kind: 'done',
-  result: { status, reason, sends: [] },
+  result: { status, reason, sends },
 });
 
 function releaseLease(tx: TenantTx, conversationId: string, owner: string) {
@@ -241,8 +252,6 @@ async function prepare(
   const { contact, channel, bot, timezone, account } = row;
   // Suspended by Replyo, or waiting to be deleted: no one is answered, not even the test chat.
   if (!accountAnswers(account)) return skip('account_paused');
-  // The plan's AI replies this month (D-111): none left, or the trial over, and it's quiet.
-  if (!(await mayReply(tx, plans))) return skip('plan_limit');
   if (leased.mode !== 'ai') return skip('human_mode');
   // The builder's test chat is answered before the bot goes live (Phase 4): only the team can
   // reach it.
@@ -255,49 +264,111 @@ async function prepare(
   // Nothing reaches the AI on Telegram before "Agree" (D-037).
   if (channel.type === 'telegram' && !hasConsent(contact)) return skip('no_consent');
 
-  const [[aiReplies], [inbound]] = await Promise.all([
-    tx
-      .select({ n: count() })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.conversationId, job.conversationId),
-          eq(messages.author, 'ai'),
-          gte(messages.createdAt, sql`now() - interval '1 hour'`),
-        ),
+  /**
+   * A limit stops the AI, but never leaves the customer in silence: a bot with a person behind
+   * it hands the chat over, so it reaches the inbox; one without says so — once while the
+   * limit lasts (`since`), not once per message.
+   */
+  const limitReached = async (reason: keyof typeof LIMIT_NOTES, since: SQL) => {
+    const lang = texts.languageOf(contact.languageCode);
+    const lastPayload = pending.at(-1)!.payload;
+    const reply = (text: string, extra: Partial<QueueReplyInput>) =>
+      queueReply(tx, {
+        tenantId: job.tenantId,
+        conversationId: job.conversationId,
+        channelId: channel.id,
+        text,
+        author: 'system',
+        purpose: 'conversation',
+        ...(typeof lastPayload.thread_id === 'number' ? { threadId: lastPayload.thread_id } : {}),
+        ...extra,
+      });
+    let result: Preparation;
+    if (bot.skills.handoff === true) {
+      const text = await startHandoff(tx, {
+        tenantId: job.tenantId,
+        botId: bot.id,
+        conversationId: job.conversationId,
+        reason: 'ai',
+        note: LIMIT_NOTES[reason],
+        lang,
+        business: bot.name,
+      });
+      await settle(tx, ids, 'answered');
+      result = done('handoff', reason, [await reply(text, { purpose: 'command' })]);
+    } else {
+      const [told] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, job.conversationId),
+            eq(messages.direction, 'outbound'),
+            sql`${messages.payload} ->> 'limit_notice' = ${reason}`,
+            gte(messages.createdAt, since),
+          ),
+        )
+        .limit(1);
+      const notice = told
+        ? []
+        : [
+            await reply(
+              // The reply cap lifts within the hour; the plan's replies not before next month.
+              texts.aiUnavailableNoHandoff(
+                lang,
+                bot.name,
+                bot.fallbackContact ?? null,
+                reason === 'reply_cap',
+              ),
+              { limitNotice: reason },
+            ),
+          ];
+      await settle(tx, ids, 'skipped');
+      result = done('skipped', reason, notice);
+    }
+    await releaseLease(tx, job.conversationId, owner);
+    return result;
+  };
+
+  // The plan's AI replies this month (D-111): none left, or the trial over.
+  if (!(await mayReply(tx, plans))) {
+    return limitReached('plan_limit', sql`${monthStart().toISOString()}::timestamptz`);
+  }
+
+  // One query at a time: a transaction is one connection, and node-postgres deprecates (and
+  // pg@9 refuses) a second query on a client while the first is still running.
+  const [aiReplies] = await tx
+    .select({ n: count() })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, job.conversationId),
+        eq(messages.author, 'ai'),
+        gte(messages.createdAt, sql`now() - interval '1 hour'`),
       ),
-    tx
-      .select({ n: count() })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.conversationId, job.conversationId),
-          eq(messages.direction, 'inbound'),
-          gte(messages.createdAt, sql`now() - interval '1 minute'`),
-        ),
+    );
+  if ((aiReplies?.n ?? 0) >= AI_REPLIES_PER_HOUR) {
+    return limitReached('reply_cap', sql`now() - interval '1 hour'`);
+  }
+  const [inbound] = await tx
+    .select({ n: count() })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, job.conversationId),
+        eq(messages.direction, 'inbound'),
+        gte(messages.createdAt, sql`now() - interval '1 minute'`),
       ),
-  ]);
-  if ((aiReplies?.n ?? 0) >= AI_REPLIES_PER_HOUR) return skip('reply_cap');
+    );
   if ((inbound?.n ?? 0) > INBOUND_PER_MINUTE) return skip('flood');
 
-  // What this bot's conversations cost since midnight in the account's time zone. Reading
-  // content in (embedding sources) doesn't count: owners shouldn't silence their own bot.
-  const [[spent], [content]] = await Promise.all([
-    tx
-      .select({ total: sql<string>`coalesce(sum(${llmRuns.costMicroUsd}), 0)` })
-      .from(llmRuns)
-      .where(
-        and(
-          eq(llmRuns.botId, bot.id),
-          isNotNull(llmRuns.conversationId),
-          gte(
-            llmRuns.createdAt,
-            sql`date_trunc('day', now() AT TIME ZONE ${timezone}) AT TIME ZONE ${timezone}`,
-          ),
-        ),
-      ),
-    tx.select({ id: kbChunks.id }).from(kbChunks).where(eq(kbChunks.botId, bot.id)).limit(1),
-  ]);
+  // What this bot's conversations cost since midnight in the account's time zone.
+  const spent = await spentToday(tx, bot.id, timezone);
+  const [content] = await tx
+    .select({ id: kbChunks.id })
+    .from(kbChunks)
+    .where(eq(kbChunks.botId, bot.id))
+    .limit(1);
 
   // Recent history before this burst, oldest first; only real conversation, only what was sent.
   const firstPending = pending[0]!;
@@ -338,7 +409,7 @@ async function prepare(
       botId: bot.id,
       bot: botProfile(bot),
       hasContent: content !== undefined,
-      overBudget: Number(spent?.total ?? 0) >= bot.dailyBudgetMicroUsd,
+      overBudget: spent >= bot.dailyBudgetMicroUsd,
       skills: bot.skills,
       chat: {
         conversationId: job.conversationId,
@@ -350,14 +421,6 @@ async function prepare(
       },
     },
   };
-}
-
-/**
- * Our reply, in the channel's format. Telegram replies are HTML, so model text is escaped; web
- * replies are stored the same way and shown as plain text (ARCHITECTURE §18.10).
- */
-function formatForChannel(channel: ChannelType, text: string): string {
-  return channel === 'telegram' || channel === 'web' ? telegram.escapeHtml(text) : text;
 }
 
 export async function runAiTurn(
@@ -421,8 +484,13 @@ export async function runAiTurn(
   }
   const llmFailure = answer?.failure;
   const llmDecision = answer?.decision;
+  const failureKind = llmFailure?.kind ?? 'invalid_output';
 
-  /** One `llm_runs` row per model call; a failed call says so, the rest share the turn's fate. */
+  /**
+   * One `llm_runs` row per model call; a failed call says so, the rest share the turn's fate —
+   * except a tool round, which is a step towards the reply, not one: the plan counts AI replies
+   * as reply calls that "replied" (D-111), exactly one per answer the customer sees.
+   */
   const record = (tx: TenantTx, outcome: (typeof llmRuns.$inferInsert)['outcome']) => {
     const calls: ModelCall[] = answer?.calls ?? [];
     if (calls.length === 0) return Promise.resolve();
@@ -440,7 +508,7 @@ export async function runAiTurn(
         reasoningTokens: call.usage.reasoningTokens,
         costMicroUsd: costMicroUsd(call.model, call.usage) ?? null,
         latencyMs: call.latencyMs,
-        outcome: call.errorCode ? ('error' as const) : outcome,
+        outcome: call.errorCode ? ('error' as const) : call.toolRound ? 'no_reply' : outcome,
         errorCode: call.errorCode,
         ...(call.purpose === 'reply' && answer
           ? {
@@ -459,6 +527,13 @@ export async function runAiTurn(
       await releaseLease(tx, conversationId, owner);
     });
     throw new RetryableAiError(llmFailure.kind, llmFailure.retryAfterMs);
+  }
+  if (answer && !llmDecision) {
+    // The provider was down or its answer unusable, for good: worth a look (IDs, the kind).
+    deps.logger.warn(
+      { tenant_id: tenantId, bot_id: p.botId, conversation_id: conversationId, kind: failureKind },
+      'the AI could not answer',
+    );
   }
 
   // 5. Check before send, then save everything in one transaction.
@@ -535,16 +610,19 @@ export async function runAiTurn(
       });
 
     // Handoff triggers (D-086), for bots with a person behind them, decided by code: the
-    // budget is used up, the same question three times, the person asked or the AI decided
-    // (angry included), a tool keeps failing, or the AI is unsure twice in a row.
+    // budget is used up, the same question three times, the AI couldn't answer at all (§4.8),
+    // the person asked or the AI decided (angry included), a tool keeps failing, or the AI is
+    // unsure twice in a row.
     let handoff: { reason: HandoffReason; note?: string } | undefined;
     if (p.bot.handoff) {
       if (p.overBudget) handoff = { reason: 'budget' };
       else if (repeated) handoff = { reason: 'repeated' };
-      else if (llmDecision?.needs_human) {
+      else if (!llmDecision) {
+        handoff = { reason: 'ai', note: `The AI could not answer (${failureKind}).` };
+      } else if (llmDecision.needs_human) {
         const note = answer?.effects?.handoff?.note;
         handoff = { reason: answer?.handoffReason ?? 'ai', ...(note ? { note } : {}) };
-      } else if (llmDecision && !llmDecision.no_reply && !answer?.effects?.identityNeeded) {
+      } else if (!llmDecision.no_reply && !answer?.effects?.identityNeeded) {
         if (await toolsKeepFailing(tx, conversationId)) handoff = { reason: 'tool_failing' };
         else if (llmDecision.not_sure && (await unsureLastTime(tx, conversationId))) {
           handoff = { reason: 'unsure' };
@@ -569,24 +647,30 @@ export async function runAiTurn(
       await settle(tx, pendingIds, 'answered');
       result = { status: 'handoff', reason: handoff.reason, sends: [id] };
     } else if (!llmDecision) {
-      // Over budget, the provider is down, or its answer was unusable: say so politely (§4.8).
+      // No person behind this bot (D-050): over budget, the provider is down, or its answer was
+      // unusable — say so politely, promising no one (§4.8). Asking again won't help before
+      // midnight once the budget is used up.
       await record(tx, 'error');
       const id = await reply(
-        p.bot.handoff
-          ? texts.aiUnavailable(p.lang, p.bot.name)
-          : texts.aiUnavailableNoHandoff(p.lang, p.bot.name, p.bot.fallbackContact ?? null),
+        texts.aiUnavailableNoHandoff(
+          p.lang,
+          p.bot.name,
+          p.bot.fallbackContact ?? null,
+          !p.overBudget,
+        ),
         'system',
         'conversation',
       );
       await settle(tx, pendingIds, 'failed');
       result = {
         status: 'fallback',
-        reason: p.overBudget ? 'over_budget' : (llmFailure?.kind ?? 'invalid_output'),
+        reason: p.overBudget ? 'over_budget' : failureKind,
         sends: [id],
       };
     } else if (llmDecision.needs_human && !p.bot.handoff) {
-      // No person behind this bot (D-050): say so, and share the owner's contact (EC-Q03).
-      await record(tx, 'replied');
+      // No person behind this bot (D-050): say so, and share the owner's contact (EC-Q03). A
+      // fixed text, not the AI's answer: it isn't counted as an AI reply.
+      await record(tx, 'no_reply');
       const id = await reply(
         texts.noHandoffText(p.lang, p.bot.name, p.bot.fallbackContact ?? null),
         'system',
@@ -596,8 +680,9 @@ export async function runAiTurn(
       result = { status: 'replied', reason: 'no_handoff', sends: [id] };
     } else if (answer?.effects?.identityNeeded) {
       // How a customer proves who they are is code's call, not the AI's words (D-082): a fixed
-      // message, and on Telegram the "Share my phone number" button (D-036).
-      await record(tx, 'replied');
+      // message (not counted as an AI reply), and on Telegram the "Share my phone number"
+      // button (D-036).
+      await record(tx, 'no_reply');
       const share = answer.effects.identityNeeded === 'share_phone';
       const id = await reply(
         share ? texts.sharePhoneAsk(lang, p.bot.name) : texts.loginForOrders(lang, p.bot.name),
@@ -613,7 +698,9 @@ export async function runAiTurn(
       result = { status: 'no_reply', sends: [] };
     } else {
       await record(tx, 'replied');
-      let text = formatForChannel(p.channelType, answer!.reply);
+      // Every reply is stored as Telegram HTML and rendered per app when sent (ARCHITECTURE
+      // §18.1): the model's text is escaped, so "<WELCOME10>" is a code, not a tag, everywhere.
+      let text = telegram.escapeHtml(answer!.reply);
       let replyKeyboard: QueueReplyInput['replyKeyboard'];
       if (answer!.effects?.leadConsent) {
         // The consent line is code's, fixed and versioned, under every request for a lead's

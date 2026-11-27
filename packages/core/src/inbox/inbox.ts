@@ -285,6 +285,17 @@ async function giveTo(
     .update(conversations)
     .set({ mode: 'human', status: 'open' })
     .where(eq(conversations.id, chat.conversation.id));
+  // The AI's replies still waiting to go out never will: the person speaks now (D-017).
+  await tx
+    .update(messages)
+    .set({ status: 'cancelled', errorCode: 'human_took_over' })
+    .where(
+      and(
+        eq(messages.conversationId, chat.conversation.id),
+        eq(messages.author, 'ai'),
+        eq(messages.status, 'queued'),
+      ),
+    );
   const [created] = await tx
     .insert(handoffs)
     .values({
@@ -328,17 +339,35 @@ export function assignConversation(
   });
 }
 
-/** Ends the chat's handoff: the AI answers again, and `resolve` also marks the chat done. */
+/** Who is acting in the inbox, and whether they may take a chat from whoever has it. */
+export interface InboxActor {
+  userId: string;
+  /** Owners and admins (inbox:assign): only they give a chat to someone else (T-103). */
+  canAssign: boolean;
+}
+
+/**
+ * Ends the chat's handoff: the AI answers again, and `resolve` also marks the chat done. A chat
+ * someone else has claimed is theirs to end — unless an owner or admin steps in (T-103).
+ */
 async function endHandoff(
   db: Db,
   tenantId: string,
   conversationId: string,
   resolve: boolean,
+  actor: InboxActor,
 ): Promise<void> {
   await withTenant(db, tenantId, async (tx) => {
     const chat = await lockChat(tx, conversationId);
     if (!resolve && chat.conversation.mode !== 'human') {
       throw new InboxError('not_with_team', 'The AI is already handling this chat.');
+    }
+    const open = await openHandoffOf(tx, conversationId);
+    if (open?.claimedBy && open.claimedBy !== actor.userId && !actor.canAssign) {
+      throw new InboxError(
+        'claimed_by_other',
+        `${await nameOf(tx, open.claimedBy)} is handling this chat.`,
+      );
     }
     await tx
       .update(handoffs)
@@ -352,12 +381,16 @@ async function endHandoff(
 }
 
 /** "Back to the AI": the bot answers this chat again. */
-export const handBackToAi = (db: Db, tenantId: string, conversationId: string) =>
-  endHandoff(db, tenantId, conversationId, false);
+export const handBackToAi = (db: Db, tenantId: string, conversationId: string, actor: InboxActor) =>
+  endHandoff(db, tenantId, conversationId, false, actor);
 
 /** Done: the chat is resolved, and a new message from them opens it again, with the AI. */
-export const resolveConversation = (db: Db, tenantId: string, conversationId: string) =>
-  endHandoff(db, tenantId, conversationId, true);
+export const resolveConversation = (
+  db: Db,
+  tenantId: string,
+  conversationId: string,
+  actor: InboxActor,
+) => endHandoff(db, tenantId, conversationId, true, actor);
 
 /**
  * A person from the team writes to the customer. It follows each app's rules (replyRule), and

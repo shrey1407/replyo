@@ -164,9 +164,12 @@ describe('password reset (EC-I09)', () => {
     expect(stored.expires_at.getTime() - Date.now()).toBeLessThanOrEqual(30 * 60_000 + 5_000);
     expect(stored.expires_at.getTime() - Date.now()).toBeGreaterThan(29 * 60_000);
 
-    await expect(auth.resetPassword(reset!.token, 'new password 4', browser())).resolves.toBe(true);
+    // It says whose password it was: the api starts their sign-in count over.
+    await expect(
+      auth.resetPassword(reset!.token, 'new password 4', browser()),
+    ).resolves.toMatchObject({ email: address, name: 'Reset' });
     // Single use.
-    await expect(auth.resetPassword(reset!.token, 'another one 4', browser())).resolves.toBe(false);
+    await expect(auth.resetPassword(reset!.token, 'another one 4', browser())).resolves.toBeNull();
     // The old session was signed out; the new password works.
     expect((await auth.getSession(browser(before!.setCookies))).found).toBeNull();
     await expect(
@@ -186,7 +189,7 @@ describe('password reset (EC-I09)', () => {
     await pool.query(
       "UPDATE auth_verifications SET expires_at = now() - interval '1 minute' WHERE expires_at > now()",
     );
-    await expect(auth.resetPassword(reset.token, 'new password 5', browser())).resolves.toBe(false);
+    await expect(auth.resetPassword(reset.token, 'new password 5', browser())).resolves.toBeNull();
   });
 });
 

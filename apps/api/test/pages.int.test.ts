@@ -145,7 +145,11 @@ describe('the shareable link page', () => {
     const bot = await w.bot();
     const { updateBot } = await import('@replyo/core');
     await updateBot(w.harness.db, bot.tenantId, bot.botId, { status: 'paused' });
-    expect((await request(app).get(`/c/${bot.handle}`)).status).toBe(404);
+    // A real bot that is paused says so (EC-Q07); an unknown link is simply not found.
+    const paused = await request(app).get(`/c/${bot.handle}`);
+    expect(paused.status).toBe(503);
+    expect(paused.text).toContain('isn’t available right now');
+    expect(paused.text).not.toContain('link.js');
     expect((await request(app).get(`/c/${bot.handle}/qr.svg`)).status).toBe(404);
     expect((await request(app).get('/c/no-such-bot-anywhere')).status).toBe(404);
   });

@@ -70,8 +70,9 @@ const origin = (port: number) => `http://${host}:${port}`;
 const root = fileURLToPath(new URL('..', import.meta.url));
 const logger = createLogger({ service: 'e2e', level: 'warn' });
 
-// A database of its own (this worktree's test database + _e2e), made fresh on every run.
-const database = `${TEST_DATABASE}_e2e`;
+// A database of its own (this worktree's test database + _e2e_web), made fresh on every run.
+// The dashboard's Playwright stack has its own (_e2e_dash): the two can run side by side.
+const database = `${TEST_DATABASE}_e2e_web`;
 const inDatabase = (url: string) => url.replace(/\/[^/]+$/, `/${database}`);
 const admin = createPool(testUrls.admin, {
   applicationName: 'replyo-e2e-setup',

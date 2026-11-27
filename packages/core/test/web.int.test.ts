@@ -86,6 +86,24 @@ describe('API keys', () => {
     await expect(webChat.resolveApiKey(w.pool, secret.key)).resolves.toBeUndefined();
   });
 
+  it('lets a bot have five working keys of a kind at most: revoke one to make another', async () => {
+    const bot = await w.bot();
+    const make = (kind: 'secret' | 'publishable') =>
+      webChat.createApiKey(w.harness.db, bot.tenantId, bot.botId, { kind });
+    // The harness made one of each already.
+    const made = [];
+    for (let i = 1; i < webChat.MAX_ACTIVE_KEYS; i += 1) made.push(await make('secret'));
+    await expect(make('secret')).rejects.toMatchObject({ code: 'too_many_keys' });
+    // Each kind counts on its own.
+    await expect(make('publishable')).resolves.toMatchObject({ info: { kind: 'publishable' } });
+    await webChat.revokeApiKey(w.harness.db, bot.tenantId, bot.botId, made[0]!.info.id);
+    await expect(make('secret')).resolves.toMatchObject({ info: { kind: 'secret' } });
+    // Two at once can't both take the last place.
+    await webChat.revokeApiKey(w.harness.db, bot.tenantId, bot.botId, made[1]!.info.id);
+    const raced = await Promise.allSettled([make('secret'), make('secret')]);
+    expect(raced.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+  });
+
   it('keeps publishable keys, which are public, for the snippet', async () => {
     const keys = await webChat.listApiKeys(w.harness.db, shop.tenantId, shop.botId);
     const publishable = keys.find((k) => k.kind === 'publishable');
@@ -282,6 +300,20 @@ describe('a web message takes the same path as a webhook (contract 2)', () => {
     await expect(
       webChat.webMessageById(w.harness.db, shop.tenantId, started.conversationId, reply.id),
     ).resolves.toEqual(reply);
+    // A live stream catching up reads a whole batch at once — this conversation's only.
+    const other = await session();
+    const batch = await webChat.webMessagesById(w.harness.db, shop.tenantId, other.conversationId, [
+      reply.id,
+      history.messages[1]!.id,
+    ]);
+    expect(batch.size).toBe(0);
+    const mine = await webChat.webMessagesById(
+      w.harness.db,
+      shop.tenantId,
+      started.conversationId,
+      history.messages.map((m) => m.id),
+    );
+    expect(mine).toEqual(new Map(history.messages.map((m) => [m.id, m])));
   });
 
   it('pages through the history, newest first', async () => {

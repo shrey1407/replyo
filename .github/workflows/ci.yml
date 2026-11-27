@@ -105,6 +105,69 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       # The shop, the script-tag bubble on plain pages, the link page on a phone (Playwright).
       - run: pnpm test:e2e
+      # What a failed test saw: open the report, or a trace with `pnpm exec playwright show-trace`.
+      - name: Keep Playwright's report and traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-web-chat
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e-dashboard:
+    name: End-to-end (dashboard)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_PASSWORD: postgres_dev_only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7.4-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      # The tests read the emails the dashboard sends (sign-up, invitations) from Mailpit.
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        ports: ['1025:1025', '8025:8025']
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The link pages (the tests chat on them), and the kit the dashboard is built on.
+      - run: pnpm --filter @replyo/web-chat build
+      - run: pnpm build:kit
+      - run: pnpm exec playwright install --with-deps chromium
+      # Sign-up to a live bot, the builder, the inbox, two-step sign-in, billing and insights, in
+      # a real browser against the api, worker and fakes (apps/dashboard/e2e/stack.ts).
+      - run: pnpm --filter @replyo/dashboard e2e
+      - name: Keep Playwright's traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-dashboard
+          path: apps/dashboard/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   secrets:
     name: Secret scan
@@ -115,10 +178,12 @@ jobs:
         with:
           fetch-depth: 0 # scan every commit, not just the latest
           persist-credentials: false
+      # Pinned by digest too, like the actions: a moved tag can't change what scans the code.
       - name: gitleaks
         run: >
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo
-          zricethezav/gitleaks:v8.30.1 git . --redact --no-banner --exit-code 1
+          zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git . --redact --no-banner --exit-code 1
 
   audit:
     name: Dependency audit

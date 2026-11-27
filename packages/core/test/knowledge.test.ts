@@ -3,6 +3,7 @@
  * an owner can act on (EC-E08 – EC-E12), and the chunker keeps facts whole.
  */
 import { readFileSync } from 'node:fs';
+import { unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
   chunkSections,
@@ -14,6 +15,7 @@ import {
   htmlToSections,
   looksGarbled,
   parseRobots,
+  sitemapLocations,
   textToSections,
 } from '../src/index.js';
 
@@ -25,6 +27,26 @@ const failure = (work: Promise<unknown>) =>
     () => undefined,
     (err: unknown) => err as Error,
   );
+
+/** Text a site or an owner controls, built to make a backtracking pattern take minutes. */
+const quickly = (work: () => void) => {
+  const started = performance.now();
+  work();
+  return performance.now() - started;
+};
+
+/** The fixture Word file, with parts added or replaced. */
+const wordFile = (parts: Record<string, Uint8Array> = {}) =>
+  zipSync({ ...unzipSync(fixture('policies.docx')), ...parts });
+
+/** Rewrites what a ZIP's table of contents claims about one part (its data is left alone). */
+function claim(zip: Uint8Array, name: string, field: 'packedSize' | 'size', value: number) {
+  const bytes = Buffer.from(zip);
+  // The table of contents is at the end, so its entry is the last place the name appears.
+  const entry = bytes.lastIndexOf(name) - 46;
+  bytes.writeUInt32LE(value, entry + (field === 'packedSize' ? 20 : 24));
+  return bytes;
+}
 
 describe('text and Markdown', () => {
   it('starts a section at each heading, keeping the path', () => {
@@ -38,6 +60,19 @@ describe('text and Markdown', () => {
       { titlePath: 'Policies › Returns › Refunds', text: 'In 5 days.' },
       { titlePath: 'Policies › Delivery', text: '3-5 days.' },
     ]);
+  });
+
+  it('reads a long line built to make a pattern backtrack in moments', () => {
+    let sections: ReturnType<typeof textToSections> = [];
+    const elapsed = quickly(() => {
+      sections = textToSections(
+        `# Hours${' '.repeat(100_000)}today\nOpen 9 to 7.\n## Refunds ##\nIn 5 days.`,
+        'Notes',
+      );
+    });
+    expect(elapsed).toBeLessThan(500);
+    expect(sections.map((s) => s.text)).toEqual(['Open 9 to 7.', 'In 5 days.']);
+    expect(sections[1]!.titlePath).toMatch(/today › Refunds$/);
   });
 });
 
@@ -131,6 +166,50 @@ describe('files', () => {
     ]);
   });
 
+  it('refuses a Word file that is a ZIP bomb before unpacking it, whatever it claims (T-08)', async () => {
+    const tooBig = /unpacks to more than we can read safely/;
+    const read = (zip: Uint8Array) => failure(extractFile(Buffer.from(zip), 'bomb.docx'));
+    // Its table of contents claims 2 GB of text.
+    const claimed = claim(wordFile(), 'word/document.xml', 'size', 2 ** 31);
+    expect((await read(claimed))?.message).toMatch(tooBig);
+    // It claims 600 bytes, but its text unpacks to 11 MB: unpacking stops at 600.
+    const lying = claim(
+      wordFile({ 'word/document.xml': new Uint8Array(11 * 1024 * 1024) }),
+      'word/document.xml',
+      'size',
+      600,
+    );
+    const started = performance.now();
+    expect((await read(lying))?.message).toMatch(tooBig);
+    expect(performance.now() - started).toBeLessThan(500);
+    // Packed far tighter than real text ever is (2 MB into a few KB).
+    expect(
+      (await read(wordFile({ 'word/notes.xml': new Uint8Array(2 * 1024 * 1024) })))?.message,
+    ).toMatch(tooBig);
+    // More parts than any Word file has.
+    const parts = Object.fromEntries(
+      Array.from({ length: 1_000 }, (_, i) => [`word/part${i}.xml`, new Uint8Array(1)]),
+    );
+    expect((await read(wordFile(parts)))?.message).toMatch(tooBig);
+    // Not an archive at all past its first bytes.
+    expect((await read(fixture('policies.docx').subarray(0, 200)))?.message).toMatch(
+      /could not be read/,
+    );
+  });
+
+  it('never unpacks the pictures in a Word file', async () => {
+    // A picture that claims 2 GB is left alone: only the text is read.
+    const zip = claim(
+      wordFile({ 'word/media/photo.png': new Uint8Array(1024) }),
+      'word/media/photo.png',
+      'size',
+      2 ** 31,
+    );
+    expect(await extractFile(zip, 'policies.docx')).toEqual(
+      await extractFile(fixture('policies.docx'), 'policies.docx'),
+    );
+  });
+
   it("reads Excel's CSV habits: a BOM, ';' separators and quotes (EC-E12)", async () => {
     const sections = await extractFile(fixture('faq.csv'), 'faq.csv');
     expect(sections).toEqual([
@@ -191,5 +270,43 @@ describe('robots.txt', () => {
       'User-agent: Googlebot\nDisallow: /google-only\n\nUser-agent: *\nUser-agent: ReplyoBot\nDisallow: /admin # private\nDisallow:\n\nSitemap: https://shop.example/sitemap.xml',
     );
     expect(rules).toEqual({ disallow: ['/admin'], sitemaps: ['https://shop.example/sitemap.xml'] });
+  });
+
+  it('reads a crafted file in moments, ends lines at a lone CR, and keeps 1,000 rules at most', () => {
+    let rules = parseRobots('');
+    const elapsed = quickly(() => {
+      rules = parseRobots(
+        `User-agent: *\rDisallow: /a\nDisallow:${' '.repeat(400_000)}/b\r/c\n${'Disallow: /d\n'.repeat(5_000)}`,
+      );
+    });
+    expect(elapsed).toBeLessThan(500);
+    expect(rules.disallow.slice(0, 3)).toEqual(['/a', '/b', '/d']);
+    expect(rules.disallow).toHaveLength(1_000);
+  });
+});
+
+describe('sitemaps', () => {
+  it('lists the addresses in <loc> tags', () => {
+    expect(
+      sitemapLocations(
+        '<urlset><url><LOC> https://shop.example/a?x=1&amp;y=2 </LOC></url><url><loc>https://shop.example/b</loc></url></urlset>',
+        10,
+      ),
+    ).toEqual(['https://shop.example/a?x=1&y=2', 'https://shop.example/b']);
+    expect(sitemapLocations('<loc>https://shop.example/</loc>'.repeat(5_000), 1_000)).toHaveLength(
+      1_000,
+    );
+  });
+
+  it('reads a sitemap built to make a pattern backtrack in moments', () => {
+    let locations: string[] = [];
+    const elapsed = quickly(() => {
+      locations = sitemapLocations(
+        `<loc>https://shop.example/a</loc><loc>b${' '.repeat(2_000_000)}c`,
+        10,
+      );
+    });
+    expect(elapsed).toBeLessThan(500);
+    expect(locations).toEqual(['https://shop.example/a']);
   });
 });

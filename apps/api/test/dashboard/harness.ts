@@ -34,6 +34,14 @@ export interface Reply<T = Record<string, unknown>> {
 }
 
 /**
+ * Test clients' addresses, handed out in turn rather than at random: two clients in one test
+ * file never share one (254 of them, far more than a file makes), so a per-address limit, like
+ * sign-up's bot check, never counts another test's requests.
+ */
+let clientsMade = 0;
+const nextClientIp = () => `198.51.100.${1 + (clientsMade++ % 254)}`;
+
+/**
  * A browser: keeps cookies, sends the dashboard's Origin, and the CSRF token once it has one.
  * Each one has its own address, as if behind the dashboard's proxy, so per-IP limits treat
  * test clients like different people.
@@ -41,7 +49,7 @@ export interface Reply<T = Record<string, unknown>> {
 export class Client {
   readonly cookies = new Map<string, string>();
   csrf: string | undefined;
-  readonly ip = `198.51.100.${1 + Math.floor(Math.random() * 250)}`;
+  readonly ip = nextClientIp();
 
   constructor(
     private readonly baseUrl: string,
@@ -120,7 +128,16 @@ export interface TestMember {
 export type DashboardHarness = Awaited<ReturnType<typeof startDashboard>>;
 
 export async function startDashboard(
-  options: { fetcher?: SafeFetcher; verifyBotCheck?: (token: string) => Promise<boolean> } = {},
+  options: {
+    fetcher?: SafeFetcher;
+    verifyBotCheck?: (token: string) => Promise<boolean>;
+    /**
+     * How often open sockets re-check their session. A minute by default, so a test that
+     * expects a socket closed at once can't pass on a re-check instead; the re-check's own
+     * test asks for a short one.
+     */
+    socketRecheckMs?: number;
+  } = {},
 ) {
   const telegram: FakeTelegramServer = await startFakeTelegram();
   const pool = createPool(testUrls.app, {
@@ -171,7 +188,7 @@ export async function startDashboard(
     logger,
     config,
     mailer,
-    socketRecheckMs: 300,
+    socketRecheckMs: options.socketRecheckMs ?? 60_000,
     ...(options.fetcher ? { fetcher: options.fetcher } : {}),
     // Sign-up's bot check: "pass" passes (Cloudflare's test keys would pass everything).
     verifyBotCheck: options.verifyBotCheck ?? ((token) => Promise.resolve(token === 'pass')),

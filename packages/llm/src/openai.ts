@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LlmError } from './errors.js';
+import { LlmError, type LlmErrorKind } from './errors.js';
 import type {
   EmbedRequest,
   EmbedResult,
@@ -203,11 +203,6 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
 
       const parsed = ChatCompletion.safeParse(await res.json().catch(() => undefined));
       if (!parsed.success) throw new LlmError('invalid_output', 'unexpected response shape');
-      const choice = parsed.data.choices[0]!;
-      if (choice.message.refusal) throw new LlmError('refused', 'the model refused to answer');
-      if (choice.finish_reason === 'length') {
-        throw new LlmError('invalid_output', 'the reply was cut off (max tokens)');
-      }
       const usage = parsed.data.usage;
       const result = {
         model: parsed.data.model,
@@ -219,6 +214,14 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
           reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
         },
       };
+      // An answer we can't use was billed all the same: the error says what it cost.
+      const unusable = (kind: LlmErrorKind, message: string) =>
+        Object.assign(new LlmError(kind, message), { usage: result.usage, model: result.model });
+      const choice = parsed.data.choices[0]!;
+      if (choice.message.refusal) throw unusable('refused', 'the model refused to answer');
+      if (choice.finish_reason === 'length') {
+        throw unusable('invalid_output', 'the reply was cut off (max tokens)');
+      }
       const calls = choice.message.tool_calls ?? [];
       if (calls.length > 0) {
         return {
@@ -235,7 +238,7 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
       try {
         json = JSON.parse(choice.message.content ?? '');
       } catch {
-        throw new LlmError('invalid_output', 'the reply was not valid JSON');
+        throw unusable('invalid_output', 'the reply was not valid JSON');
       }
       return { ...result, json };
     },

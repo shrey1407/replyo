@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import {
   baseSection,
+  billingSection,
   cryptoSection,
   databaseSection,
   devBotsSection,
@@ -77,7 +78,9 @@ const workerSchema = withEnvironmentRules(
     .extend(privacySection.shape)
     .extend(llmSection.shape)
     .extend(workerSection.shape)
-    .extend(skillsSection.shape),
+    .extend(skillsSection.shape)
+    // Deleting an account cancels what is left of its Razorpay subscription first (D-108).
+    .extend(billingSection.shape),
 );
 
 const migrateSchema = withEnvironmentRules(

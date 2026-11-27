@@ -21,8 +21,8 @@ afterAll(async () => {
   await h.close();
 });
 
-function open(member: TestMember | undefined, origin = ORIGIN): Socket {
-  const socket = connect(h.baseUrl, {
+function open(member: TestMember | undefined, origin = ORIGIN, harness = h): Socket {
+  const socket = connect(harness.baseUrl, {
     path: '/socket.io',
     transports: ['websocket'],
     reconnection: false,
@@ -46,6 +46,17 @@ const next = (socket: Socket, event: string) =>
   new Promise<Record<string, string>>((resolve) => socket.once(event, resolve));
 const disconnected = (socket: Socket) =>
   new Promise<void>((resolve) => socket.once('disconnect', () => resolve()));
+/**
+ * `closed`, or a failure after 2 s. Sockets re-check their session only once a minute here
+ * (the harness), so only the server closing them at once gets in under this.
+ */
+const atOnce = (closed: Promise<void>) =>
+  Promise.race([
+    closed,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('the socket stayed open')), 2_000).unref(),
+    ),
+  ]);
 
 describe('who may listen', () => {
   it('refuses a socket without a session, or from another origin (EC-I07, T-12)', async () => {
@@ -129,7 +140,7 @@ describe('when access ends', () => {
     await connected(socket);
     const gone = disconnected(socket);
     await owner.client.delete(`/api/team/members/${agent.userId}`);
-    await gone;
+    await atOnce(gone);
   });
 
   it('disconnects on sign-out and when the session switches account', async () => {
@@ -139,7 +150,7 @@ describe('when access ends', () => {
     await connected(first);
     const signedOut = disconnected(first);
     await owner.client.post('/api/session/sign-out');
-    await signedOut;
+    await atOnce(signedOut);
     // The old cookie can't open a new socket.
     expect(await refused(open(owner))).toBe('signed_out');
   });
@@ -155,16 +166,26 @@ describe('when access ends', () => {
     const text = h.mailer.sent.findLast((m) => m.to === owner.email)!.text;
     const token = /#token=([A-Za-z0-9_-]+)/.exec(text)![1]!;
     await h.client().post('/api/password/reset', { token, password: 'a brand new password' });
-    await gone;
+    await atOnce(gone);
   });
+});
 
-  it('notices a session that ended some other way', async () => {
-    const tenantId = await h.newAccount();
-    const owner = await h.member(tenantId, 'owner');
-    const socket = open(owner);
+describe('when a session ends some other way', () => {
+  // Only the periodic re-check can notice this: a dashboard whose sockets re-check every 300 ms
+  // (5 minutes for real).
+  let quick: DashboardHarness;
+  beforeAll(async () => {
+    quick = await startDashboard({ socketRecheckMs: 300 });
+  });
+  afterAll(() => quick.close());
+
+  it('notices it on the next re-check', async () => {
+    const tenantId = await quick.newAccount();
+    const owner = await quick.member(tenantId, 'owner');
+    const socket = open(owner, ORIGIN, quick);
     await connected(socket);
     const gone = disconnected(socket);
-    await h.pool.query('DELETE FROM auth_sessions WHERE user_id = $1', [owner.userId]);
-    await gone; // the periodic re-check (300 ms in tests, 5 minutes for real)
+    await quick.pool.query('DELETE FROM auth_sessions WHERE user_id = $1', [owner.userId]);
+    await gone;
   });
 });

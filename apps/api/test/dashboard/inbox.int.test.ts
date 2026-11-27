@@ -122,7 +122,11 @@ describe('the inbox through the API', () => {
       `/api/conversations/${conversationId}/work`,
     );
     expect(work.body.handoff.claimedBy.id).toBe(owner.userId);
+    // The agent can't take it back by ending it (T-103); the one who has it can.
     expect((await agent.client.post(`/api/conversations/${conversationId}/resolve`)).status).toBe(
+      409,
+    );
+    expect((await owner.client.post(`/api/conversations/${conversationId}/resolve`)).status).toBe(
       200,
     );
   });
@@ -239,6 +243,8 @@ describe('the inbox through the API', () => {
     expect(photo.headers.get('content-disposition')).toMatch(/^inline; filename="photo.jpg"/);
     expect(photo.headers.get('x-content-type-options')).toBe('nosniff');
     expect(photo.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    // Nothing keeps a copy, the browser included (T-108).
+    expect(photo.headers.get('cache-control')).toBe('no-store');
     expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
 
     // Another account's owner can't reach it: the same 404 as no such message.

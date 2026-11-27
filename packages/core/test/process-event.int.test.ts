@@ -7,6 +7,7 @@ import { identityHash } from '@replyo/crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, schema, type Harness, type TestBusiness } from '../../../test/harness.js';
+import { texts } from '../src/index.js';
 import {
   addedToGroupUpdate,
   blockUpdate,
@@ -227,6 +228,33 @@ describe('the edges of Telegram (ARCHITECTURE §18.5)', () => {
     const bot = { userId: (personCounter += 1), isBot: true };
     const result = await shop.receive(textUpdate('hello fellow bot', bot));
     expect(result).toEqual({ status: 'ignored', sends: [], aiTurns: [], ai: [] });
+  });
+});
+
+describe('photos (D-028)', () => {
+  it('asks once for an album, not once per photo (EC-N21)', async () => {
+    const asha = newPerson();
+    await shop.receive(textUpdate('/start', asha));
+    await agree(shop, asha);
+    const album = (n: number) => {
+      const { message } = textUpdate('', asha) as { message: Record<string, unknown> };
+      delete message.text;
+      return {
+        message: {
+          ...message,
+          media_group_id: `album-${asha.userId}`,
+          photo: [{ file_id: `photo-${n}` }],
+        },
+      };
+    };
+    const before = shop.sent().length;
+    // Albums arrive as one update per photo, processed side by side.
+    await Promise.all([1, 2, 3].map((n) => shop.receive(album(n))));
+    const fallbacks = shop
+      .sent()
+      .slice(before)
+      .filter((s) => s.text === texts.mediaFallback('en', 'Shah & Sons <Delhi>'));
+    expect(fallbacks).toHaveLength(1);
   });
 });
 

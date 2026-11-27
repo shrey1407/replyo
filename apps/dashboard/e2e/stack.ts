@@ -1,7 +1,7 @@
 /**
  * Runs the dashboard and everything behind it on this track's own ports and database, for
  * Playwright and for trying the dashboard by hand (docs/TRACKS.md: track C uses 3200–3299 and
- * `<test database>_e2e`, never `replyo`):
+ * `<test database>_e2e_dash`, never `replyo`):
  *
  *   3200  dashboard (Vite, which passes /api and the WebSocket on to the api)
  *   3201  api        3202  fake Telegram and WhatsApp        3203  worker health

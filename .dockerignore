@@ -4,9 +4,12 @@
 **/*.tsbuildinfo
 .git
 .github
-.env
-.env.*
+.claude
+# Local settings and secrets, wherever they are (D-024); the example holds none.
+**/.env
+**/.env.*
+!**/.env.example
 docs
 **/.next
-playwright-report
-test-results
+**/playwright-report
+**/test-results

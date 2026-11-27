@@ -3,13 +3,14 @@ import { hostname } from 'node:os';
 import { CHANNEL_TYPES } from '@replyo/channels';
 import { loadOrExit, loadWorkerConfig } from '@replyo/config';
 import {
+  createRazorpayClient,
   createSafeFetcher,
   createToolbox,
   startTelegramPolling,
   type TelegramPoller,
 } from '@replyo/core';
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
-import { createOpenAiProvider, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
+import { createOpenAiProvider, isPriced, MockLlmProvider, withCircuitBreaker } from '@replyo/llm';
 import {
   assertAppRoleSafe,
   createDb,
@@ -88,10 +89,22 @@ const mailer = config.SMTP_URL
   : undefined;
 if (mailer) shutdown.register({ name: 'mailer', close: () => mailer.close() });
 
+// Billing (D-110), as the api has it: Razorpay in test mode when its keys are set. The worker
+// only cancels: deleting an account ends what is left of its subscription first (D-108).
+const razorpay =
+  config.RAZORPAY_KEY_ID && config.RAZORPAY_KEY_SECRET
+    ? createRazorpayClient({
+        baseUrl: config.RAZORPAY_API_BASE_URL ?? 'https://api.razorpay.com',
+        keyId: config.RAZORPAY_KEY_ID,
+        keySecret: config.RAZORPAY_KEY_SECRET,
+      })
+    : null;
+
 const core = {
   db,
   keyring,
   mailer,
+  razorpay,
   telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
   pepper: config.IDENTITY_HASH_PEPPER,
   privacyUrl: config.PRIVACY_POLICY_URL,
@@ -131,12 +144,24 @@ const core = {
   }),
   logger,
 };
+// A model with no price still counts against daily budgets, at a deliberately high price; its
+// costs show as unpriced. Add it to packages/llm/src/prices.ts.
+for (const model of [
+  config.LLM_MODEL_ANSWER,
+  config.LLM_MODEL_UNDERSTAND,
+  config.EMBEDDING_MODEL,
+]) {
+  if (!isPriced(model)) logger.warn({ model }, 'no price for this model: budgets count it high');
+}
+if (config.TELEGRAM_TRANSPORT === 'webhook' && !config.APP_BASE_URL) {
+  logger.warn('APP_BASE_URL is not set: the webhook drift check compares only the path');
+}
 const workers = startJobWorkers({
   connection: redis,
   queues,
   core,
   aiDebounceMs: config.AI_REPLY_DEBOUNCE_MS,
-  maintenance: { pool },
+  maintenance: { pool, ...(config.APP_BASE_URL ? { webhookBaseUrl: config.APP_BASE_URL } : {}) },
   logger,
 });
 shutdown.register({ name: 'job workers', close: () => workers.close() });

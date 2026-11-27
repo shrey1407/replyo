@@ -53,6 +53,10 @@ export interface ConnectedBot {
 /** Encryption context: binds a sealed token to its own row (D-044). */
 export const telegramTokenContext = (channelId: string) => `telegram_bots.token:${channelId}`;
 
+/** Where a webhook bot's updates go: the api's public base URL and the channel's key. */
+export const telegramWebhookUrl = (baseUrl: string, webhookKey: string) =>
+  `${baseUrl.replace(/\/+$/, '')}/webhooks/telegram/${webhookKey}`;
+
 function asConnectError(err: unknown): Error {
   if (err instanceof TelegramConnectError) return err;
   if (
@@ -215,7 +219,7 @@ export async function connectTelegramBot(options: ConnectTelegramOptions): Promi
   // 2. Telegram's side: where updates go, the command menu, the profile text.
   try {
     if (transport === 'webhook') {
-      const url = `${options.webhookBaseUrl!.replace(/\/+$/, '')}/webhooks/telegram/${webhookKey}`;
+      const url = telegramWebhookUrl(options.webhookBaseUrl!, webhookKey!);
       await client.setWebhook({
         url,
         secretToken: secret!,

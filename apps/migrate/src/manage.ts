@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import type pg from 'pg';
+import type { APP_ENVS } from '@replyo/config';
 import {
   addFaqs,
   addFileSource,
@@ -56,6 +57,9 @@ import { isWebCommand, runWebCommand, WEB_COMMANDS } from './web.js';
  *
  * Adding content saves it and queues its reading; the command then waits for the result
  * (--no-wait to skip). Without Redis, the reconciler reads it within about two minutes.
+ *
+ * These, and the web, account and skill commands they hand over to, run only on a local or
+ * test stack (DEVELOPER_ENVS): they reach any account and leave no record of who ran them.
  */
 
 export const MANAGE_COMMANDS = [
@@ -94,6 +98,8 @@ export class UsageError extends Error {
 }
 
 export interface ManageContext {
+  /** APP_ENV: these commands run only on a local or test stack (DEVELOPER_ENVS). */
+  appEnv: (typeof APP_ENVS)[number];
   withAppDb<T>(work: (db: Db, pool: pg.Pool) => Promise<T>): Promise<T>;
   redisUrl?: string;
   out(line: string): void;
@@ -215,11 +221,26 @@ async function afterSave(
   }
 }
 
+/**
+ * Where these commands may run. They reach any account by a bot's handle or an account ID, as
+ * the app's role, with no operator's name and no line in operator_actions: conveniences for a
+ * developer's own stack. Elsewhere, people use the dashboard and Replyo's operators the
+ * admin:… commands (D-109), which need --as and write every use down.
+ */
+export const DEVELOPER_ENVS: readonly string[] = ['local', 'test'];
+
 export async function runManageCommand(
   command: ManageCommand,
   argv: string[],
   ctx: ManageContext,
 ): Promise<void> {
+  if (!DEVELOPER_ENVS.includes(ctx.appEnv)) {
+    throw new UsageError(
+      `${command} runs only when APP_ENV is local or test: it acts on any account with no ` +
+        'record of who did it. Use the dashboard, or the operator commands (admin:accounts, ' +
+        'admin:usage, admin:suspend… with --as <you>), which write every use down.',
+    );
+  }
   if (isWebCommand(command)) return runWebCommand(command, argv, ctx, UsageError);
   const stdin = ctx.stdin ?? (() => readStdin(FILE_LIMITS.maxBytes));
   if (isSkillCommand(command)) return runSkillCommand(command, argv, { ...ctx, stdin });

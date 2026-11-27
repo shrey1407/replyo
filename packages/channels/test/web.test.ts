@@ -51,6 +51,17 @@ describe('parseWebEvent', () => {
     }
   });
 
+  it('keeps a message whose locale is long (the chat API allows 30 characters): cut to 16', () => {
+    const sender = {
+      externalId: 'visitor:Q2hhdGJvdHNfYXJlX2Z1bl8x',
+      languageCode: 'zh-hant-tw-x-private1',
+    };
+    const [event] = web.parseWebEvent(payload({ sender }));
+    expect(event).toMatchObject({ type: 'message', sender: { languageCode: 'zh-hant-tw-x-pri' } });
+    const [odd] = web.parseWebEvent(payload({ sender: { ...sender, languageCode: 7 } }));
+    expect(odd).toMatchObject({ type: 'message', sender: { languageCode: undefined } });
+  });
+
   it('keys duplicates per sender, and hashes what the owner chose (user IDs)', () => {
     const a = web.webDedupKey('ch-1', 'user:asha', 'c-0001-abcd');
     expect(a).toMatch(/^web:ch-1:[0-9a-f]{64}$/);

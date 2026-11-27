@@ -6,6 +6,7 @@ import {
   processErasure,
   purgeRetention,
   type AlertMailer,
+  type RazorpayClient,
 } from '@replyo/core';
 import type { Keyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
@@ -38,10 +39,17 @@ export function startPrivacyJobs(options: {
   /** IDENTITY_HASH_PEPPER, to find imported orders by keyed hashes (processErasure). */
   pepper?: string;
   /**
-   * Deleting accounts whose 30 days are up (D-108), after the nightly purge: Telegram is told
-   * to stop with each bot's own token, and the owners are emailed. Off when not given.
+   * Deleting accounts whose 30 days are up (D-108), after the nightly purge: what is left of
+   * each one's billing is cancelled at Razorpay first (an account whose billing can't be
+   * cancelled waits), Telegram is told to stop with each bot's own token, and the owners are
+   * emailed. Off when not given.
    */
-  closing?: { keyring: Keyring; telegramBaseUrl: string; mailer?: AlertMailer };
+  closing?: {
+    keyring: Keyring;
+    telegramBaseUrl: string;
+    mailer?: AlertMailer;
+    razorpay?: RazorpayClient | null;
+  };
   logger: Logger;
 }): { close(): Promise<void> } {
   const { db, pool, logger } = options;
@@ -75,34 +83,58 @@ export function startPrivacyJobs(options: {
         }
         return { due: due.length };
       }
-      const result = await purgeRetention({ db, pool });
-      logger.info(
-        { accounts: result.accounts, sessions: result.sessions, ...result.totals },
-        'retention purge finished',
-      );
-      if (options.closing) {
-        const { mailer, ...cleanup } = options.closing;
-        const closed = await closeDueAccounts({ db, pool, logger, ...cleanup });
-        for (const account of closed) {
-          // IDs only in the logs (D-023); the owners hear by email.
-          logger.info({ tenant_id: account.tenantId }, 'account deleted after 30 days');
-          for (const owner of account.owners) {
-            await mailer
-              ?.send(
-                accountDeletedMessage({
-                  to: owner.email,
-                  name: owner.name,
-                  accountName: account.name,
-                }),
-              )
-              .catch((err: unknown) => logger.warn({ err }, 'account deleted email failed'));
-          }
+      // The nightly run: three steps, each on its own, so one that fails can't stop the others.
+      // The job fails at the end, naming them, and BullMQ runs it again (each step repeats
+      // safely).
+      const failed: string[] = [];
+      const step = async <T>(name: string, run: () => Promise<T>): Promise<T | undefined> => {
+        try {
+          return await run();
+        } catch (err) {
+          logger.error({ err, step: name }, 'nightly step failed');
+          failed.push(name);
+          return undefined;
         }
+      };
+      const purged = await step('retention purge', () => purgeRetention({ db, pool, logger }));
+      if (purged) {
+        logger.info(
+          {
+            accounts: purged.accounts,
+            failed: purged.failed,
+            sessions: purged.sessions,
+            ...purged.totals,
+          },
+          'retention purge finished',
+        );
+      }
+      const { closing } = options;
+      if (closing) {
+        await step('account deletion', async () => {
+          const { mailer, ...cleanup } = closing;
+          const closed = await closeDueAccounts({ db, pool, logger, ...cleanup });
+          for (const account of closed) {
+            // IDs only in the logs (D-023); the owners hear by email.
+            logger.info({ tenant_id: account.tenantId }, 'account deleted after 30 days');
+            for (const owner of account.owners) {
+              await mailer
+                ?.send(
+                  accountDeletedMessage({
+                    to: owner.email,
+                    name: owner.name,
+                    accountName: account.name,
+                  }),
+                )
+                .catch((err: unknown) => logger.warn({ err }, 'account deleted email failed'));
+            }
+          }
+        });
       }
       // Insights' and costs' rollups (D-112, D-113): the days since the last night.
-      const rolled = await rollupAll({ db, pool });
-      logger.info(rolled, 'insights rolled up');
-      return result.totals;
+      const rolled = await step('insights rollup', () => rollupAll({ db, pool }));
+      if (rolled) logger.info(rolled, 'insights rolled up');
+      if (failed.length > 0) throw new Error(`nightly run incomplete: ${failed.join(', ')} failed`);
+      return purged?.totals;
     },
     { connection: options.connection, prefix: options.prefix, concurrency: 2 },
   );

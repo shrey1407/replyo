@@ -146,18 +146,31 @@ export async function purgeAccount(
   return counts;
 }
 
-/** The whole nightly run: every account, then the sign-in library's expired rows. */
+/**
+ * The whole nightly run: every account, then the sign-in library's expired rows. An account
+ * that fails is logged and left for the next night; the others are purged all the same.
+ */
 export async function purgeRetention(
-  deps: { db: Db; pool: pg.Pool },
+  deps: { db: Db; pool: pg.Pool; logger: { warn(obj: object, msg?: string): void } },
   now: Date = new Date(),
-): Promise<{ accounts: number; totals: PurgeCounts; sessions: number }> {
+): Promise<{ accounts: number; failed: number; totals: PurgeCounts; sessions: number }> {
   const { rows } = await deps.pool.query<{ tenant_id: string }>(
     'SELECT tenant_id FROM retention_accounts()',
   );
   const totals = empty();
+  let failed = 0;
   for (const { tenant_id } of rows) {
-    const counts = await purgeAccount(deps.db, tenant_id, now);
-    for (const key of Object.keys(totals) as (keyof PurgeCounts)[]) totals[key] += counts[key];
+    try {
+      const counts = await purgeAccount(deps.db, tenant_id, now);
+      for (const key of Object.keys(totals) as (keyof PurgeCounts)[]) totals[key] += counts[key];
+    } catch (err) {
+      // Each batch commits on its own: what went is gone, the rest goes tomorrow night.
+      failed += 1;
+      deps.logger.warn(
+        { err, tenant_id },
+        'retention purge failed for an account; trying again tomorrow',
+      );
+    }
   }
   // Global tables (no tenant): sessions and one-time tokens past their expiry.
   const sessions = await deps.pool.query('DELETE FROM auth_sessions WHERE expires_at < $1', [now]);
@@ -168,5 +181,5 @@ export async function purgeRetention(
     `DELETE FROM razorpay_events WHERE received_at < $1::timestamptz - interval '90 days'`,
     [now],
   );
-  return { accounts: rows.length, totals, sessions: sessions.rowCount ?? 0 };
+  return { accounts: rows.length, failed, totals, sessions: sessions.rowCount ?? 0 };
 }

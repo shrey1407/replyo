@@ -92,6 +92,8 @@ export interface ModelCall {
   latencyMs: number;
   /** Set when the call failed or its answer was unusable. */
   errorCode?: string;
+  /** The model asked for tools instead of answering: a step towards the reply, not one. */
+  toolRound?: true;
 }
 
 export interface AnswerSource {
@@ -134,6 +136,20 @@ const decided = (fields: Partial<ReplyDecision>): ReplyDecision => ({
 const failureOf = (err: unknown) =>
   err instanceof LlmError ? err : new LlmError('network', 'unexpected LLM failure');
 
+/** A failed call, for `llm_runs`: with what it was billed when the provider answered anyway. */
+const failedCall = (
+  purpose: ModelCall['purpose'],
+  model: string,
+  failure: LlmError,
+  latencyMs: number,
+): ModelCall => ({
+  purpose,
+  model: failure.model ?? model,
+  usage: failure.usage ?? NO_USAGE,
+  latencyMs,
+  errorCode: failure.kind,
+});
+
 async function understand(
   deps: AnswerDependencies,
   input: AnswerInput,
@@ -162,13 +178,7 @@ async function understand(
     return parsed.success ? parsed.data : undefined;
   } catch (err) {
     // Not fatal: search with the person's own words instead.
-    calls.push({
-      purpose: 'understand',
-      model,
-      usage: NO_USAGE,
-      latencyMs: Date.now() - started,
-      errorCode: failureOf(err).kind,
-    });
+    calls.push(failedCall('understand', model, failureOf(err), Date.now() - started));
     return undefined;
   }
 }
@@ -198,13 +208,7 @@ async function embedQuery(
     };
   } catch (err) {
     // Not fatal: keyword search still runs.
-    calls.push({
-      purpose: 'embed',
-      model: deps.embedding.model,
-      usage: NO_USAGE,
-      latencyMs: Date.now() - started,
-      errorCode: failureOf(err).kind,
-    });
+    calls.push(failedCall('embed', deps.embedding.model, failureOf(err), Date.now() - started));
     return undefined;
   }
 }
@@ -390,15 +394,11 @@ async function answerWithTools(
     }
     const failed = (failure: LlmError, call?: Omit<ModelCall, 'errorCode'>) => {
       outcome.failure = failure;
-      outcome.calls.push({
-        ...(call ?? {
-          purpose: 'reply',
-          model: deps.ai.model,
-          usage: NO_USAGE,
-          latencyMs: Date.now() - started,
-        }),
-        errorCode: failure.kind,
-      });
+      outcome.calls.push(
+        call
+          ? { ...call, errorCode: failure.kind }
+          : failedCall('reply', deps.ai.model, failure, Date.now() - started),
+      );
       return toolResults;
     };
 
@@ -432,7 +432,7 @@ async function answerWithTools(
       if (!mayCall || !session) {
         return failed(new LlmError('invalid_output', 'the model kept calling tools'), call);
       }
-      outcome.calls.push(call);
+      outcome.calls.push({ ...call, toolRound: true });
       messages.push({ role: 'assistant', content: '', toolCalls: result.toolCalls });
       for (const [i, toolCall] of result.toolCalls.entries()) {
         if (i >= CALLS_PER_ROUND) {

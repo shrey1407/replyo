@@ -1,7 +1,7 @@
-import { telegram, web, whatsapp } from '@replyo/channels';
+import { telegram, web, whatsapp, type SendErrorClass } from '@replyo/channels';
 import type { Keyring } from '@replyo/crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, ne, or, sql } from 'drizzle-orm';
 import { isTestContact } from '../identity.js';
 import { telegramTokenContext } from '../telegram/connect.js';
 import { whatsAppTokenContext } from '../whatsapp/connect.js';
@@ -20,6 +20,14 @@ export class RetryableSendError extends Error {
   ) {
     super(`send will be retried: ${reason}`);
     this.name = 'RetryableSendError';
+  }
+}
+
+/** Nothing is left to send once the reply is rendered for the app: a retry can't change that. */
+class NothingToSendError extends Error {
+  constructor() {
+    super('the reply is empty once rendered');
+    this.name = 'NothingToSendError';
   }
 }
 
@@ -182,13 +190,32 @@ export async function sendOutboundMessage(
         })) ?? 0);
   if (waitMs > 0) throw new SendPacedError(waitMs);
 
-  // 3. Mark sending, then call the app.
-  await withTenant(db, tenantId, (tx) =>
+  // 3. Mark sending, then call the app. The checks above ran in another transaction: a person
+  // may have taken the chat over since, and then the AI's reply never goes out (D-017).
+  const [marked] = await withTenant(db, tenantId, (tx) =>
     tx
       .update(messages)
       .set({ status: 'sending', attempts: sql`${messages.attempts} + 1` })
-      .where(and(eq(messages.id, messageId), inArray(messages.status, ['queued', 'sending']))),
+      .where(
+        and(
+          eq(messages.id, messageId),
+          inArray(messages.status, ['queued', 'sending']),
+          or(
+            ne(messages.author, 'ai'),
+            exists(
+              tx
+                .select({ id: conversations.id })
+                .from(conversations)
+                .where(
+                  and(eq(conversations.id, messages.conversationId), eq(conversations.mode, 'ai')),
+                ),
+            ),
+          ),
+        ),
+      )
+      .returning({ id: messages.id }),
   );
+  if (!marked) return stopUnsent(db, tenantId, messageId);
   let sent: Accepted | undefined;
   let failure: unknown;
   try {
@@ -213,12 +240,14 @@ export async function sendOutboundMessage(
     return { status: 'sent' };
   }
 
-  const decision =
-    s.channelType === 'telegram'
-      ? telegram.classifyTelegramError(failure)
-      : s.channelType === 'whatsapp'
-        ? whatsapp.classifyWhatsAppError(failure)
-        : web.classifyWebError(failure);
+  const decision: SendErrorClass =
+    failure instanceof NothingToSendError
+      ? { action: 'give_up', reason: 'empty_message' }
+      : s.channelType === 'telegram'
+        ? telegram.classifyTelegramError(failure)
+        : s.channelType === 'whatsapp'
+          ? whatsapp.classifyWhatsAppError(failure)
+          : web.classifyWebError(failure);
   switch (decision.action) {
     case 'retry':
     case 'retry_after': {
@@ -260,6 +289,29 @@ export async function sendOutboundMessage(
       return { status: 'failed', reason: 'channel_paused' };
     }
   }
+}
+
+/**
+ * The move to "sending" changed nothing: the message was cancelled or sent meanwhile, or a
+ * person took the chat over since the checks — then the AI's reply is cancelled here.
+ */
+async function stopUnsent(db: Db, tenantId: string, messageId: string): Promise<SendOutcome> {
+  const [cancelled] = await withTenant(db, tenantId, (tx) =>
+    tx
+      .update(messages)
+      .set({ status: 'cancelled', errorCode: 'human_took_over' })
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.author, 'ai'),
+          inArray(messages.status, ['queued', 'sending']),
+        ),
+      )
+      .returning({ id: messages.id }),
+  );
+  return cancelled
+    ? { status: 'cancelled', reason: 'human_took_over' }
+    : { status: 'skipped', reason: 'changed' };
 }
 
 /** The stored keyboard, if it's one we made (Phase 5, D-036). */
@@ -324,6 +376,8 @@ async function sendWhatsApp(s: Snapshot, deps: SendDependencies): Promise<Accept
   const parts = whatsapp
     .splitWhatsAppText(text)
     .slice(0, whatsapp.WHATSAPP_LIMITS.maxMessagesPerReply);
+  // An empty reply never counts as sent: it failed, visibly.
+  if (parts.length === 0) throw new NothingToSendError();
   let first: string | undefined;
   for (const part of parts) {
     const { wamid } = await api.sendText({ to: s.chatId, text: part });

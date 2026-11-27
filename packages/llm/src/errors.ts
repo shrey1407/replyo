@@ -1,3 +1,5 @@
+import type { LlmUsage } from './types.js';
+
 /**
  * Every LLM failure, classified once so callers decide simply: retry, or fall back.
  * Messages never contain the API key, prompts or replies.
@@ -23,6 +25,14 @@ const RETRYABLE = new Set<LlmErrorKind>([
 ]);
 
 export class LlmError extends Error {
+  /**
+   * What the provider billed, when it answered before the answer turned out unusable (cut off,
+   * refused, not JSON): those tokens are paid for all the same, so they are recorded.
+   */
+  usage?: LlmUsage;
+  /** The model that answered, alongside `usage`. */
+  model?: string;
+
   constructor(
     readonly kind: LlmErrorKind,
     message: string,

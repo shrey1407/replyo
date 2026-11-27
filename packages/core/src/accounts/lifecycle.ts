@@ -2,6 +2,13 @@ import { schema, withTenant, type Db } from '@replyo/db';
 import { eq, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import {
+  BillingError,
+  cancelOpenSubscriptions,
+  hasOpenSubscriptionIn,
+  stopBillingBeforeClosing,
+} from '../billing/billing.js';
+import type { RazorpayClient } from '../billing/razorpay.js';
+import {
   disconnectChannelsIn,
   finishCleanup,
   type CleanupDependencies,
@@ -20,6 +27,10 @@ const { authUsers, channels, memberships, tenants } = schema;
  * Separately, Replyo's operators can suspend an account (the admin commands). While an account
  * is suspended or closing its bots answer no one — the AI turn, the web chat and the public
  * lookups all check — but the team can still sign in, read, export, and (if closing) keep it.
+ *
+ * Nothing is charged for an account on its way out: setting it to close cancels its plan at
+ * Razorpay (at the end of the month paid for), and deleting it cancels whatever is left, now.
+ * The database refuses a closing date sooner than 30 days off (migration 0025).
  */
 
 /** How long an owner has to change their mind. */
@@ -49,20 +60,34 @@ export async function accountState(db: Db, tenantId: string): Promise<AccountSta
   return row;
 }
 
+/** When the account goes for good, if it is set to (null: it isn't, or there's no such account). */
+async function closingDate(db: Db, tenantId: string): Promise<Date | null> {
+  const [row] = await withTenant(db, tenantId, (tx) =>
+    tx.select({ closesAt: tenants.closesAt }).from(tenants),
+  );
+  return row?.closesAt ?? null;
+}
+
 /**
  * Sets the account to be deleted CLOSE_AFTER_DAYS from now. Its bots stop answering at once.
- * Asking again changes nothing: the first date stands.
+ * Its plan is cancelled at Razorpay first, at the end of the month already paid for (an unpaid
+ * checkout or a halted plan, now); if Razorpay can't do that, the account is not set to close
+ * (BillingError). Keeping the account later doesn't restart the plan: the owner chooses one
+ * again. Asking again changes nothing: the first date stands.
  */
 export async function scheduleClosing(
-  db: Db,
+  deps: { db: Db; razorpay: RazorpayClient | null },
   tenantId: string,
-  input: { userId: string; now?: Date },
+  input: { userId: string },
 ): Promise<Date> {
-  return withTenant(db, tenantId, async (tx) => {
+  const already = await closingDate(deps.db, tenantId);
+  if (already) return already;
+  await stopBillingBeforeClosing(deps, tenantId);
+  return withTenant(deps.db, tenantId, async (tx) => {
     const [row] = await tx.select({ closesAt: tenants.closesAt }).from(tenants).for('update');
     if (!row) throw new AccountError('not_found', 'No such account.');
     if (row.closesAt) return row.closesAt;
-    const closesAt = new Date((input.now ?? new Date()).getTime() + CLOSE_AFTER_DAYS * 86_400_000);
+    const closesAt = new Date(Date.now() + CLOSE_AFTER_DAYS * 86_400_000);
     await tx
       .update(tenants)
       .set({ closesAt, closeRequestedBy: input.userId })
@@ -103,26 +128,42 @@ export async function ownersOf(db: Db, tenantId: string): Promise<Owner[]> {
 export interface CloseDependencies extends CleanupDependencies {
   db: Db;
   pool: pg.Pool;
+  /**
+   * To cancel at Razorpay whatever of the account's billing hasn't ended. Without it, an
+   * account with such a subscription isn't deleted: it waits for a run that has it.
+   */
+  razorpay?: RazorpayClient | null;
 }
+
+const isDue = (closesAt: Date | null | undefined): closesAt is Date =>
+  closesAt !== null && closesAt !== undefined && closesAt.getTime() <= Date.now();
 
 /**
  * Deletes an account for good, once its 30 days are up (null otherwise, and nothing changes).
- * Its channels are disconnected and their secrets wiped; then the account's row goes, and every
- * row of every table that belongs to it goes with it (each one's foreign key cascades from
- * `tenants`), through a database function that refuses any account not yet due. After the
- * commit, Telegram is told to stop sending, and sessions that worked in the account point
- * nowhere. Returns who to tell.
+ * Whatever of its billing hasn't ended is cancelled at Razorpay first, now: if that fails,
+ * nothing is deleted and it throws (the nightly job tries again the next night). Its channels
+ * are disconnected and their secrets wiped; then the account's row goes, and every row of every
+ * table that belongs to it goes with it (each one's foreign key cascades from `tenants`),
+ * through a database function that refuses any account not yet due. After the commit, Telegram
+ * is told to stop sending, and sessions that worked in the account point nowhere. Returns who
+ * to tell.
  */
 export async function closeAccountNow(
   deps: CloseDependencies,
   tenantId: string,
 ): Promise<{ name: string; owners: Owner[] } | null> {
+  if (!isDue(await closingDate(deps.db, tenantId))) return null;
+  await cancelOpenSubscriptions(deps, tenantId);
   const closed = await withTenant(deps.db, tenantId, async (tx) => {
     const [account] = await tx
       .select({ name: tenants.name, closesAt: tenants.closesAt })
       .from(tenants)
       .for('update');
-    if (!account?.closesAt || account.closesAt.getTime() > Date.now()) return null;
+    if (!account || !isDue(account.closesAt)) return null;
+    // A checkout opened since: it is cancelled first, on the next run.
+    if (await hasOpenSubscriptionIn(tx)) {
+      throw new BillingError('razorpay_failed', 'A subscription was opened meanwhile.');
+    }
     const owners = await tx
       .select({ name: authUsers.name, email: authUsers.email })
       .from(memberships)

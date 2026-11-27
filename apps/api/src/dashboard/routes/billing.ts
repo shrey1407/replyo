@@ -2,11 +2,11 @@ import {
   cachedPlans,
   cancelAtCycleEnd,
   changePlan,
+  currentSubscription,
   entitlementsIn,
-  latestSubscription,
   recordAudit,
   startCheckout,
-  syncLatest,
+  syncSubscriptions,
   usageIn,
 } from '@replyo/core';
 import { withTenant } from '@replyo/db';
@@ -35,7 +35,7 @@ export function billingRoutes(ctx: DashboardContext): RouteSpec[] {
       await entitlementsIn(tx, plans),
       await usageIn(tx),
     ]);
-    const subscription = await latestSubscription(db, tenantId);
+    const subscription = await currentSubscription(db, tenantId);
     return {
       // Razorpay is set up on this server; without it, only trials and given plans.
       ready: ctx.billing.razorpay !== null,
@@ -100,7 +100,7 @@ export function billingRoutes(ctx: DashboardContext): RouteSpec[] {
       limit: { bucket: 'billing-sync', by: 'user', rule: { max: 30, windowSeconds: 600 } },
       async handler(_req, res) {
         const { tenantId } = member(res);
-        await syncLatest(ctx.billing, tenantId);
+        await syncSubscriptions(ctx.billing, tenantId);
         res.json(await summary(tenantId));
       },
     },

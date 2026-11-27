@@ -186,6 +186,82 @@ describe('admin commands', () => {
     ).rejects.toThrow(/No one with that address/);
   });
 
+  it("set WhatsApp's rates; a back-dated one winds the rollups back to reach rolled-up days", async () => {
+    const { run, lines } = context();
+    const operator = `meera-${unique()}`;
+    // A source no other test uses, so this test's rates can be told apart and removed.
+    const source = `Meta INR rate card, test ${unique()}`;
+    const rolledUntil = async (id: string) =>
+      (
+        await ops.query<{ day: string | null }>(
+          'SELECT insights_rolled_until::text AS day FROM tenants WHERE id = $1',
+          [id],
+        )
+      ).rows[0]!.day;
+    const [late, early, never] = await Promise.all([
+      createAccount(db, { name: `Rolled Late ${unique()}` }),
+      createAccount(db, { name: `Rolled Early ${unique()}` }),
+      createAccount(db, { name: `Never Rolled ${unique()}` }),
+    ]);
+    await ops.query('UPDATE tenants SET insights_rolled_until = $2 WHERE id = $1', [
+      late.id,
+      '1990-03-20',
+    ]);
+    await ops.query('UPDATE tenants SET insights_rolled_until = $2 WHERE id = $1', [
+      early.id,
+      '1990-03-01',
+    ]);
+
+    try {
+      const args = ['--as', operator, '--category', 'utility', '--source', source];
+      await expect(
+        run('admin:wa-rate', ...args, '--inr', 'free', '--from', '1990-03-10'),
+      ).rejects.toThrow(/--inr/);
+      await expect(
+        run('admin:wa-rate', ...args, '--inr', '0.115', '--from', 'last week'),
+      ).rejects.toThrow(/--from/);
+      await expect(
+        run('admin:wa-rate', '--as', operator, '--category', 'postcard', '--inr', '1'),
+      ).rejects.toThrow(/--category/);
+
+      await run('admin:wa-rate', ...args, '--inr', '0.115', '--from', '1990-03-10');
+      // Rolled up past the rate's first day: wound back to it, so those days are worked out
+      // live now (with the rate) and stored again by the next rollup.
+      expect(await rolledUntil(late.id)).toBe('1990-03-10');
+      // Rolled up only to before it, or never: nothing to redo.
+      expect(await rolledUntil(early.id)).toBe('1990-03-01');
+      expect(await rolledUntil(never.id)).toBeNull();
+      expect(lines.at(-1)).toMatch(
+        /^WhatsApp utility messages cost ₹0\.115 each from 1990-03-10 \(.*\)\. Costs count it from that day on now; \d+ account\(s\) store those days again in tonight's rollup\.$/,
+      );
+
+      // The same day again replaces the price; the list shows each category's dated prices.
+      await run('admin:wa-rate', ...args, '--inr', '0.12', '--from', '1990-03-10');
+      await run('admin:wa-rates', '--as', operator);
+      const listed = lines.at(-1)!;
+      expect(listed).toMatch(/utility\s+0\.1200\s+1990-03-10\s+Meta INR rate card, test/);
+      expect(listed).not.toContain('0.1150');
+
+      const logged = await ops.query<{ action: string; details: Record<string, unknown> }>(
+        'SELECT action, details FROM operator_actions WHERE operator = $1 ORDER BY created_at',
+        [operator],
+      );
+      expect(logged.rows.map((r) => r.action)).toEqual([
+        'wa_rate.set',
+        'wa_rate.set',
+        'wa_rates.listed',
+      ]);
+      expect(logged.rows[0]!.details).toMatchObject({
+        category: 'utility',
+        inr: '0.115',
+        from: '1990-03-10',
+      });
+      expect(logged.rows[0]!.details.accountsRewound).toBeGreaterThanOrEqual(1);
+    } finally {
+      await ops.query('DELETE FROM wa_rates WHERE source = $1', [source]);
+    }
+  });
+
   it("keep a log nobody can change, which the app can't even read", async () => {
     const { run } = context();
     await run('admin:accounts', '--as', `meta-${unique()}`);

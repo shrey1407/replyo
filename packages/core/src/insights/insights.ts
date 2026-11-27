@@ -1,7 +1,15 @@
 import { withTenant, type Db } from '@replyo/db';
 import { sql, type SQL } from 'drizzle-orm';
 import { csvCell } from '../skills/leads.js';
-import { accountDays, addDays, costsSql, factsSql, startOf } from './rollups.js';
+import {
+  accountDays,
+  addDays,
+  aiReplySent,
+  costsSql,
+  factsSql,
+  notTestChat,
+  startOf,
+} from './rollups.js';
 
 /**
  * Insights and costs, read (Phase 6, D-112, D-113): the rollups for the days they cover, the
@@ -146,9 +154,11 @@ export async function insightsFor(
     // Live for the whole period: cheap, and nothing to roll up.
     const inWindow = (column: SQL) =>
       sql`${column} >= ${w.from.toISOString()}::timestamptz AND ${column} < ${w.end.toISOString()}::timestamptz`;
+    // Chats (c, on channel ch, with contact ct) of the chosen bot and app; never the team's
+    // own test chats, which the conversation counts leave out too (factsSql).
     const chatFilter = sql.join(
       [
-        sql`TRUE`,
+        notTestChat('ct'),
         ...(q.botId ? [sql`c.bot_id = ${q.botId}::uuid`] : []),
         ...(q.channel ? [sql`ch.type = ${q.channel}`] : []),
       ],
@@ -159,6 +169,7 @@ export async function insightsFor(
         FROM messages m
         JOIN conversations c ON c.id = m.conversation_id
         JOIN channels ch ON ch.id = c.channel_id
+        JOIN contacts ct ON ct.id = c.contact_id
        WHERE m.topic IS NOT NULL AND m.direction = 'inbound' AND ${inWindow(sql`m.created_at`)}
          AND ${chatFilter}
        GROUP BY m.topic ORDER BY asked DESC, m.topic LIMIT 10`);
@@ -179,6 +190,7 @@ export async function insightsFor(
         FROM leads l
         JOIN conversations c ON c.id = l.conversation_id
         JOIN channels ch ON ch.id = c.channel_id
+        JOIN contacts ct ON ct.id = c.contact_id
        WHERE l.status = 'saved' AND ${inWindow(sql`l.consented_at`)} AND ${chatFilter}
        GROUP BY 1 ORDER BY 1`);
     const consent = await tx.execute<{ asked: number; agreed: number }>(sql`
@@ -194,6 +206,7 @@ export async function insightsFor(
         JOIN messages m ON m.id = fb.message_id
         JOIN conversations c ON c.id = m.conversation_id
         JOIN channels ch ON ch.id = c.channel_id
+        JOIN contacts ct ON ct.id = c.contact_id
        WHERE ${inWindow(sql`fb.updated_at`)} AND ${chatFilter}`);
 
     return {
@@ -314,7 +327,7 @@ export async function costliestChats(
       SELECT c.id AS conversation_id, c.bot_id, ch.type AS channel_type,
              coalesce(ct.display_name, ct.username) AS contact_name,
              coalesce(sum(r.cost_micro_usd), 0)::bigint AS ai_micro_usd,
-             count(*) FILTER (WHERE r.purpose = 'reply')::int AS replies,
+             count(*) FILTER (WHERE ${aiReplySent('r')})::int AS replies,
              c.last_message_at
         FROM llm_runs r
         JOIN conversations c ON c.id = r.conversation_id

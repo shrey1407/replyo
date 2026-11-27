@@ -22,6 +22,8 @@ export interface QueueReplyInput {
   notSure?: boolean;
   /** Who from the team wrote it (the inbox): shown to the team, never to the customer. */
   agent?: { id: string; name: string };
+  /** A limit stopped the AI and this says so: it goes once while the limit lasts. */
+  limitNotice?: 'reply_cap' | 'plan_limit';
 }
 
 /**
@@ -48,6 +50,7 @@ export async function queueReply(tx: TenantTx, input: QueueReplyInput): Promise<
         ...(input.replyKeyboard ? { reply_keyboard: input.replyKeyboard } : {}),
         ...(input.notSure ? { not_sure: true } : {}),
         ...(input.agent ? { agent: input.agent } : {}),
+        ...(input.limitNotice ? { limit_notice: input.limitNotice } : {}),
       },
       status: 'queued',
       sourceEventId: input.sourceEventId,

@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { createPool } from '@replyo/db';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createHarness,
@@ -20,12 +20,14 @@ import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates
 import {
   addMember,
   costRows,
+  costsByDay,
   createMemoryMailer,
   insightsFor,
   rollupAccount,
   usageAlertsFor,
   webChat,
 } from '../src/index.js';
+import { ROLLUP_LOCK } from '../src/insights/rollups.js';
 
 const { bots, handoffs, llmRuns, messages } = schema;
 
@@ -125,7 +127,41 @@ describe('insights (D-112)', () => {
     );
   });
 
-  it("doesn't count the team's test chats", async () => {
+  it("rolls up one account at a time, without holding the account's row", async () => {
+    const shop = await h.business('Rollup Lock Shop');
+    const other = await ops.connect();
+    try {
+      // Another rollup of this account is under way (it holds the account's rollup lock).
+      await other.query('SELECT pg_advisory_lock($1::int, hashtext($2::text))', [
+        ROLLUP_LOCK,
+        shop.tenantId,
+      ]);
+      let finished = false;
+      const rolled = rollupAccount(h.db, shop.tenantId, tomorrow()).then((result) => {
+        finished = true;
+        return result;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(finished).toBe(false);
+      // Meanwhile the account's own row is free: settings, plan checks and webhooks go on.
+      await shop.query((tx) =>
+        tx
+          .update(schema.tenants)
+          .set({ name: 'Rollup Lock Shop' })
+          .where(sql`true`),
+      );
+      await other.query('SELECT pg_advisory_unlock($1::int, hashtext($2::text))', [
+        ROLLUP_LOCK,
+        shop.tenantId,
+      ]);
+      expect((await rolled)?.until).toBeTypeOf('string');
+      expect(finished).toBe(true);
+    } finally {
+      other.release();
+    }
+  });
+
+  it("doesn't count the team's test chats: not in conversations, questions, leads or 👍/👎", async () => {
     const shop = await h.business('Test Chat Shop');
     await shop.query(async (tx) => {
       const channel = await webChat.ensureWebChannel(tx, shop.tenantId, shop.replyoBotId);
@@ -155,9 +191,41 @@ describe('insights (D-112)', () => {
         author: 'customer',
         text: 'testing',
         status: 'received',
+        topic: 'delivery time',
+      });
+      const [answer] = await tx
+        .insert(messages)
+        .values({
+          tenantId: shop.tenantId,
+          conversationId: conversation!.id,
+          channelId: channel.id,
+          direction: 'outbound',
+          author: 'ai',
+          text: '3-5 days',
+          status: 'sent',
+        })
+        .returning();
+      await tx
+        .insert(schema.messageFeedback)
+        .values({ tenantId: shop.tenantId, messageId: answer!.id, rating: 'up' });
+      await tx.insert(schema.leads).values({
+        tenantId: shop.tenantId,
+        botId: shop.replyoBotId,
+        conversationId: conversation!.id,
+        contactId: contact!.id,
+        status: 'saved',
+        name: 'Owner Testing',
+        phoneE164: '+919800000099',
+        consentVersion: 1,
+        consentMessageId: answer!.id,
+        consentedAt: new Date(),
       });
     });
-    expect((await insightsFor(h.db, shop.tenantId, { days: 7 })).totals.conversations).toBe(0);
+    const insights = await insightsFor(h.db, shop.tenantId, { days: 7 });
+    expect(insights.totals.conversations).toBe(0);
+    expect(insights.topQuestions).toEqual([]);
+    expect(insights.leadsPerDay).toEqual([]);
+    expect(insights.helpful).toEqual({ up: 0, down: 0 });
   });
 });
 
@@ -264,12 +332,12 @@ describe('usage emails (D-113)', () => {
     await shop.query((tx) =>
       tx.update(bots).set({ dailyBudgetMicroUsd: 1_000 }).where(eq(bots.id, shop.replyoBotId)),
     );
-    const spend = (micro: number) =>
+    const spend = (micro: number, conversationId: string | null = conversation!.id) =>
       shop.query((tx) =>
         tx.insert(llmRuns).values({
           tenantId: shop.tenantId,
           botId: shop.replyoBotId,
-          conversationId: conversation!.id,
+          conversationId,
           purpose: 'reply',
           provider: 'openai',
           model: 'gpt-5-mini',
@@ -278,6 +346,9 @@ describe('usage emails (D-113)', () => {
           outcome: 'replied',
         }),
       );
+    const usedToday = async () =>
+      (await costsByDay(h.db, shop.tenantId)).budgets.find((b) => b.botId === shop.replyoBotId)
+        ?.usedTodayMicroUsd;
     const mailer = createMemoryMailer();
     await spend(850);
     expect(await usageAlertsFor({ db: h.db, mailer }, shop.tenantId)).toBe(1);
@@ -285,11 +356,53 @@ describe('usage emails (D-113)', () => {
       "Budget Shop has used 80% of today's AI budget",
     ]);
     expect(await usageAlertsFor({ db: h.db, mailer }, shop.tenantId)).toBe(0);
-    await spend(200);
+    // The customer's data is erased: their chat goes, its model calls lose their link to it.
+    // What the bot spent on them still counts against today's budget, on the Costs page too.
+    await shop.query((tx) =>
+      tx.delete(schema.conversations).where(eq(schema.conversations.id, conversation!.id)),
+    );
+    expect(await usedToday()).toBe(850);
+    await spend(200, null);
+    expect(await usedToday()).toBe(1_050);
     expect(await usageAlertsFor({ db: h.db, mailer }, shop.tenantId)).toBe(1);
     expect(mailer.sent.at(-1)?.subject).toBe("Budget Shop has used today's AI budget");
     expect(mailer.sent.at(-1)?.to).toBe(rows[0]!.email);
     expect(await usageAlertsFor({ db: h.db, mailer }, shop.tenantId)).toBe(0);
+  });
+
+  it("go for the plan's AI replies under the month the plan counts them in (UTC)", async () => {
+    const shop = await h.business('Month Shop');
+    const { rows } = await app.query<{ id: string }>(
+      'INSERT INTO auth_users (name, email) VALUES ($1, $2) RETURNING id',
+      ['Owner', `month-${randomBytes(4).toString('hex')}@example.com`],
+    );
+    await shop.query((tx) => addMember(tx, shop.tenantId, rows[0]!.id, 'owner'));
+    // 400 of the trial's 500 replies sent this month, and 50 reply calls that sent nothing (a
+    // tool round, a reply held back): the plan counts the 400, and so do the costs.
+    await shop.query((tx) =>
+      tx.execute(sql`
+        INSERT INTO llm_runs (tenant_id, bot_id, purpose, provider, model, latency_ms, outcome,
+                              cost_micro_usd)
+        SELECT ${shop.tenantId}::uuid, ${shop.replyoBotId}::uuid, 'reply', 'openai',
+               'gpt-5-mini', 1, CASE WHEN n <= 400 THEN 'replied' ELSE 'no_reply' END, 0
+          FROM generate_series(1, 450) n`),
+    );
+    // 03:30 on the 1st in India (the account's time zone) is still the evening before in UTC:
+    // the plan's count hasn't started a new month yet, so neither has the email's.
+    const today = new Date();
+    const now = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1) - 2 * 3_600_000);
+    const mailer = createMemoryMailer();
+    expect(await usageAlertsFor({ db: h.db, mailer }, shop.tenantId, now)).toBe(1);
+    expect(mailer.sent.map((m) => m.subject)).toEqual([
+      "Month Shop has used 80% of this month's AI replies",
+    ]);
+    const sent = await shop.query((tx) => tx.select().from(schema.usageAlerts));
+    expect(sent.map((a) => [a.kind, a.period, a.threshold])).toEqual([
+      ['ai_replies', now.toISOString().slice(0, 7), 80],
+    ]);
+    const costs = await costRows(h.db, shop.tenantId, { days: 7 });
+    expect(costs.rows.reduce((n, r) => n + r.aiReplies, 0)).toBe(400);
+    expect(costs.rows.reduce((n, r) => n + r.aiCalls, 0)).toBe(450);
   });
 });
 
@@ -302,13 +415,21 @@ describe('👍/👎 (D-112)', () => {
     const [answer] = await shop.query((tx) =>
       tx.select().from(messages).where(eq(messages.id, answerId)),
     );
+    // The consent notice the bot sent in this same chat: outbound, but not an AI answer.
     const [notice] = await shop.query((tx) =>
       tx
         .select({ id: messages.id })
         .from(messages)
-        .where(eq(messages.purpose, 'compliance'))
+        .where(
+          and(
+            eq(messages.conversationId, answer!.conversationId),
+            eq(messages.direction, 'outbound'),
+            eq(messages.purpose, 'notice'),
+          ),
+        )
         .limit(1),
     );
+    expect(notice).toBeDefined();
     const rate = (
       messageId: string,
       rating: 'up' | 'down' | null,
@@ -316,7 +437,7 @@ describe('👍/👎 (D-112)', () => {
     ) => webChat.rateWebAnswer(h.db, shop.tenantId, { conversationId, messageId, rating });
     expect(await rate(answerId, 'up')).toBe(true);
     expect(await rate(answerId, 'down')).toBe(true);
-    if (notice) expect(await rate(notice.id, 'up')).toBe(false);
+    expect(await rate(notice!.id, 'up')).toBe(false);
     expect(await rate(answerId, 'up', '00000000-0000-7000-8000-000000000000')).toBe(false);
     const ratings = await shop.query((tx) => tx.select().from(schema.messageFeedback));
     expect(ratings.map((r) => r.rating)).toEqual(['down']);

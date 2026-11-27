@@ -34,12 +34,17 @@ interface Cursor {
   at: string;
   id: string;
 }
+/**
+ * The sort key exactly as PostgreSQL keeps it, to the microsecond, in UTC. A JS Date would round
+ * it to the millisecond, and chats in between would fall through the gap between two pages.
+ */
+const CURSOR_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
 const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('base64url');
 function decodeCursor(value: string | undefined): Cursor | undefined {
   if (!value) return undefined;
   try {
     const c = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<Cursor>;
-    if (typeof c.at === 'string' && !Number.isNaN(Date.parse(c.at)) && isUuid(c.id)) {
+    if (typeof c.at === 'string' && CURSOR_AT.test(c.at) && isUuid(c.id)) {
       return { at: c.at, id: c.id };
     }
   } catch {
@@ -63,10 +68,7 @@ export async function listConversations(
   const filters: (SQL | undefined)[] = [
     options.botId ? eq(conversations.botId, options.botId) : undefined,
     cursor
-      ? or(
-          lt(sortKey, new Date(cursor.at)),
-          and(eq(sortKey, new Date(cursor.at)), lt(conversations.id, cursor.id)),
-        )
+      ? sql`(${sortKey}, ${conversations.id}) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)`
       : undefined,
     q
       ? or(
@@ -88,6 +90,7 @@ export async function listConversations(
         mode: conversations.mode,
         status: conversations.status,
         sortKey: sql<Date>`${sortKey}`.mapWith((v: string | Date) => new Date(v)),
+        cursorAt: sql<string>`to_char(${sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
         contactId: contacts.id,
         displayName: contacts.displayName,
         username: contacts.username,
@@ -136,9 +139,7 @@ export async function listConversations(
           : null,
     })),
     nextCursor:
-      rows.length > limit && last
-        ? encodeCursor({ at: last.sortKey.toISOString(), id: last.id })
-        : null,
+      rows.length > limit && last ? encodeCursor({ at: last.cursorAt, id: last.id }) : null,
   };
 }
 

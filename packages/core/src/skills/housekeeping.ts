@@ -1,10 +1,11 @@
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
-import { costMicroUsd, NO_USAGE, type LlmProvider, type OutputSchema } from '@replyo/llm';
+import { costMicroUsd, LlmError, NO_USAGE, type LlmProvider, type OutputSchema } from '@replyo/llm';
 import { maskString } from '@replyo/observability';
-import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { z } from 'zod';
 import type { AiSettings } from '../ai/answer.js';
+import { spentToday } from '../ai/budget.js';
 import { redactSensitive } from '../ai/redact.js';
 import { openMinutesSince } from './hours.js';
 import { getSkillSettings } from './settings.js';
@@ -85,20 +86,7 @@ async function overBudget(tx: TenantTx, botId: string): Promise<boolean> {
     .innerJoin(tenants, eq(tenants.id, bots.tenantId))
     .where(eq(bots.id, botId));
   if (!bot) return true;
-  const [spent] = await tx
-    .select({ total: sql<string>`coalesce(sum(${llmRuns.costMicroUsd}), 0)` })
-    .from(llmRuns)
-    .where(
-      and(
-        eq(llmRuns.botId, botId),
-        isNotNull(llmRuns.conversationId),
-        gte(
-          llmRuns.createdAt,
-          sql`date_trunc('day', now() AT TIME ZONE ${bot.timezone}) AT TIME ZONE ${bot.timezone}`,
-        ),
-      ),
-    );
-  return Number(spent?.total ?? 0) >= bot.budget;
+  return (await spentToday(tx, botId, bot.timezone)) >= bot.budget;
 }
 
 /** A few lines for the agent, written by the small model; skipped when the budget is used up. */
@@ -191,11 +179,12 @@ async function summarize(deps: HousekeepingDependencies, tenantId: string, hando
         ...(parsed.success ? {} : { error: 'invalid_output' }),
       },
     );
-  } catch {
-    // One try: the agent can always read the chat.
+  } catch (err) {
+    // One try: the agent can always read the chat. An unusable answer was still billed.
+    const billed = err instanceof LlmError ? err : undefined;
     await save('(No AI summary: the AI was unavailable. Read the chat.)', {
-      model,
-      usage: NO_USAGE,
+      model: billed?.model ?? model,
+      usage: billed?.usage ?? NO_USAGE,
       latencyMs: Date.now() - started,
       error: 'unavailable',
     });
@@ -238,7 +227,7 @@ async function checkWaiting(
 }
 
 /** Header values never carry line breaks (header injection, T-85). */
-const oneLine = (text: string) =>
+export const oneLine = (text: string) =>
   [...text]
     .map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c))
     .join('')

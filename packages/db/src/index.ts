@@ -12,6 +12,7 @@ export {
   migrate,
   MigrationError,
   requiredSchemaVersion,
+  splitStatements,
   type Migration,
 } from './migrations.js';
 export { createDb, createPool, type Db, type PoolOptions } from './pool.js';

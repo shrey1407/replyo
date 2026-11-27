@@ -1,7 +1,12 @@
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
-import { and, asc, count, desc, eq, gte, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type pg from 'pg';
-import type { RazorpayClient, RazorpaySubscription } from './razorpay.js';
+import {
+  RazorpayError,
+  type RazorpayClient,
+  type RazorpaySubscription,
+  type SubscriptionStatus,
+} from './razorpay.js';
 
 const { bots, invitations, llmRuns, memberships, plans, subscriptions, tenants } = schema;
 
@@ -21,6 +26,18 @@ const { bots, invitations, llmRuns, memberships, plans, subscriptions, tenants }
 
 /** Days of grace once Razorpay gives up on a payment, before the bots stop. */
 export const GRACE_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+/** Razorpay may still charge it: paid for (or authorised), and not ended. */
+const PAID: readonly string[] = ['authenticated', 'active', 'pending'];
+/** Paid for once and not ended: what an account's plan follows before anything newer. */
+const LIVE: readonly string[] = [...PAID, 'halted', 'paused'];
+/** Not ended: it could still take money, an unpaid checkout included. */
+const OPEN: readonly string[] = ['created', ...LIVE];
+/** Cancelled before a new checkout: an older page, or a plan whose payment failed for good. */
+const REPLACED: readonly string[] = ['created', 'halted', 'paused'];
+/** Ended: nothing more can happen to it. */
+const ENDED: readonly string[] = ['cancelled', 'completed', 'expired'];
 
 export const BILLING_STATES = [
   'trialing',
@@ -95,17 +112,25 @@ export function limitsNow(
     lapsed: null,
   });
   const none = (reason: LapseReason) => ({ limits: NONE, lapsed: reason });
+  const before = (end: Date | null) => end !== null && now < end;
   switch (billing.billingState) {
     case 'comp':
+      return of(plan);
     case 'active':
     case 'past_due':
-      return of(plan);
+      // Razorpay renews a plan (or gives up on it) around paidUntil, and says so. Long past it
+      // with nothing heard, that news was lost: the plan stops, as after a failed payment.
+      return billing.paidUntil && now.getTime() > billing.paidUntil.getTime() + GRACE_DAYS * DAY_MS
+        ? none('payment_failed')
+        : of(plan);
     case 'trialing':
       return now < billing.trialEndsAt ? of(trial) : none('trial_ended');
     case 'halted':
-      return billing.graceUntil && now < billing.graceUntil ? of(plan) : none('payment_failed');
+      return before(billing.graceUntil) ? of(plan) : none('payment_failed');
     case 'cancelled':
-      return billing.paidUntil && now < billing.paidUntil ? of(plan) : none('cancelled');
+      // To the end of the month paid for, or of the grace a failed payment still had (a halted
+      // plan cancelled to pay again, or by the owner).
+      return before(billing.paidUntil) || before(billing.graceUntil) ? of(plan) : none('cancelled');
     case 'lapsed':
       return none('lapsed');
   }
@@ -268,27 +293,33 @@ async function razorpayPlanOf(deps: BillingDependencies, plan: Plan): Promise<st
   return rows[0]!.razorpay_plan_id;
 }
 
+/** A plan Razorpay may still charge for: the owner switches plans instead of paying twice. */
+function refuseIfPaid(current: SubscriptionView | null): void {
+  if (current && PAID.includes(current.status)) {
+    throw new BillingError(
+      'already_subscribed',
+      'This account already has a plan: switch plans instead.',
+    );
+  }
+}
+
 /**
  * "Choose a plan": a subscription on Razorpay, and its hosted page, where the owner pays.
- * Nothing changes here until Razorpay says it was paid.
+ * Nothing changes here until Razorpay says it was paid. Also "Pay again" after a payment failed
+ * for good (halted).
  */
 export async function startCheckout(
   deps: BillingDependencies,
   tenantId: string,
   input: { planId: string; userId: string },
 ): Promise<{ url: string }> {
-  if (!deps.razorpay)
-    throw new BillingError('billing_off', 'Billing is not set up on this server.');
+  const { razorpay } = deps;
+  if (!razorpay) throw new BillingError('billing_off', 'Billing is not set up on this server.');
   const allPlans = await listPlans(deps.db);
   const plan = allPlans.find((p) => p.id === input.planId && p.pricePaise > 0);
   if (!plan) throw new BillingError('no_such_plan', 'There is no such plan.');
-  const current = await latestSubscription(deps.db, tenantId);
-  if (current && ['authenticated', 'active', 'pending', 'halted'].includes(current.status)) {
-    throw new BillingError(
-      'already_subscribed',
-      'This account already has a plan: switch plans instead.',
-    );
-  }
+  const current = await currentSubscription(deps.db, tenantId);
+  refuseIfPaid(current);
   // The same unfinished checkout, if it's recent: one page, not one per click.
   if (
     current?.status === 'created' &&
@@ -298,8 +329,17 @@ export async function startCheckout(
   ) {
     return { url: current.shortUrl };
   }
+  // One checkout open per account: an older page can't be paid as well, nor a halted plan
+  // revived beside the new one. If Razorpay can't cancel them, no new one is made.
+  for (const old of await subscriptionsIn(deps.db, tenantId, REPLACED)) {
+    await endSubscription({ db: deps.db, razorpay }, tenantId, old, (status) =>
+      REPLACED.includes(status) ? 'now' : null,
+    );
+  }
+  // One of them may have been paid meanwhile: that is the account's plan, then.
+  refuseIfPaid(await currentSubscription(deps.db, tenantId));
   const razorpayPlanId = await razorpayPlanOf(deps, plan);
-  const created = await deps.razorpay.createSubscription({
+  const created = await razorpay.createSubscription({
     planId: razorpayPlanId,
     notes: { replyo_account: tenantId, replyo_plan: plan.id },
   });
@@ -330,38 +370,78 @@ export interface SubscriptionView {
   razorpaySubscriptionId: string;
 }
 
-export async function latestSubscription(
+const VIEW = {
+  id: subscriptions.id,
+  planId: subscriptions.planId,
+  status: subscriptions.status,
+  shortUrl: subscriptions.shortUrl,
+  currentEnd: subscriptions.currentEnd,
+  cancelsAtCycleEnd: subscriptions.cancelsAtCycleEnd,
+  createdAt: subscriptions.createdAt,
+  razorpaySubscriptionId: subscriptions.razorpaySubscriptionId,
+};
+
+/**
+ * The subscription an account's plan follows: its newest live one (paid for once, not ended),
+ * else simply its newest — an unfinished checkout, or the one that ended last. Not only the
+ * newest: an older checkout paid after a newer one was opened is the account's plan.
+ */
+async function currentIn(tx: TenantTx): Promise<SubscriptionView | undefined> {
+  const [row] = await tx
+    .select(VIEW)
+    .from(subscriptions)
+    .orderBy(
+      desc(inArray(subscriptions.status, [...LIVE])),
+      desc(subscriptions.createdAt),
+      desc(subscriptions.id),
+    )
+    .limit(1);
+  return row;
+}
+
+export async function currentSubscription(
   db: Db,
   tenantId: string,
 ): Promise<SubscriptionView | null> {
-  const [row] = await withTenant(db, tenantId, (tx) =>
+  return (await withTenant(db, tenantId, currentIn)) ?? null;
+}
+
+/** The account's subscriptions in any of these states, oldest first. */
+function subscriptionsIn(
+  db: Db,
+  tenantId: string,
+  statuses: readonly string[],
+): Promise<SubscriptionView[]> {
+  return withTenant(db, tenantId, (tx) =>
     tx
-      .select({
-        id: subscriptions.id,
-        planId: subscriptions.planId,
-        status: subscriptions.status,
-        shortUrl: subscriptions.shortUrl,
-        currentEnd: subscriptions.currentEnd,
-        cancelsAtCycleEnd: subscriptions.cancelsAtCycleEnd,
-        createdAt: subscriptions.createdAt,
-        razorpaySubscriptionId: subscriptions.razorpaySubscriptionId,
-      })
+      .select(VIEW)
       .from(subscriptions)
-      .orderBy(desc(subscriptions.createdAt))
-      .limit(1),
+      .where(inArray(subscriptions.status, [...statuses]))
+      .orderBy(asc(subscriptions.createdAt), asc(subscriptions.id)),
   );
-  return row ?? null;
+}
+
+/** Whether the account has a subscription that hasn't ended, inside its RLS scope. */
+export async function hasOpenSubscriptionIn(tx: TenantTx): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(inArray(subscriptions.status, [...OPEN]))
+    .limit(1);
+  return row !== undefined;
 }
 
 /**
- * Applies what Razorpay says a subscription is now. The account follows its newest
- * subscription only; an older one (replaced) is recorded but changes nothing.
+ * Applies what Razorpay says a subscription is now. The account follows its current
+ * subscription (currentIn); any other is recorded but changes nothing. `fetchedAt` is when
+ * Razorpay was asked: two answers can cross on their way here, and one asked for before the
+ * answer already recorded is older news, so it is dropped.
  */
 export async function applySubscription(
   db: Db,
   tenantId: string,
   entity: RazorpaySubscription,
-  now: Date = new Date(),
+  fetchedAt: Date = new Date(),
 ): Promise<void> {
   await withTenant(db, tenantId, async (tx) => {
     await tx.execute(sql`SELECT 1 FROM tenants FOR UPDATE`);
@@ -369,6 +449,10 @@ export async function applySubscription(
       .select({ planId: plans.id })
       .from(plans)
       .where(eq(plans.razorpayPlanId, entity.plan_id));
+    const [before] = await tx
+      .select({ status: subscriptions.status })
+      .from(subscriptions)
+      .where(eq(subscriptions.razorpaySubscriptionId, entity.id));
     const [row] = await tx
       .update(subscriptions)
       .set({
@@ -378,22 +462,29 @@ export async function applySubscription(
         currentEnd: at(entity.current_end),
         paidCount: entity.paid_count,
         endedAt: at(entity.ended_at),
-        syncedAt: now,
+        syncedAt: fetchedAt,
       })
-      .where(eq(subscriptions.razorpaySubscriptionId, entity.id))
+      .where(
+        and(
+          eq(subscriptions.razorpaySubscriptionId, entity.id),
+          or(isNull(subscriptions.syncedAt), lte(subscriptions.syncedAt, fetchedAt)),
+        ),
+      )
       .returning({
         id: subscriptions.id,
         planId: subscriptions.planId,
         cancels: subscriptions.cancelsAtCycleEnd,
       });
     if (!row) return;
-    const [newest] = await tx
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .orderBy(desc(subscriptions.createdAt))
-      .limit(1);
-    if (newest?.id !== row.id) return;
+    const current = await currentIn(tx);
+    if (current?.id !== row.id) return;
+    // A checkout that ended unpaid (replaced by a newer one, or expired) leaves the account as
+    // it was: a trial stays a trial.
+    if (before?.status === 'created' && entity.paid_count === 0 && ENDED.includes(entity.status)) {
+      return;
+    }
 
+    const now = fetchedAt;
     const paidUntil = at(entity.current_end);
     let change: Partial<typeof tenants.$inferInsert> | null = null;
     switch (entity.status) {
@@ -410,11 +501,11 @@ export async function applySubscription(
         change = { planId: row.planId, billingState: 'past_due', paidUntil };
         break;
       case 'halted': {
-        const [current] = await tx.select({ graceUntil: tenants.graceUntil }).from(tenants);
+        const [account] = await tx.select({ graceUntil: tenants.graceUntil }).from(tenants);
         change = {
           planId: row.planId,
           billingState: 'halted',
-          graceUntil: current?.graceUntil ?? new Date(now.getTime() + GRACE_DAYS * 86_400_000),
+          graceUntil: account?.graceUntil ?? new Date(now.getTime() + GRACE_DAYS * DAY_MS),
         };
         break;
       }
@@ -433,13 +524,68 @@ export async function applySubscription(
   });
 }
 
-/** Asks Razorpay for the account's newest subscription and applies it ("Check again"). */
-export async function syncLatest(deps: BillingDependencies, tenantId: string): Promise<void> {
-  if (!deps.razorpay) return;
-  const latest = await latestSubscription(deps.db, tenantId);
-  if (!latest) return;
-  const entity = await deps.razorpay.fetchSubscription(latest.razorpaySubscriptionId);
-  await applySubscription(deps.db, tenantId, entity);
+type Ending = 'now' | 'cycle_end' | null;
+
+/**
+ * Ends one subscription at Razorpay by what Razorpay says it is now, not by what was last
+ * heard: `when` picks, for that status, to cancel it now, at the end of the month already paid
+ * for, or not at all. Whatever Razorpay answers is recorded. A cancellation is marked on the
+ * subscription only once Razorpay has agreed to it.
+ */
+async function endSubscription(
+  deps: { db: Db; razorpay: RazorpayClient },
+  tenantId: string,
+  sub: Pick<SubscriptionView, 'id' | 'razorpaySubscriptionId'>,
+  when: (status: SubscriptionStatus) => Ending,
+): Promise<void> {
+  let fetchedAt = new Date();
+  let entity = await deps.razorpay.fetchSubscription(sub.razorpaySubscriptionId);
+  const ending = when(entity.status);
+  if (ending) {
+    fetchedAt = new Date();
+    entity = await deps.razorpay.cancel(sub.razorpaySubscriptionId, ending === 'cycle_end');
+    if (ending === 'cycle_end') {
+      await withTenant(deps.db, tenantId, (tx) =>
+        tx
+          .update(subscriptions)
+          .set({ cancelsAtCycleEnd: true })
+          .where(eq(subscriptions.id, sub.id)),
+      );
+    }
+  }
+  await applySubscription(deps.db, tenantId, entity, fetchedAt);
+}
+
+/**
+ * Applies what Razorpay says; once a subscription is paid for, the account's other unfinished
+ * checkouts are cancelled, so a page left open in another tab can't be paid as well.
+ */
+async function applyAndTidy(
+  deps: { db: Db; razorpay: RazorpayClient },
+  tenantId: string,
+  entity: RazorpaySubscription,
+  fetchedAt: Date,
+): Promise<void> {
+  await applySubscription(deps.db, tenantId, entity, fetchedAt);
+  if (entity.status !== 'authenticated' && entity.status !== 'active') return;
+  for (const other of await subscriptionsIn(deps.db, tenantId, ['created'])) {
+    if (other.razorpaySubscriptionId === entity.id) continue;
+    await endSubscription(deps, tenantId, other, (status) => (status === 'created' ? 'now' : null));
+  }
+}
+
+/** "Check again": asks Razorpay about each of the account's subscriptions that hasn't ended. */
+export async function syncSubscriptions(
+  deps: BillingDependencies,
+  tenantId: string,
+): Promise<void> {
+  const { razorpay } = deps;
+  if (!razorpay) return;
+  for (const sub of await subscriptionsIn(deps.db, tenantId, OPEN)) {
+    const fetchedAt = new Date();
+    const entity = await razorpay.fetchSubscription(sub.razorpaySubscriptionId);
+    await applyAndTidy({ db: deps.db, razorpay }, tenantId, entity, fetchedAt);
+  }
 }
 
 /**
@@ -463,15 +609,17 @@ export async function handleRazorpayEvent(
   ]);
   if (seen.rows.length) return 'duplicate';
   let result: 'applied' | 'ignored' = 'ignored';
-  if (typeof subscriptionId === 'string' && deps.razorpay) {
+  const { razorpay } = deps;
+  if (typeof subscriptionId === 'string' && razorpay) {
     const { rows } = await deps.pool.query<{ tenant_id: string }>(
       'SELECT tenant_id FROM resolve_subscription($1)',
       [subscriptionId],
     );
     const tenantId = rows[0]?.tenant_id;
     if (tenantId) {
-      const entity = await deps.razorpay.fetchSubscription(subscriptionId);
-      await applySubscription(deps.db, tenantId, entity);
+      const fetchedAt = new Date();
+      const entity = await razorpay.fetchSubscription(subscriptionId);
+      await applyAndTidy({ db: deps.db, razorpay }, tenantId, entity, fetchedAt);
       result = 'applied';
     }
   }
@@ -494,32 +642,93 @@ export async function changePlan(
   const allPlans = await listPlans(deps.db);
   const plan = allPlans.find((p) => p.id === planId && p.pricePaise > 0);
   if (!plan) throw new BillingError('no_such_plan', 'There is no such plan.');
-  const current = await latestSubscription(deps.db, tenantId);
+  const current = await currentSubscription(deps.db, tenantId);
   if (!current || !['authenticated', 'active'].includes(current.status)) {
     throw new BillingError('no_subscription', 'There is no paid plan to switch from.');
   }
   if (current.planId === plan.id) return;
-  const entity = await deps.razorpay.changePlan(
-    current.razorpaySubscriptionId,
-    await razorpayPlanOf(deps, plan),
-  );
-  await applySubscription(deps.db, tenantId, entity);
+  const razorpayPlanId = await razorpayPlanOf(deps, plan);
+  const fetchedAt = new Date();
+  const entity = await deps.razorpay.changePlan(current.razorpaySubscriptionId, razorpayPlanId);
+  await applySubscription(deps.db, tenantId, entity, fetchedAt);
 }
 
-/** Cancels at the end of the month already paid for: everything works until then. */
+/**
+ * Cancels at the end of the month already paid for: everything works until then. A halted
+ * plan has no paid month left to run to, so it ends now; the account keeps the grace it had.
+ */
 export async function cancelAtCycleEnd(deps: BillingDependencies, tenantId: string): Promise<void> {
-  if (!deps.razorpay)
-    throw new BillingError('billing_off', 'Billing is not set up on this server.');
-  const current = await latestSubscription(deps.db, tenantId);
-  if (!current || !['authenticated', 'active', 'pending'].includes(current.status)) {
+  const { razorpay } = deps;
+  if (!razorpay) throw new BillingError('billing_off', 'Billing is not set up on this server.');
+  const current = await currentSubscription(deps.db, tenantId);
+  if (!current || ![...PAID, 'halted'].includes(current.status)) {
     throw new BillingError('no_subscription', 'There is no paid plan to cancel.');
   }
-  await withTenant(deps.db, tenantId, (tx) =>
-    tx
-      .update(subscriptions)
-      .set({ cancelsAtCycleEnd: true })
-      .where(eq(subscriptions.id, current.id)),
+  // Already set to end with its month: there is nothing more to ask Razorpay.
+  if (current.cancelsAtCycleEnd && PAID.includes(current.status)) return;
+  await endSubscription({ db: deps.db, razorpay }, tenantId, current, (status) =>
+    PAID.includes(status) ? 'cycle_end' : status === 'halted' ? 'now' : null,
   );
-  const entity = await deps.razorpay.cancel(current.razorpaySubscriptionId, true);
-  await applySubscription(deps.db, tenantId, entity);
+}
+
+/**
+ * Before an account is set to be deleted (D-108): nothing may be charged for an account on its
+ * way out. A paid plan is cancelled at the end of the month already paid for — the owner's own
+ * "Cancel plan" — and an unfinished checkout or a halted plan now. Throws if Razorpay can't do
+ * it: the account is then not set to close.
+ */
+export async function stopBillingBeforeClosing(
+  deps: { db: Db; razorpay: RazorpayClient | null },
+  tenantId: string,
+): Promise<void> {
+  const open = (await subscriptionsIn(deps.db, tenantId, OPEN)).filter(
+    // Already set to end with its month: it will.
+    (sub) => !(sub.cancelsAtCycleEnd && PAID.includes(sub.status)),
+  );
+  if (open.length === 0) return;
+  const { razorpay } = deps;
+  if (!razorpay) {
+    throw new BillingError(
+      'billing_off',
+      "Billing is not set up on this server, so this account's plan can't be cancelled and the account can't be deleted.",
+    );
+  }
+  try {
+    for (const sub of open) {
+      await endSubscription({ db: deps.db, razorpay }, tenantId, sub, (status) =>
+        PAID.includes(status) ? 'cycle_end' : OPEN.includes(status) ? 'now' : null,
+      );
+    }
+  } catch (err) {
+    if (!(err instanceof RazorpayError)) throw err;
+    throw new BillingError(
+      'razorpay_failed',
+      "Razorpay couldn't cancel this account's plan, so the account was not set to be deleted. Try again in a minute.",
+    );
+  }
+}
+
+/**
+ * Before an account is deleted for good: whatever of its billing hasn't ended is cancelled at
+ * Razorpay now — there is nothing left to run to. Throws if that can't be done (Razorpay is
+ * down, or not set up here); the account then waits for the next run.
+ */
+export async function cancelOpenSubscriptions(
+  deps: { db: Db; razorpay?: RazorpayClient | null },
+  tenantId: string,
+): Promise<void> {
+  const open = await subscriptionsIn(deps.db, tenantId, OPEN);
+  if (open.length === 0) return;
+  const { razorpay } = deps;
+  if (!razorpay) {
+    throw new BillingError(
+      'billing_off',
+      'The account has a subscription that has not ended, and Razorpay is not set up here.',
+    );
+  }
+  for (const sub of open) {
+    await endSubscription({ db: deps.db, razorpay }, tenantId, sub, (status) =>
+      OPEN.includes(status) ? 'now' : null,
+    );
+  }
 }

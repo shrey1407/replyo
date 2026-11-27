@@ -31,7 +31,10 @@ const production = {
   TURNSTILE_SITE_KEY: ['0x4AAAAAAA', 'B'.repeat(12)].join(''),
   TURNSTILE_SECRET_KEY: ['0x4AAAAAAA', 'C'.repeat(24)].join(''),
   AUTH_SECRET: 'a-real-secret-0123456789-0123456789-xyz',
-  SMTP_URL: 'smtps://email-smtp.ap-south-1.amazonaws.com:465',
+  SMTP_URL: 'smtps://smtp.mail.internal:465',
+  EMAIL_FROM: 'Replyo <no-reply@mail.replyo.in>',
+  // The CDN and the load balancer.
+  TRUSTED_PROXY_HOPS: '2',
   IDENTITY_HASH_PEPPER: 'a-real-pepper-0123456789-0123456789-xyz',
   PRIVACY_POLICY_URL: 'https://app.replyo.example/privacy',
   ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 9).toString('base64')}`,
@@ -65,6 +68,22 @@ describe('dashboard settings', () => {
         loadDashboardConfig({ ...production, DASHBOARD_URL: 'http://app.replyo.example' }),
       ),
     ).toMatch(/DASHBOARD_URL must be https/);
+  });
+
+  it('needs the sender and the proxies in front chosen on purpose in production', () => {
+    const { EMAIL_FROM: _from, TRUSTED_PROXY_HOPS: _hops, ...unset } = production;
+    const text = problems(() => loadDashboardConfig(unset));
+    expect(text).toMatch(/^TRUSTED_PROXY_HOPS is required in production/);
+    expect(problems(() => loadDashboardConfig({ ...unset, TRUSTED_PROXY_HOPS: '0' }))).toMatch(
+      /^EMAIL_FROM must be set in production, to an address on your own domain/,
+    );
+    expect(
+      problems(() =>
+        loadDashboardConfig({ ...production, EMAIL_FROM: 'Replyo <no-reply@replyo.test>' }),
+      ),
+    ).toMatch(/EMAIL_FROM must be set in production/);
+    // Locally the dashboard still counts no proxies unless told.
+    expect(loadDashboardConfig(local).TRUSTED_PROXY_HOPS).toBe(0);
   });
 
   it('names every problem without echoing a value', () => {

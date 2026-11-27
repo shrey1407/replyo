@@ -265,7 +265,7 @@ async function usage(
          (SELECT count(*)::int FROM messages WHERE tenant_id = t.id AND direction = 'outbound'
            AND created_at >= $2 AND created_at < $3) AS outbound,
          (SELECT count(*)::int FROM llm_runs WHERE tenant_id = t.id AND purpose = 'reply'
-           AND created_at >= $2 AND created_at < $3) AS ai_replies,
+           AND outcome = 'replied' AND created_at >= $2 AND created_at < $3) AS ai_replies,
          (SELECT sum(cost_micro_usd)::text FROM llm_runs
            WHERE tenant_id = t.id AND created_at >= $2 AND created_at < $3) AS ai_cost,
          (SELECT count(*)::int FROM leads WHERE tenant_id = t.id AND status = 'saved'
@@ -484,7 +484,7 @@ async function setWaRate(
       "--source says where the price comes from (Meta's rate card and its date).",
     );
   }
-  await ctx.withOpsPool((pool) =>
+  const rewound = await ctx.withOpsPool((pool) =>
     inTransaction(pool, async (client) => {
       await client.query(
         `INSERT INTO wa_rates (market, category, inr_per_message, effective_from, source)
@@ -493,14 +493,32 @@ async function setWaRate(
          DO UPDATE SET inr_per_message = excluded.inr_per_message, source = excluded.source`,
         [input.category, input.inr, input.from, source],
       );
+      // Days already rolled up were priced without this rate, and the rollup only ever redoes
+      // its last day. Winding each account back to the rate's first day makes the Costs page
+      // work those days out live at once, and tonight's rollup store them again (it redoes
+      // the days from the day before). Accounts never rolled up are live already.
+      const { rowCount } = await client.query(
+        `UPDATE tenants SET insights_rolled_until = $1::date
+          WHERE insights_rolled_until > $1::date`,
+        [input.from],
+      );
       await logAction(client, {
         operator,
         action: 'wa_rate.set',
-        details: { category: input.category, inr: input.inr, from: input.from },
+        details: {
+          category: input.category,
+          inr: input.inr,
+          from: input.from,
+          accountsRewound: rowCount ?? 0,
+        },
       });
+      return rowCount ?? 0;
     }),
   );
   ctx.out(
-    `WhatsApp ${input.category} messages cost ₹${input.inr} each from ${input.from} (${source}). Costs from that day count it after tonight's rollup.`,
+    `WhatsApp ${input.category} messages cost ₹${input.inr} each from ${input.from} (${source}). ` +
+      (rewound > 0
+        ? `Costs count it from that day on now; ${rewound} account(s) store those days again in tonight's rollup.`
+        : 'Costs count it from that day on.'),
   );
 }

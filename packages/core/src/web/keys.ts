@@ -1,9 +1,10 @@
 import { randomToken, sha256 } from '@replyo/crypto';
 import { schema, withTenant, type Db } from '@replyo/db';
-import { and, eq, isNull, lt, or } from 'drizzle-orm';
+import { and, count, eq, isNull, lt, or } from 'drizzle-orm';
 import type pg from 'pg';
+import { WebChatError } from './sessions.js';
 
-const { apiKeys } = schema;
+const { apiKeys, bots } = schema;
 
 /**
  * A bot's chat API keys (D-061, ARCHITECTURE §18.10):
@@ -16,6 +17,12 @@ const { apiKeys } = schema;
 export type ApiKeyKind = 'publishable' | 'secret';
 
 const PREFIX: Record<ApiKeyKind, string> = { publishable: 'pk_', secret: 'sk_' };
+
+/**
+ * Keys of each kind a bot may have working at once: enough to rotate one without downtime and
+ * to give each server its own, few enough that a stolen session can't mint them by the thousand.
+ */
+export const MAX_ACTIVE_KEYS = 5;
 
 /** 24 random bytes → 32 URL-safe characters after the prefix. */
 export const API_KEY_PATTERN = /^(pk|sk)_[A-Za-z0-9_-]{32}$/;
@@ -54,7 +61,10 @@ const info = (row: Row): ApiKeyInfo => ({
   revokedAt: row.revokedAt,
 });
 
-/** Creates a key. The returned `key` is the only time a secret key is ever seen. */
+/**
+ * Creates a key. The returned `key` is the only time a secret key is ever seen. At most
+ * MAX_ACTIVE_KEYS of a kind work at once: revoke one to make another.
+ */
 export async function createApiKey(
   db: Db,
   tenantId: string,
@@ -63,8 +73,28 @@ export async function createApiKey(
 ): Promise<{ key: string; info: ApiKeyInfo }> {
   const key = `${PREFIX[input.kind]}${randomToken(24)}`;
   const name = input.name?.trim().slice(0, 80) || null;
-  const [row] = await withTenant(db, tenantId, (tx) =>
-    tx
+  const row = await withTenant(db, tenantId, async (tx) => {
+    // The bot's row lock makes two requests at once count one after the other; and a bot being
+    // deleted (which revokes its keys under the same lock) gets no new ones.
+    const [bot] = await tx
+      .select({ deletedAt: bots.deletedAt })
+      .from(bots)
+      .where(eq(bots.id, botId))
+      .for('update');
+    if (!bot || bot.deletedAt) throw new WebChatError('bot_not_found', 'No such bot.');
+    const [active] = await tx
+      .select({ n: count() })
+      .from(apiKeys)
+      .where(
+        and(eq(apiKeys.botId, botId), eq(apiKeys.kind, input.kind), isNull(apiKeys.revokedAt)),
+      );
+    if ((active?.n ?? 0) >= MAX_ACTIVE_KEYS) {
+      throw new WebChatError(
+        'too_many_keys',
+        `A bot can have ${MAX_ACTIVE_KEYS} ${input.kind} keys at a time. Revoke one first.`,
+      );
+    }
+    const [inserted] = await tx
       .insert(apiKeys)
       .values({
         tenantId,
@@ -75,9 +105,10 @@ export async function createApiKey(
         publishableKey: input.kind === 'publishable' ? key : null,
         hint: key.slice(-4),
       })
-      .returning(),
-  );
-  return { key, info: info(row!) };
+      .returning();
+    return inserted!;
+  });
+  return { key, info: info(row) };
 }
 
 export async function listApiKeys(db: Db, tenantId: string, botId: string): Promise<ApiKeyInfo[]> {

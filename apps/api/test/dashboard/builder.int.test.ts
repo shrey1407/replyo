@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { schema, withTenant } from '@replyo/db';
 import { uuidv7 } from '@replyo/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeBotToken, newBotId, newPhoneNumberId } from '../../../../test/fake-telegram.js';
 import { startDashboard, type DashboardHarness, type TestMember } from './harness.js';
@@ -413,6 +413,40 @@ describe('conversations', () => {
 
     const agent = await h.member(tenantId, 'agent');
     expect((await agent.client.get(`/api/conversations/${conversationId}`)).status).toBe(200);
+  });
+
+  it('pages through chats whose times differ by less than a millisecond, missing none', async () => {
+    const bot = await newBot();
+    const ids: string[] = [];
+    for (const name of ['Asha', 'Bilal', 'Chitra']) {
+      ids.push((await seedConversation(bot.id, name, ['Hello'])).conversationId);
+    }
+    // PostgreSQL keeps microseconds: .123456, .123400 and .123000 share one millisecond.
+    const times = [
+      '2026-11-20 10:00:00.123456+00',
+      '2026-11-20 10:00:00.1234+00',
+      '2026-11-20 10:00:00.123+00',
+    ];
+    await withTenant(h.db, tenantId, async (tx) => {
+      for (const [i, id] of ids.entries()) {
+        await tx.execute(
+          sql`UPDATE conversations SET last_message_at = ${times[i]}::timestamptz WHERE id = ${id}`,
+        );
+      }
+    });
+    const { listConversations } = await import('@replyo/core');
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listConversations(h.db, tenantId, {
+        botId: bot.id,
+        limit: 1,
+        ...(cursor ? { cursor } : {}),
+      });
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    expect(seen).toEqual(ids);
   });
 });
 

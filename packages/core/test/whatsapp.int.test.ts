@@ -3,6 +3,7 @@
  * connecting a number, the conversation rules, delivery receipts and the send rules.
  */
 import { sha256 } from '@replyo/crypto';
+import { MockLlmProvider } from '@replyo/llm';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { newPhoneNumberId } from '../../../test/fake-telegram.js';
@@ -16,6 +17,7 @@ import { createTestTenant } from '../../../test/tenants.js';
 import {
   connectWhatsAppNumber,
   RetryableSendError,
+  runAiTurn,
   sendOutboundMessage,
   texts,
   type Pacer,
@@ -265,6 +267,42 @@ describe('sending on WhatsApp (§4.4, §4.5)', () => {
     const result = await shop.receive({ from: waId, text: 'hi' }, { deliver: false });
     return { waId, messageId: result.ai[0]!.sends[0]! };
   }
+
+  it("keeps what the AI wrote: a code in angle brackets isn't markup (<WELCOME10>)", async () => {
+    const waId = newCustomer();
+    const waiting = await shop.receive({ from: waId, text: 'any discount?' }, { ai: false });
+    const llm = new MockLlmProvider({
+      respond: () => ({ reply: 'Use <WELCOME10> & save', no_reply: false, needs_human: false }),
+    });
+    const result = await runAiTurn(
+      { tenantId: shop.tenantId, ...waiting.aiTurns[0]! },
+      { ...h.deps, llm },
+      { leaseOwner: `test-${waiting.aiTurns[0]!.messageId}`, isLastAttempt: true },
+    );
+    await sendOutboundMessage(
+      { tenantId: shop.tenantId, messageId: result.sends[0]!, isLastAttempt: false },
+      h.deps,
+    );
+    expect(sentTo(shop, waId).at(-1)?.text).toBe('Use <WELCOME10> & save');
+  });
+
+  it('fails a reply with nothing left to send, rather than calling it sent', async () => {
+    const { waId, messageId } = await queuedReply();
+    const before = sentTo(shop, waId).length;
+    await shop.query((tx) =>
+      tx.update(schema.messages).set({ text: '  ' }).where(eq(schema.messages.id, messageId)),
+    );
+    const outcome = await sendOutboundMessage(
+      { tenantId: shop.tenantId, messageId, isLastAttempt: false },
+      h.deps,
+    );
+    expect(outcome).toEqual({ status: 'failed', reason: 'empty_message' });
+    expect(await messageRow(shop, messageId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'empty_message',
+    });
+    expect(sentTo(shop, waId)).toHaveLength(before);
+  });
 
   it('cancels a reply once the 24-hour window has closed', async () => {
     const { messageId } = await queuedReply();

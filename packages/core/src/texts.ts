@@ -137,19 +137,22 @@ export function whatsappNotice(lang: Lang, f: NoticeFacts): string {
   ].join('\n\n');
 }
 
-/** When the AI can't answer (the provider is down, or its answer was unusable — §4.8). */
-export const aiUnavailable: Template = (lang, business) =>
-  lang === 'hi'
-    ? html`धन्यवाद! ${business} की टीम जल्द ही यहाँ जवाब देगी।`
-    : html`Thanks! The ${business} team will reply here shortly.`;
-
-/** The same, for a bot with no person behind it (D-050): no promise anyone will reply. */
-export const aiUnavailableNoHandoff = (lang: Lang, business: string, contact: string | null) => {
+/**
+ * When the AI can't answer, for a bot with no person behind it (D-050): no promise anyone will
+ * reply (a bot with handoff hands the chat over instead, §4.8). "Ask again soon" only when it
+ * may well work by then: not after the day's budget or the month's replies are used up.
+ */
+export const aiUnavailableNoHandoff = (
+  lang: Lang,
+  business: string,
+  contact: string | null,
+  askAgainSoon = true,
+) => {
   if (lang === 'hi') {
-    const base = 'माफ़ कीजिए, मैं अभी जवाब नहीं दे पा रहा हूँ। कृपया थोड़ी देर बाद फिर पूछें।';
+    const base = `माफ़ कीजिए, मैं अभी जवाब नहीं दे पा रहा हूँ।${askAgainSoon ? ' कृपया थोड़ी देर बाद फिर पूछें।' : ''}`;
     return contact ? `${base} ${html`${business} से संपर्क करें: ${contact}`}` : base;
   }
-  const base = "Sorry, I can't answer right now. Please ask again in a little while.";
+  const base = `Sorry, I can't answer right now.${askAgainSoon ? ' Please ask again in a little while.' : ''}`;
   return contact ? `${base} ${html`You can also reach ${business} at ${contact}.`}` : base;
 };
 

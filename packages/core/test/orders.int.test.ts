@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { MockLlmProvider, type LlmRequest } from '@replyo/llm';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   createHarness,
@@ -15,6 +15,7 @@ import {
   type Harness,
   type TestBusiness,
 } from '../../../test/harness.js';
+import { createTestBot } from '../../../test/tenants.js';
 import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
 import {
   botProfile,
@@ -175,6 +176,37 @@ describe('"where\'s my order?" on Telegram (D-036)', () => {
     const fresh = await verified(shop, '+919822222222');
     expect((await contactOf(shop, old)).phoneE164).toBeNull();
     expect((await contactOf(shop, fresh)).phoneE164).toBe('+919822222222');
+  });
+
+  it('reads the number Telegram shares as international: no Indian +91 on a foreign one', async () => {
+    // Singapore's +65 9123 4567: ten digits, starting with 6, as Telegram sends it.
+    const visitor = await verified(shop, '+6591234567');
+    expect((await contactOf(shop, visitor)).phoneE164).toBe('+6591234567');
+  });
+
+  it('keeps the number on the same person’s chats with the account’s other bots', async () => {
+    const kids = await h.telegramBot(
+      shop.tenantId,
+      await createTestBot(h.db, shop.tenantId, { name: 'Kurta Kids' }),
+    );
+    const asha = await consented(shop);
+    await consented(kids, asha);
+    for (const business of [shop, kids]) {
+      await business.receive(contactUpdate('919833333333', asha), { ai: false });
+    }
+    const contacts = await shop.query((tx) =>
+      tx
+        .select({ channelId: schema.contacts.channelId, phone: schema.contacts.phoneE164 })
+        .from(schema.contacts)
+        .where(
+          and(
+            eq(schema.contacts.externalId, String(asha.userId)),
+            eq(schema.contacts.tenantId, shop.tenantId),
+          ),
+        ),
+    );
+    expect(contacts).toHaveLength(2);
+    expect(contacts.every((c) => c.phone === '+919833333333')).toBe(true);
   });
 
   it('asks again after 90 days (EC-N26)', async () => {

@@ -177,7 +177,10 @@ describe('the team', () => {
     const owner = await h.member(shop, 'owner');
     const helper = await h.member(shop, 'agent');
     expect((await helper.client.post('/api/bots', { name: 'B', template: 'qa' })).status).toBe(403);
-    await owner.client.patch(`/api/team/members/${helper.userId}`, { role: 'admin' });
+    await owner.client.patch(`/api/team/members/${helper.userId}`, {
+      role: 'admin',
+      confirm: { password: owner.password },
+    });
     expect((await helper.client.post('/api/bots', { name: 'B', template: 'qa' })).status).toBe(201);
   });
 });

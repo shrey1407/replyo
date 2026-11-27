@@ -21,6 +21,7 @@ let lines: string[] = [];
 const run = async (command: Parameters<typeof runManageCommand>[0], ...argv: string[]) => {
   lines = [];
   await runManageCommand(command, argv, {
+    appEnv: 'test',
     withAppDb: (work) => work(db, pool),
     out: (line) => void lines.push(line),
     keyring,
@@ -104,5 +105,30 @@ describe('keys and identity secrets from the command line', () => {
   it('explains mistakes', async () => {
     await expect(run('keys:create', handle, '--type', 'admin')).rejects.toBeInstanceOf(UsageError);
     await expect(run('keys', 'no-such-bot-xyz')).rejects.toThrow(/no bot with the handle/);
+  });
+});
+
+describe('outside a local or test stack', () => {
+  it('refuses the developer commands before they touch anything, pointing at admin:…', async () => {
+    const before = await webChat.listApiKeys(db, tenantId, (await listBots(db, tenantId))[0]!.id);
+    const asProduction = (command: Parameters<typeof runManageCommand>[0], ...argv: string[]) =>
+      runManageCommand(command, argv, {
+        appEnv: 'production',
+        withAppDb: () => Promise.reject(new Error('the database must not be reached')),
+        out: () => undefined,
+        keyring,
+      } as Parameters<typeof runManageCommand>[2]);
+    for (const [command, ...argv] of [
+      ['keys:create', handle, '--type', 'secret'],
+      ['leads:export', handle],
+      ['tickets', handle],
+      ['invite', '--email', 'x@example.com', '--account', tenantId, '--role', 'owner'],
+    ] as const) {
+      await expect(asProduction(command, ...argv)).rejects.toThrow(
+        new RegExp(`^${command} runs only when APP_ENV is local or test: .*admin:accounts`),
+      );
+    }
+    const after = await webChat.listApiKeys(db, tenantId, (await listBots(db, tenantId))[0]!.id);
+    expect(after).toHaveLength(before.length);
   });
 });

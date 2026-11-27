@@ -11,12 +11,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, schema, type Harness, type TestBusiness } from '../../../test/harness.js';
 import { buttonsOf, buttonTap, textUpdate } from '../../../test/telegram-updates.js';
 import { testUrls } from '../../../test/support.js';
+import type pg from 'pg';
 import {
   exportContact,
   findPendingErasures,
   privacyFacts,
   processErasure,
   purgeAccount,
+  purgeRetention,
   requestContactErasure,
 } from '../src/index.js';
 
@@ -320,9 +322,56 @@ describe('the dashboard’s side', () => {
     await shop.receive(textUpdate('what is the price of <b>cake</b>?', kiran));
     const contact = (await contactOf(kiran))!;
 
+    // What the bots kept about them besides the chat: a lead, a ticket, the team's note.
+    await shop.query(async (tx) => {
+      const [chat] = await tx
+        .select({ id: schema.conversations.id })
+        .from(schema.conversations)
+        .where(eq(schema.conversations.contactId, contact.id));
+      const about = { tenantId: shop.tenantId, conversationId: chat!.id, contactId: contact.id };
+      const [reply] = await tx
+        .select({ id: schema.messages.id })
+        .from(schema.messages)
+        .where(eq(schema.messages.conversationId, chat!.id))
+        .limit(1);
+      await tx.insert(schema.leads).values({
+        ...about,
+        botId: shop.replyoBotId,
+        status: 'saved',
+        interest: 'wedding cakes',
+        name: 'Kiran',
+        email: 'kiran@example.com',
+        consentVersion: 1,
+        consentMessageId: reply!.id,
+        consentedAt: new Date(),
+      });
+      await tx.insert(schema.supportTickets).values({
+        ...about,
+        botId: shop.replyoBotId,
+        number: 1,
+        summary: 'Cake arrived squashed',
+        category: 'delivery',
+        priority: 'normal',
+      });
+      await tx.insert(schema.conversationNotes).values({
+        tenantId: shop.tenantId,
+        conversationId: chat!.id,
+        text: 'Offered a replacement',
+      });
+    });
+
     const exported = await exportContact(h.db, shop.tenantId, contact.id);
     expect(exported?.business).toBe('Privacy Bakery');
     expect(exported?.person).toMatchObject({ app: 'telegram', appId: String(kiran.userId) });
+    expect(exported?.leads).toEqual([
+      expect.objectContaining({ status: 'saved', interest: 'wedding cakes', name: 'Kiran' }),
+    ]);
+    expect(exported?.tickets).toEqual([
+      expect.objectContaining({ number: 1, summary: 'Cake arrived squashed', status: 'open' }),
+    ]);
+    expect(exported?.conversations[0]?.teamNotes.map((n) => n.text)).toEqual([
+      'Offered a replacement',
+    ]);
     const said = exported!.conversations[0]!.messages;
     expect(said.find((m) => m.from === 'you' && m.text?.includes('<b>cake</b>'))).toBeDefined();
     // Our own replies come out as plain text, without Telegram's HTML (<b>Hi! …</b>).
@@ -418,6 +467,26 @@ describe('the retention purge (T-23)', () => {
     );
     expect(left).toHaveLength(0);
     expect(await contactOf(recent)).toBeDefined();
+  });
+
+  it('goes on past an account that fails, and says which', async () => {
+    const warned: Record<string, unknown>[] = [];
+    // The list of accounts names one that can't be purged (not even a valid ID), then this one.
+    const listing = {
+      query: (text: string, values?: unknown[]) =>
+        text.includes('retention_accounts()')
+          ? Promise.resolve({
+              rows: [{ tenant_id: 'not-an-account' }, { tenant_id: shop.tenantId }],
+            })
+          : pool.query(text, values),
+    } as unknown as pg.Pool;
+    const result = await purgeRetention({
+      db: h.db,
+      pool: listing,
+      logger: { warn: (obj: object) => void warned.push(obj as Record<string, unknown>) },
+    });
+    expect(result).toMatchObject({ accounts: 2, failed: 1 });
+    expect(warned).toEqual([expect.objectContaining({ tenant_id: 'not-an-account' })]);
   });
 
   it('keeps health-topic chats 6 months at most, and clears a deleted bot after its last chat', async () => {

@@ -2,8 +2,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  BUDGET_FALLBACK_PRICE,
   costMicroUsd,
   createOpenAiProvider,
+  isPriced,
   defaultMockReply,
   mockEmbedding,
   LlmError,
@@ -159,6 +161,28 @@ describe('OpenAI provider', () => {
     expect((await failureOf(provider().complete(request())))?.kind).toBe('invalid_output');
   });
 
+  it('says what an unusable answer cost: its tokens were billed all the same', async () => {
+    handler = (_req, _body, res) =>
+      json(res, 200, {
+        ...completion('{"reply": "hal'),
+        choices: [{ finish_reason: 'length', message: { content: '{"reply": "hal' } }],
+      });
+    const cutOff = await failureOf(provider().complete(request()));
+    expect(cutOff).toMatchObject({
+      kind: 'invalid_output',
+      model: 'gpt-5-mini-2025-08-07',
+      usage: {
+        inputTokens: 1200,
+        cachedInputTokens: 1000,
+        outputTokens: 300,
+        reasoningTokens: 128,
+      },
+    });
+    // No answer at all: nothing to say it cost.
+    handler = (_req, _body, res) => json(res, 503, {});
+    expect((await failureOf(provider().complete(request())))?.usage).toBeUndefined();
+  });
+
   it('times out, and reports unreachable providers as network errors', async () => {
     handler = () => undefined; // never answers
     const slow = await failureOf(provider().complete(request({ timeoutMs: 200 })));
@@ -213,6 +237,23 @@ describe('costs', () => {
     expect(costMicroUsd('gpt-5-mini', usage)).toBe(675);
     expect(costMicroUsd('gpt-5-mini-2025-08-07', usage)).toBe(675);
     expect(costMicroUsd('some-unknown-model', usage)).toBeUndefined();
+  });
+
+  it('knows which models it can price; budgets count the rest above every price it has', () => {
+    expect(isPriced('gpt-5-nano-2025-08-07')).toBe(true);
+    expect(isPriced('mock/gpt-5-mini')).toBe(true);
+    expect(isPriced('some-unknown-model')).toBe(false);
+    const one = {
+      inputTokens: 1_000_000,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+    };
+    const out = { ...one, inputTokens: 0, outputTokens: 1_000_000 };
+    for (const model of ['gpt-5-mini', 'gpt-5-nano', 'gpt-5.4-mini', 'gpt-5.4-nano']) {
+      expect(costMicroUsd(model, one)!).toBeLessThan(BUDGET_FALLBACK_PRICE.input * 1_000_000);
+      expect(costMicroUsd(model, out)!).toBeLessThan(BUDGET_FALLBACK_PRICE.output * 1_000_000);
+    }
   });
 });
 

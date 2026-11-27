@@ -3,18 +3,20 @@
 //   bubble.js  the loader every website embeds: under 10 KB raw (ARCHITECTURE §18.10)
 //   frame.js   the bubble's chat (Preact + the kit), link.js the link page
 //   the kit    @replyo/client and @replyo/react, minified and gzipped, without React
+// `--kit` checks the kit alone, after `pnpm build:kit`: what the release workflow publishes.
 import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { transform } from 'esbuild';
 
 const KB = 1024;
+const kitOnly = process.argv.includes('--kit');
 const budgets = [
   { file: 'apps/web-chat/dist/bubble.js', raw: 10 * KB, gzip: 4 * KB },
   { file: 'apps/web-chat/dist/frame.js', gzip: 25 * KB },
   { file: 'apps/web-chat/dist/link.js', gzip: 25 * KB },
-  { file: 'packages/client/dist/index.js', gzip: 8 * KB, minify: true },
-  { file: 'packages/react/dist/index.js', gzip: 12 * KB, minify: true },
-];
+  { file: 'packages/client/dist/index.js', gzip: 8 * KB, minify: true, kit: true },
+  { file: 'packages/react/dist/index.js', gzip: 12 * KB, minify: true, kit: true },
+].filter((budget) => !kitOnly || budget.kit);
 
 let failed = false;
 const rows = [];
@@ -23,7 +25,8 @@ for (const budget of budgets) {
   try {
     code = await readFile(budget.file, 'utf8');
   } catch {
-    console.error(`missing ${budget.file}: build first (pnpm build && pnpm build:kit)`);
+    const build = kitOnly ? 'pnpm build:kit' : 'pnpm build && pnpm build:kit';
+    console.error(`missing ${budget.file}: build first (${build})`);
     process.exit(1);
   }
   if (budget.minify) code = (await transform(code, { minify: true, format: 'esm' })).code;

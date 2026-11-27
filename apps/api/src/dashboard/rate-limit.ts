@@ -12,26 +12,65 @@ export interface Limit {
   windowSeconds: number;
 }
 
+/** A password check claimed before it happens (EC-I08): go ahead, or why not. */
+export type Attempt =
+  { allowed: true; attempt: number } | { allowed: false; reason: 'locked' | 'bot_check' };
+
 export interface RateLimiter {
   /** Counts one hit; `retryAfter` (seconds) when over the limit. */
   hit(bucket: string, subject: string, limit: Limit): Promise<{ ok: boolean; retryAfter: number }>;
   /**
-   * Claims one password check for an address BEFORE the password is checked, so a burst of
-   * guesses sent in parallel can't all get through (EC-I08). Five checks an hour run freely; the
-   * fifth failure locks the address for a minute; after a lock ends, one more check is allowed,
-   * and the next lock doubles — 1, 2, 4 … up to 60 minutes. A success clears it all.
+   * Claims one password check BEFORE the password is checked, so a burst of guesses sent in
+   * parallel can't all get through (EC-I08). Counted per guesser — an address from one IP, or
+   * a signed-in person — so a stranger's wrong guesses lock out only the stranger. Five checks
+   * an hour run freely; the fifth failure locks the guesser out for a minute; after a lock
+   * ends, one more check is allowed, and the next lock doubles — 1, 2, 4 … up to 60 minutes.
+   * A refused try counts for nothing and makes no lock longer.
+   *
+   * Every check also counts for the address itself, from anywhere. Once it has had five
+   * failures this hour, `askBotCheck` refuses until a bot check has passed: guessing from many
+   * IPs gets no further than from one, and nobody can lock the address's owner out.
    */
-  beginAttempt(
-    bucket: string,
-    subject: string,
-  ): Promise<{ allowed: boolean; retryAfter: number; attempt: number }>;
-  /** The check failed: the fifth failure starts the first lock. */
-  failedAttempt(bucket: string, subject: string, attempt: number): Promise<void>;
-  clearFailures(bucket: string, subject: string): Promise<void>;
+  beginAttempt(guesser: string, email: string, askBotCheck: boolean): Promise<Attempt>;
+  /** The check failed: the fifth failure locks the guesser out. */
+  failedAttempt(guesser: string, email: string, attempt: number): Promise<void>;
+  /** The right password: the guesser starts over, and the address doesn't count it as a miss. */
+  succeededAttempt(guesser: string, email: string): Promise<void>;
+  /** A password reset: the address starts over, and so do these guessers. */
+  forgetAttempts(email: string, guessers: readonly string[]): Promise<void>;
 }
 
 export const FREE_FAILURES = 5;
+const WINDOW_SECONDS = 3_600;
 const MAX_LOCK_SECONDS = 3_600;
+
+/**
+ * Claims a check in one step, so requests sent at once each see the others. Past the free
+ * checks, taking the next lock is the one check a lock period allows: everyone else waits for
+ * it to end. A refused claim changes nothing — not the count, not how long anything lasts.
+ * KEYS: the guesser's count, the guesser's lock, the address's count.
+ * ARGV: free checks, the window and the longest lock (seconds), '1' to ask for the bot check.
+ */
+const CLAIM = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return {0, 'locked'} end
+local free = tonumber(ARGV[1])
+if ARGV[4] == '1' and tonumber(redis.call('GET', KEYS[3]) or '0') >= free then
+  return {0, 'bot_check'}
+end
+local n = redis.call('INCR', KEYS[1])
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+if n > free then
+  redis.call('SET', KEYS[2], '1', 'EX', math.min(60 * 2 ^ (n - free - 1), tonumber(ARGV[3])))
+end
+redis.call('INCR', KEYS[3])
+if redis.call('TTL', KEYS[3]) < 0 then redis.call('EXPIRE', KEYS[3], ARGV[2]) end
+return {n, 'ok'}`;
+
+/** The right password: the guesser starts over, and its claim is taken off the address. */
+const SUCCEED = `
+redis.call('DEL', KEYS[1], KEYS[2])
+if tonumber(redis.call('GET', KEYS[3]) or '0') > 0 then redis.call('DECR', KEYS[3]) end
+return 0`;
 
 export function createRateLimiter(redis: Redis, options: { prefix: string; secret: string }) {
   const keyOf = (bucket: string, subject: string) =>
@@ -39,6 +78,11 @@ export function createRateLimiter(redis: Redis, options: { prefix: string; secre
       .update(`${bucket}:${subject}`)
       .digest('base64url')
       .slice(0, 32)}`;
+  /** A guesser's count and lock, and its address's count of checks that didn't succeed. */
+  const attemptKeys = (guesser: string, email: string) => {
+    const key = keyOf('guesser', guesser);
+    return [`${key}:fails`, `${key}:lock`, keyOf('guessed', email)] as const;
+  };
 
   const limiter: RateLimiter = {
     async hit(bucket, subject, limit) {
@@ -54,30 +98,34 @@ export function createRateLimiter(redis: Redis, options: { prefix: string; secre
       return { ok: true, retryAfter: 0 };
     },
 
-    async beginAttempt(bucket, subject) {
-      const key = keyOf(bucket, subject);
-      // INCR is atomic: however many requests arrive at once, each gets its own number.
-      const attempt = await redis.incr(`${key}:fails`);
-      await redis.expire(`${key}:fails`, 3_600);
-      if (attempt <= FREE_FAILURES) return { allowed: true, retryAfter: 0, attempt };
-      // Past the free checks: one check per lock period. Taking the lock (NX) is that check;
-      // everyone else waits for it to end.
-      const seconds = Math.min(60 * 2 ** (attempt - FREE_FAILURES - 1), MAX_LOCK_SECONDS);
-      if ((await redis.set(`${key}:lock`, '1', 'EX', seconds, 'NX')) === 'OK') {
-        return { allowed: true, retryAfter: 0, attempt };
-      }
-      const ttl = await redis.ttl(`${key}:lock`);
-      return { allowed: false, retryAfter: ttl > 0 ? ttl : seconds, attempt };
+    async beginAttempt(guesser, email, askBotCheck) {
+      const [attempt, outcome] = (await redis.eval(
+        CLAIM,
+        3,
+        ...attemptKeys(guesser, email),
+        FREE_FAILURES,
+        WINDOW_SECONDS,
+        MAX_LOCK_SECONDS,
+        askBotCheck ? '1' : '0',
+      )) as [number, 'ok' | 'locked' | 'bot_check'];
+      return outcome === 'ok' ? { allowed: true, attempt } : { allowed: false, reason: outcome };
     },
 
-    async failedAttempt(bucket, subject, attempt) {
-      if (attempt !== FREE_FAILURES) return;
-      await redis.set(`${keyOf(bucket, subject)}:lock`, '1', 'EX', 60);
+    async failedAttempt(guesser, email, attempt) {
+      const [, lock, guessed] = attemptKeys(guesser, email);
+      // A miss keeps the address's count for another hour (the bot check stays on).
+      const steps = redis.multi().expire(guessed, WINDOW_SECONDS);
+      if (attempt === FREE_FAILURES) steps.set(lock, '1', 'EX', 60);
+      await steps.exec();
     },
 
-    async clearFailures(bucket, subject) {
-      const key = keyOf(bucket, subject);
-      await redis.del(`${key}:fails`, `${key}:lock`);
+    async succeededAttempt(guesser, email) {
+      await redis.eval(SUCCEED, 3, ...attemptKeys(guesser, email));
+    },
+
+    async forgetAttempts(email, guessers) {
+      const keys = guessers.flatMap((guesser) => attemptKeys(guesser, email).slice(0, 2));
+      await redis.del(keyOf('guessed', email), ...keys);
     },
   };
   return limiter;

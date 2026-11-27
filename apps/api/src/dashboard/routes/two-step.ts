@@ -88,7 +88,7 @@ export function twoStepRoutes(
         }
         // The password counts like one at sign-in (EC-I08).
         const attempt = await limiter.begin(user.email);
-        if (!attempt.allowed) throw lockedError(attempt.retryAfter);
+        if (!attempt.allowed) throw lockedError();
         const result = await auth.startTwoStep(webHeaders(req), password);
         if (result === 'wrong_password') {
           await limiter.failed(user.email, attempt.attempt);

@@ -1,6 +1,7 @@
 import { schema, withTenant, type Db } from '@replyo/db';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { WEB_VISITOR_PREFIX } from '../identity.js';
 import { safeFileName } from '../inbox/media.js';
 
 const { authUsers, blobs, invitations, kbSources, memberships, tenants } = schema;
@@ -21,11 +22,22 @@ interface Dataset {
   file: string;
   table: string;
   columns: readonly string[];
+  /** Columns that leave with some values hidden: the SQL that stands in for each, and why. */
+  masked?: Readonly<Record<string, { sql: string; why: string }>>;
   /** Columns left out on purpose, and why. */
   skipped: Readonly<Record<string, string>>;
 }
 
 const ACCOUNT_ID = 'the same for every row: the account itself';
+
+/**
+ * A web visitor's ID (`visitor:<random>`) is the only key to their chat (T-62): whoever holds it
+ * can open the chat as them. It leaves as null; a Telegram or WhatsApp ID leaves as it is.
+ */
+const withoutVisitorIds = (column: string) => ({
+  sql: `CASE WHEN starts_with("${column}", '${WEB_VISITOR_PREFIX}') THEN NULL ELSE "${column}" END`,
+  why: "a web visitor's ID is the key to their chat: null for web visitors",
+});
 
 export const EXPORT_DATASETS: readonly Dataset[] = [
   {
@@ -150,6 +162,7 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'created_at',
       'updated_at',
     ],
+    masked: { external_id: withoutVisitorIds('external_id') },
     skipped: { tenant_id: ACCOUNT_ID, phone_hash: 'a keyed hash, of no use outside Replyo' },
   },
   {
@@ -169,6 +182,7 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'created_at',
       'updated_at',
     ],
+    masked: { external_chat_id: withoutVisitorIds('external_chat_id') },
     skipped: {
       tenant_id: ACCOUNT_ID,
       ai_lease_owner: 'an internal lock',
@@ -199,6 +213,8 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'created_at',
       'updated_at',
     ],
+    // A web message's ID here is `<sender>:<client message ID>`.
+    masked: { provider_message_id: withoutVisitorIds('provider_message_id') },
     skipped: {
       tenant_id: ACCOUNT_ID,
       source_event_id: 'internal delivery bookkeeping',
@@ -434,7 +450,9 @@ line; times are UTC (ISO 8601); money is in millionths of a US dollar (AI) or in
   audit-log.jsonl              who on the team did what
 
 Not included: secrets (bot tokens, API keys, credentials), keyed hashes, search indexes,
-temporary sessions and buttons, and raw copies of incoming updates.
+temporary sessions and buttons, and raw copies of incoming updates. A web visitor's ID is the
+key to their chat, so it is null (external_id, external_chat_id, provider_message_id); other
+apps' IDs are there.
 `;
 
 /** Rows a page at a time: one short query each. */
@@ -450,36 +468,37 @@ export interface ExportSummary {
 
 /**
  * Writes the ZIP through `write`, chunk by chunk, and resolves once it is complete. The caller
- * streams the chunks to the browser.
+ * streams the chunks to the browser: when `write` returns a promise (the connection is slow),
+ * the reading waits for it, so a big account never piles up in memory. Once `signal` aborts
+ * (the browser went away), it stops before the next page and rejects.
  */
 export async function writeAccountExport(
   db: Db,
   tenantId: string,
-  write: (chunk: Uint8Array) => void,
+  write: (chunk: Uint8Array) => void | Promise<void>,
   now: Date = new Date(),
+  signal?: AbortSignal,
 ): Promise<ExportSummary> {
   const summary: ExportSummary = { files: 0, rows: 0 };
+  // fflate hands over the ZIP's bytes at once, while data is pushed in; they wait here until
+  // the reading stops to pass them on, after each page and each file.
+  const ready: Uint8Array[] = [];
   let failed: Error | undefined;
-  const done = new Promise<void>((resolve, reject) => {
-    const zip = new Zip((err, chunk, final) => {
-      if (err) {
-        failed = err;
-        reject(err);
-        return;
-      }
-      write(chunk);
-      if (final) resolve();
-    });
-    void build(zip).then(
-      () => zip.end(),
-      (err: unknown) => {
-        zip.terminate();
-        reject(err instanceof Error ? err : new Error(String(err)));
-      },
-    );
+  const zip = new Zip((err, chunk) => {
+    if (err) failed ??= err;
+    else ready.push(chunk);
   });
+  const flush = async () => {
+    for (;;) {
+      if (failed) throw failed;
+      signal?.throwIfAborted();
+      const chunk = ready.shift();
+      if (!chunk) return;
+      await write(chunk);
+    }
+  };
 
-  async function build(zip: Zip) {
+  async function build() {
     const text = (name: string, content: string) => {
       const file = new ZipDeflate(name, { level: 6 });
       file.mtime = now;
@@ -490,14 +509,19 @@ export async function writeAccountExport(
 
     text('README.txt', README);
     text('account.json', `${JSON.stringify(await accountFile(db, tenantId, now), null, 2)}\n`);
+    await flush();
 
     for (const dataset of EXPORT_DATASETS) {
-      if (failed) throw failed;
       const file = new ZipDeflate(dataset.file, { level: 6 });
       file.mtime = now;
       zip.add(file);
       summary.files += 1;
-      const columns = dataset.columns.map((c) => `"${c}"`).join(', ');
+      const columns = dataset.columns
+        .map((c) => {
+          const masked = dataset.masked?.[c];
+          return masked ? `${masked.sql} AS "${c}"` : `"${c}"`;
+        })
+        .join(', ');
       let after = FIRST_ID;
       for (;;) {
         // Postgres writes each row as JSON itself: dates stay dates, big numbers stay exact.
@@ -512,10 +536,12 @@ export async function writeAccountExport(
         });
         for (const { row } of page.rows) file.push(line(row));
         summary.rows += page.rows.length;
+        await flush();
         if (page.rows.length < PAGE) break;
         after = page.rows.at(-1)!.id;
       }
       file.push(new Uint8Array(0), true);
+      await flush();
     }
 
     // Uploaded files, one at a time (each up to 20 MB), stored as they are: already compressed.
@@ -538,11 +564,19 @@ export async function writeAccountExport(
       zip.add(file);
       file.push(new Uint8Array(source.content), true);
       summary.files += 1;
+      await flush();
       after = source.id;
     }
   }
 
-  await done;
+  try {
+    await build();
+    zip.end();
+    await flush();
+  } catch (err) {
+    zip.terminate();
+    throw err;
+  }
   return summary;
 }
 

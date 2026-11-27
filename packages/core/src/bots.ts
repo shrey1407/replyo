@@ -168,7 +168,9 @@ export async function getBot(tx: TenantTx, botId: string): Promise<Bot | undefin
 
 /**
  * Changing a bot's type re-applies that type's preset (skills and grounding) unless the update
- * says otherwise. Content, channels and history stay (EC-Q01).
+ * says otherwise. Content, channels and history stay (EC-Q01). A deleted bot can't be changed —
+ * least of all made live again: the row is locked like deleteBot locks it, so an update racing a
+ * delete waits for it and then finds the bot gone.
  */
 export async function updateBot(
   db: Db,
@@ -179,8 +181,8 @@ export async function updateBot(
   const data = parse(UpdateBotInput, input);
   try {
     return await withTenant(db, tenantId, async (tx) => {
-      const current = await getBot(tx, botId);
-      if (!current) throw new BotError('not_found', 'No such bot.');
+      const [current] = await tx.select().from(bots).where(eq(bots.id, botId)).for('update');
+      if (!current || current.deletedAt) throw new BotError('not_found', 'No such bot.');
       const template = data.template ?? current.template;
       const typeChanged = template !== current.template;
       const preset = TEMPLATE_PRESETS[template];

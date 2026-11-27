@@ -68,8 +68,9 @@ export function webChat(options: {
       // The script-tag bubble's loader and iframe page, and the shareable link pages (D-068).
       webPagesRouter({ pool, db, logger, publicOrigin }),
     ],
-    // Open event streams never finish by themselves: they must end before the server can close.
-    // Clients reconnect (to another instance) and resume from Last-Event-ID.
+    // Open event streams (and servers' `wait` calls) don't finish by themselves: they must end
+    // before the server can close, and new ones are refused from then on. Clients reconnect (to
+    // another instance) and resume from Last-Event-ID.
     endStreams: () => streams.endAll(),
   };
 }

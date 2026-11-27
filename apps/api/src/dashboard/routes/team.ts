@@ -12,8 +12,10 @@ import {
   recordAudit,
   removeMember,
   revokeInvitation,
+  roleIn,
   ROLES,
   updateAccountSettings,
+  type Role,
 } from '@replyo/core';
 import { schema, withTenant } from '@replyo/db';
 import { eq } from 'drizzle-orm';
@@ -23,26 +25,32 @@ import { Confirm, type ConfirmInput } from '../confirm.js';
 import type { DashboardContext, RouteSpec } from '../context.js';
 import { HttpError, queryString } from '../http.js';
 import { Email, idParam, readBody } from '../input.js';
+import type { SignInLimiter } from './session.js';
 
 /** The team (invitations, roles, removal), the account's settings and its audit log. */
-export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
+export function teamRoutes(
+  ctx: DashboardContext,
+  emails: Pick<SignInLimiter, 'allowEmailTo'>,
+): RouteSpec[] {
   const { db, access } = ctx;
   const links = dashboardLinks(ctx.config.DASHBOARD_URL);
 
   /**
-   * Making someone an owner gives them everything, for good: "confirm it's you" first (D-107),
-   * so a stolen session can't quietly add its own owner and keep access after it is found.
+   * Owners and admins run the team, so they can let anyone in and keep them there: making
+   * someone either asks "confirm it's you" first (D-107). A stolen session can't quietly add
+   * an owner or admin of its own and keep access after it is found.
    */
-  const confirmOwnerGrant = async (
+  const confirmGrant = async (
     req: Parameters<RouteSpec['handler']>[0],
     user: Parameters<DashboardContext['confirm']>[1],
+    role: Exclude<Role, 'agent'>,
     confirm: ConfirmInput | undefined,
   ) => {
     if (!confirm) {
       throw new HttpError(
         400,
         'confirm_needed',
-        "Making someone an owner needs your password: confirm it's you.",
+        `Making someone an ${role} needs your password: confirm it's you.`,
       );
     }
     await ctx.confirm(req, user, confirm);
@@ -86,7 +94,7 @@ export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
         if (input.role === 'owner' && actorRole !== 'owner') {
           throw new HttpError(403, 'forbidden', 'Only an owner can invite owners.');
         }
-        if (input.role === 'owner') await confirmOwnerGrant(req, user, input.confirm);
+        if (input.role !== 'agent') await confirmGrant(req, user, input.role, input.confirm);
         const plans = await cachedPlans(db);
         const { invitation, token, replaced } = await createInvitation(db, {
           tenantId,
@@ -116,24 +124,31 @@ export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
           details: { role: input.role },
         });
         const account = await getAccountSettings(db, tenantId);
-        try {
-          await ctx.mailer.send(
-            invitationEmail({
-              to: invitation.email,
-              accountName: account.name,
-              role: invitation.role,
-              inviterName: user.name,
-              link: links.invitation(token),
-              expiresAt: invitation.expiresAt,
-            }),
-          );
-        } catch (err) {
-          res.locals.log?.warn({ err }, 'invitation email failed');
-          throw new HttpError(
-            502,
-            'email_failed',
-            "The invitation was saved, but the email couldn't be sent. Try again in a minute.",
-          );
+        // A few invitations an hour per address, from every account together: inviting again
+        // and again can't flood an inbox. Past that the invitation is saved but not emailed,
+        // and the answer is the same.
+        if (await emails.allowEmailTo('invitation', invitation.email)) {
+          try {
+            await ctx.mailer.send(
+              invitationEmail({
+                to: invitation.email,
+                accountName: account.name,
+                role: invitation.role,
+                inviterName: user.name,
+                link: links.invitation(token),
+                expiresAt: invitation.expiresAt,
+              }),
+            );
+          } catch (err) {
+            res.locals.log?.warn({ err }, 'invitation email failed');
+            throw new HttpError(
+              502,
+              'email_failed',
+              "The invitation was saved, but the email couldn't be sent. Try again in a minute.",
+            );
+          }
+        } else {
+          res.locals.log?.info({}, 'invitation not emailed: enough to this address this hour');
         }
         res.status(201).json({
           id: invitation.id,
@@ -186,7 +201,10 @@ export function teamRoutes(ctx: DashboardContext): RouteSpec[] {
           if (actorRole !== 'owner') {
             throw new HttpError(403, 'forbidden', 'Only an owner can make someone an owner.');
           }
-          await confirmOwnerGrant(req, user, confirm);
+          await confirmGrant(req, user, role, confirm);
+        } else if (role === 'admin' && (await roleIn(db, tenantId, userId)) === 'agent') {
+          // A step up to admin; an owner stepping down to admin is no grant.
+          await confirmGrant(req, user, role, confirm);
         }
         const change = await changeRole(db, tenantId, { userId, role, actorRole });
         await recordAudit(db, {

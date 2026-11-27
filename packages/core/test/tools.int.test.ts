@@ -512,6 +512,24 @@ describe('support tickets (EC-F10)', () => {
     expect(again).toContain('already_open');
   });
 
+  it('counts one AI reply for an answer that took a tool round (the plan, D-111)', async () => {
+    const asha = await consented(shop);
+    const result = await shop.receive(textUpdate('the kurta arrived damaged, please help', asha));
+    expect(result.ai[0]?.status).toBe('replied');
+    expect(result.ai[0]?.reason).toBeUndefined();
+    expect(sentTo(shop, asha).at(-1)!.text).toMatch(/ticket: T-\d{4}/);
+    const runs = await shop.query((tx) =>
+      tx
+        .select()
+        .from(schema.llmRuns)
+        .where(eq(schema.llmRuns.conversationId, result.aiTurns[0]!.conversationId)),
+    );
+    const replies = runs.filter((r) => r.purpose === 'reply');
+    // The round that asked for the ticket, then the answer: both cost, one is a reply.
+    expect(replies.map((r) => r.outcome).sort()).toEqual(['no_reply', 'replied']);
+    expect(replies.every((r) => (r.costMicroUsd ?? 0) > 0)).toBe(true);
+  });
+
   it('numbers tickets per account from T-1001, and allows 3 a day per customer', async () => {
     const other = await h.business('Other Shop');
     const chat = await chatOf(other);

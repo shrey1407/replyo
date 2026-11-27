@@ -3,7 +3,7 @@
  * the rules a type allows, and two bots of one account living side by side.
  */
 import { randomBytes } from 'node:crypto';
-import { createPool, schema } from '@replyo/db';
+import { createPool, schema, withTenant } from '@replyo/db';
 import { randomToken } from '@replyo/crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -111,6 +111,25 @@ describe('creating and changing bots', () => {
     });
     await expect(resolveBotHandle(pool, 'no-such-bot-anywhere')).resolves.toBeUndefined();
     await expect(resolveBotHandle(pool, "x' OR '1'='1")).resolves.toBeUndefined();
+  });
+
+  it("can't change a deleted bot, least of all make it live again", async () => {
+    const tenantId = await createTestTenant(h.db);
+    const bot = await createBot(h.db, tenantId, { name: 'Gone', template: 'qa' });
+    await withTenant(h.db, tenantId, (tx) =>
+      tx
+        .update(schema.bots)
+        .set({ deletedAt: new Date(), status: 'paused' })
+        .where(eq(schema.bots.id, bot.id)),
+    );
+    const refused = await failure(updateBot(h.db, tenantId, bot.id, { status: 'live' }));
+    expect(refused?.code).toBe('not_found');
+    // Its link, its chat by handle and the command line no longer find it (0024).
+    await expect(resolveBotHandle(pool, bot.handle)).resolves.toBeUndefined();
+    const [row] = await withTenant(h.db, tenantId, (tx) =>
+      tx.select().from(schema.bots).where(eq(schema.bots.id, bot.id)),
+    );
+    expect(row?.status).toBe('paused');
   });
 });
 

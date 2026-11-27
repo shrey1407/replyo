@@ -118,8 +118,11 @@ export interface AuthService {
   }>;
   /** Emails a reset link when the address has an account; says nothing either way. */
   requestPasswordReset(email: string, headers: Headers): Promise<void>;
-  /** False for an unknown, used or expired token. Signs the user out everywhere on success. */
-  resetPassword(token: string, newPassword: string, headers: Headers): Promise<boolean>;
+  /**
+   * Null for an unknown, used or expired token. On success, signs the user out everywhere and
+   * says whose password it was (the caller lets them start their sign-in count over).
+   */
+  resetPassword(token: string, newPassword: string, headers: Headers): Promise<AuthUser | null>;
   /**
    * False when the current password is wrong. Every session ends, and this browser gets a new
    * one (returned, so the caller can carry the account over and hand out a new CSRF token).
@@ -520,13 +523,18 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
 
     async resetPassword(token, newPassword, headers) {
       if (!passwordOk(newPassword)) throw new PasswordRuleError();
+      // Whose link it is, read before it's used up: Better Auth's answer doesn't say.
+      const ctx = await auth.$context;
+      const link = await ctx.internalAdapter.findVerificationValue(`reset-password:${token}`);
       try {
         await auth.api.resetPassword({ body: { token, newPassword }, headers });
-        return true;
       } catch (err) {
-        if (isRefusal(err)) return false;
+        if (isRefusal(err)) return null;
         throw err;
       }
+      const user = link ? await ctx.internalAdapter.findUserById(link.value) : null;
+      if (!user) throw new Error('password reset, but whose was not found');
+      return toUser(user);
     },
 
     async changePassword(headers, { currentPassword, newPassword }) {
