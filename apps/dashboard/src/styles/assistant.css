@@ -31,6 +31,12 @@
   font: 600 11px/18px var(--font);
   color: var(--accent-text);
 }
+/* A keyboard shortcut means nothing on a phone. */
+@media (max-width: 960px), (hover: none) {
+  .assistant-launch kbd {
+    display: none;
+  }
+}
 
 .assistant {
   position: fixed;

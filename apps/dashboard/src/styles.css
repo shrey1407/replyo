@@ -755,6 +755,10 @@ button:disabled:hover {
 button.secondary:disabled:hover {
   background: var(--panel);
 }
+button.ghost:not(.danger):disabled:hover {
+  background: transparent;
+  color: var(--muted);
+}
 
 /* ───────────────────────── Forms ───────────────────────── */
 
