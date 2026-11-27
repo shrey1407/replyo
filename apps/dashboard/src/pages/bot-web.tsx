@@ -21,7 +21,6 @@ import {
   Plus,
   Power,
   RotateCcw,
-  ShieldCheck,
   Trash,
   TriangleExclamationPoint,
   UserRoundCheck,
@@ -201,11 +200,20 @@ function WebOptions(props: { bot: Bot; web: WebView; canManage: boolean }) {
         <LinkSection bot={bot} web={web} />
       </section>
 
-      <Websites bot={bot} web={web} canManage={canManage} />
-      <ScriptTag bot={bot} web={web} publishableKey={key} canManage={canManage} />
-      <ReactSnippet web={web} publishableKey={key} />
-      <Keys bot={bot} keys={web.keys} canManage={canManage} />
-      <IdentitySecrets bot={bot} web={web} canManage={canManage} />
+      <WebsiteSteps bot={bot} web={web} publishableKey={key} canManage={canManage} />
+
+      {/* What most owners never need, out of the way until someone asks for it. */}
+      <details className="builder-dev">
+        <summary>
+          <Braces aria-hidden="true" />
+          For developers: React apps, API keys and logged-in customers
+        </summary>
+        <div className="stack builder-dev-body">
+          <ReactSnippet web={web} publishableKey={key} />
+          <Keys bot={bot} keys={web.keys} canManage={canManage} />
+          <IdentitySecrets bot={bot} web={web} canManage={canManage} />
+        </div>
+      </details>
     </div>
   );
 }
@@ -245,7 +253,8 @@ function LinkSection(props: { bot: Bot; web: WebView }) {
   );
 }
 
-function Websites(props: { bot: Bot; web: WebView; canManage: boolean }) {
+/** Step 1 of putting the chat on a website: the sites it may appear on. */
+function WebsiteList(props: { bot: Bot; web: WebView; canManage: boolean }) {
   const [value, setValue] = useState('');
   const [removing, setRemoving] = useState<string | null>(null);
   const add = useWebChange(props.bot.id);
@@ -259,16 +268,11 @@ function Websites(props: { bot: Bot; web: WebView; canManage: boolean }) {
     add.mutate({ addOrigins: [origin] }, { onSuccess: () => setValue('') });
   };
   return (
-    <section className="card">
-      <CardHead
-        icon={ShieldCheck}
-        title="Websites it may run on"
-        description="The bubble and the React kit only work on these sites (the link page always works)."
-      />
+    <>
       {props.web.allowedOrigins.length === 0 ? (
         <p className="builder-none">
           <Info aria-hidden="true" />
-          None yet.
+          No website yet.
         </p>
       ) : (
         <ul className="builder-list">
@@ -335,56 +339,93 @@ function Websites(props: { bot: Bot; web: WebView; canManage: boolean }) {
           working.
         </p>
       </ConfirmDialog>
-    </section>
+    </>
   );
 }
 
 const CHECK_WORDS: Record<InstallCheck['status'], string> = {
   installed: 'Found it: the chat is on this website.',
-  not_allowed: "The script is there, but this website isn't allowed yet: add it above.",
-  wrong_key: "There's a Replyo script, but with another key: copy the script tag again.",
+  not_allowed: "The code is there, but this website isn't on the list yet: add it in step 1.",
+  wrong_key: "There's a Replyo code on that page, but an old one: copy it again from step 2.",
   missing:
-    "No Replyo script on that page. Paste the script tag before </body>. (Scripts added later by a tag manager can't be seen from here.)",
+    "No Replyo code on that page yet. Paste it before </body>. (Code added later by a tag manager can't be seen from here.)",
   unreachable: "Couldn't load that page",
 };
 
-function ScriptTag(props: {
+/**
+ * Putting the chat on a website, as three steps anyone can follow: the site's address, the code
+ * (its publishable key is made on the spot — nobody needs to know what one is), and pasting it.
+ */
+function WebsiteSteps(props: {
   bot: Bot;
   web: WebView;
   publishableKey: string | undefined;
   canManage: boolean;
 }) {
+  const queryClient = useQueryClient();
   const [url, setUrl] = useState('');
   const check = useMutation({
     mutationFn: (address: string) =>
       post<InstallCheck>(`/api/bots/${props.bot.id}/web/check`, { url: address }),
   });
+  const makeCode = useMutation({
+    mutationFn: () =>
+      post<{ key: string; info: ApiKey }>(`/api/bots/${props.bot.id}/keys`, {
+        kind: 'publishable',
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['web', props.bot.id] }),
+  });
   const tag = props.publishableKey
     ? `<script src="${props.web.bubbleUrl}" data-key="${props.publishableKey}" async></script>`
     : undefined;
+  const hasSite = props.web.allowedOrigins.length > 0;
   const result = check.data;
   return (
-    <section className="card">
+    <section className="card" data-testid="website-steps">
       <CardHead
         icon={Code}
-        title="A chat bubble on any website"
-        description={
-          tag ? (
-            <>
-              Paste this into your website, just before <code>&lt;/body&gt;</code>.
-            </>
-          ) : props.canManage ? (
-            'Make a publishable key below to get the script tag.'
-          ) : (
-            'An owner needs to make a publishable key first.'
-          )
-        }
+        title="Add the chat to your website"
+        description="Three steps. A chat button then appears in the corner of every page of your site."
       />
-      {tag ? (
-        <>
-          <div className="snippet">
-            <pre data-testid="script-tag">{tag}</pre>
-            <CopyValue value={tag} />
+      <ol className="builder-steps">
+        <li className={hasSite ? 'done' : ''}>
+          <div className="builder-step-head">
+            <h3>Your website's address</h3>
+            <p>The chat only appears on websites listed here, so nobody can copy it elsewhere.</p>
+          </div>
+          <WebsiteList bot={props.bot} web={props.web} canManage={props.canManage} />
+        </li>
+        <li className={tag ? 'done' : ''}>
+          <div className="builder-step-head">
+            <h3>Copy your code</h3>
+            <p>One line that loads the chat. It's the same for every page.</p>
+          </div>
+          {tag ? (
+            <div className="snippet">
+              <pre data-testid="script-tag">{tag}</pre>
+              <CopyValue value={tag} />
+            </div>
+          ) : props.canManage ? (
+            <>
+              <button type="button" disabled={makeCode.isPending} onClick={() => makeCode.mutate()}>
+                <Code aria-hidden="true" />
+                {makeCode.isPending ? 'Making your code…' : 'Get my code'}
+              </button>
+              <ErrorNotice error={makeCode.error} />
+            </>
+          ) : (
+            <p className="muted small">An owner or admin needs to get the code first.</p>
+          )}
+        </li>
+        <li className={result?.status === 'installed' ? 'done' : ''}>
+          <div className="builder-step-head">
+            <h3>Paste it into your website</h3>
+            <p>
+              Just before <code>&lt;/body&gt;</code>, or once in your site's template so it's on
+              every page. Shopify: Online Store → Themes → Edit code → <code>theme.liquid</code>.
+              WordPress: a "header and footer scripts" plugin. Wix and Squarespace: Settings →
+              Custom code. Then check it here:
+            </p>
           </div>
           <form
             className="builder-inline-form"
@@ -425,8 +466,8 @@ function ScriptTag(props: {
               </span>
             </div>
           ) : null}
-        </>
-      ) : null}
+        </li>
+      </ol>
     </section>
   );
 }

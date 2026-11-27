@@ -5,6 +5,7 @@ import {
   Contact,
   CreditCard,
   Inbox,
+  LifeBuoy,
   LogOut,
   Menu,
   MessagesSquare,
@@ -159,6 +160,10 @@ export function Layout() {
         { to: '/audit', label: 'Audit log', icon: ScrollText, show: can('audit:read') },
         { to: '/account', label: 'Account', icon: Settings, show: Boolean(me.account) },
       ],
+    },
+    {
+      // Always there: the short guide for anyone new (pages/help.tsx).
+      items: [{ to: '/help', label: 'Help', icon: LifeBuoy, show: true }],
     },
   ];
 

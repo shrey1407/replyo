@@ -21,6 +21,18 @@ import { useCan } from '../session';
 import type { Bot, Channel, Source } from '../types';
 import { Badge, ConfirmDialog, ErrorNotice, Field, Loading } from '../ui';
 import { CardHead, CopyValue, useBot, useBotId } from './bot';
+
+/**
+ * Tokens and IDs from Telegram and Meta, not a sign-in: browsers and password managers mistook
+ * these boxes for a login form and filled in the person's own email and password. new-password
+ * stops the saved password being offered; the data-* flags quiet 1Password, LastPass, Bitwarden.
+ */
+const NOT_A_LOGIN = {
+  'data-1p-ignore': true,
+  'data-lpignore': 'true',
+  'data-bwignore': 'true',
+  'data-form-type': 'other',
+} as const;
 import { STATUS_LABEL, STATUS_TONE } from './bots';
 import { TestChat, WebPublish } from './bot-web';
 
@@ -53,10 +65,11 @@ export function Publish() {
           </div>
         ) : null}
         <div className="builder-publish-main">
+          {/* The link and the website need no outside account, so they come first. */}
+          <WebPublish bot={b} canManage={can('channels:manage')} />
+
           <TelegramCard bot={b} channel={telegram} canConnect={can('channels:manage')} />
           <WhatsAppCard bot={b} channel={whatsapp} canConnect={can('channels:manage')} />
-
-          <WebPublish bot={b} canManage={can('channels:manage')} />
 
           <section className="card">
             <CardHead
@@ -338,7 +351,8 @@ function TelegramCard(props: { bot: Bot; channel: Channel | undefined; canConnec
             >
               <input
                 type="password"
-                autoComplete="off"
+                autoComplete="new-password"
+                {...NOT_A_LOGIN}
                 spellCheck={false}
                 required
                 value={token}
@@ -389,6 +403,7 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
     appSecret: '',
   });
   const [disconnecting, setDisconnecting] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
   const connect = useMutation({
     mutationFn: () => post<WhatsAppConnected>(`/api/bots/${props.bot.id}/channels/whatsapp`, form),
     onSuccess: () => {
@@ -477,6 +492,17 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
             </button>
           ) : null}
         </div>
+      ) : props.canConnect && !settingUp ? (
+        <div className="builder-collapsed">
+          <p className="muted small">
+            Needs a verified Meta business and a WhatsApp Cloud API app of your own. Most people
+            start with the link, the website and Telegram.
+          </p>
+          <button type="button" className="secondary" onClick={() => setSettingUp(true)}>
+            <Plug aria-hidden="true" />
+            Set up WhatsApp
+          </button>
+        </div>
       ) : props.canConnect ? (
         <form
           className="builder-connect"
@@ -494,6 +520,8 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
               <input
                 type="text"
                 inputMode="numeric"
+                autoComplete="off"
+                {...NOT_A_LOGIN}
                 required
                 value={form.phoneNumberId}
                 onChange={(e) => setForm({ ...form, phoneNumberId: e.target.value })}
@@ -503,6 +531,8 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
               <input
                 type="text"
                 inputMode="numeric"
+                autoComplete="off"
+                {...NOT_A_LOGIN}
                 required
                 value={form.wabaId}
                 onChange={(e) => setForm({ ...form, wabaId: e.target.value })}
@@ -514,7 +544,8 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
             >
               <input
                 type="password"
-                autoComplete="off"
+                autoComplete="new-password"
+                {...NOT_A_LOGIN}
                 required
                 value={form.accessToken}
                 onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
@@ -523,7 +554,8 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
             <Field label="App secret" hint="Proves each webhook came from your Meta app.">
               <input
                 type="password"
-                autoComplete="off"
+                autoComplete="new-password"
+                {...NOT_A_LOGIN}
                 required
                 value={form.appSecret}
                 onChange={(e) => setForm({ ...form, appSecret: e.target.value })}
@@ -531,10 +563,24 @@ function WhatsAppCard(props: { bot: Bot; channel: Channel | undefined; canConnec
             </Field>
           </div>
           <ErrorNotice error={connect.error} />
-          <button type="submit" disabled={connect.isPending}>
-            <Plug aria-hidden="true" />
-            {connect.isPending ? 'Checking with Meta…' : 'Connect WhatsApp'}
-          </button>
+          <div className="row">
+            <button type="submit" disabled={connect.isPending}>
+              <Plug aria-hidden="true" />
+              {connect.isPending ? 'Checking with Meta…' : 'Connect WhatsApp'}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={connect.isPending}
+              onClick={() => {
+                setSettingUp(false);
+                setForm({ phoneNumberId: '', wabaId: '', accessToken: '', appSecret: '' });
+                connect.reset();
+              }}
+            >
+              Cancel
+            </button>
+          </div>
         </form>
       ) : (
         <p className="muted">Not connected. Only owners can connect channels.</p>

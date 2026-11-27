@@ -1,6 +1,7 @@
 import '../styles/builder.css';
 import { useQuery } from '@tanstack/react-query';
 import {
+  ArrowRight,
   Check,
   Contact,
   Copy,
@@ -8,18 +9,19 @@ import {
   Headset,
   MessageCircleQuestionMark,
   Rocket,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useParams } from 'react-router';
+import { Link, NavLink, Outlet, useParams } from 'react-router';
 import { get } from '../api';
 import { templateLabel, when } from '../format';
 import { useCan } from '../session';
 import type { Bot, Template } from '../types';
 import { Badge, BotAvatar, ErrorNotice, Loading } from '../ui';
-import { STATUS_LABEL, STATUS_TONE } from './bots';
+import { STATUS_LABEL, STATUS_TONE, useBots } from './bots';
 
 export function useBotId(): string {
   const { botId } = useParams();
@@ -94,6 +96,7 @@ export function BotLayout() {
           </p>
         </div>
       </header>
+      {can('bots:write') ? <NextStep bot={b} /> : null}
       <nav className="tabs builder-tabs" aria-label="Bot">
         {TABS.filter((tab) => tab.show(can)).map((tab) => (
           <NavLink key={tab.label} to={tabUrl(botId, tab.path)} end={tab.path === ''}>
@@ -104,6 +107,66 @@ export function BotLayout() {
       </nav>
       <Outlet />
     </div>
+  );
+}
+
+/**
+ * What to do next with this bot, until it's answering people somewhere: give it content, try it
+ * and go live, then share it. One step at a time, with a button straight to where it's done.
+ */
+function NextStep(props: { bot: Bot }) {
+  const bots = useBots();
+  const summary = bots.data?.bots.find((b) => b.id === props.bot.id);
+  if (!summary) return null;
+  const id = props.bot.id;
+  const step =
+    summary.sources.ready === 0
+      ? {
+          n: 1,
+          icon: FileText,
+          title: 'Give it something to answer from',
+          text: 'A few paragraphs, a PDF or a web page. The bot only answers from what you give it.',
+          to: tabUrl(id, ''),
+          action: 'Add content',
+        }
+      : props.bot.status !== 'live'
+        ? {
+            n: 2,
+            icon: Rocket,
+            title: 'Try it, then put it live',
+            text: 'Ask it a few questions in the test chat. Until it is live, customers get no answers.',
+            to: tabUrl(id, 'publish'),
+            action: 'Try it and go live',
+          }
+        : summary.channels.length === 0
+          ? {
+              n: 3,
+              icon: Share2,
+              title: 'Let people reach it',
+              text: 'Share its link, add it to your website in three steps, or connect Telegram.',
+              to: tabUrl(id, 'publish'),
+              action: 'Share it',
+            }
+          : null;
+  if (!step) return null;
+  return (
+    <aside className="builder-next" aria-label="Next step for this bot">
+      <span className="builder-next-icon" aria-hidden="true">
+        <step.icon />
+      </span>
+      <div className="builder-next-body">
+        <span className="builder-next-count">Step {step.n} of 3</span>
+        <strong>{step.title}</strong>
+        <span className="muted small">{step.text}</span>
+      </div>
+      <Link className="button small" to={step.to}>
+        {step.action}
+        <ArrowRight aria-hidden="true" />
+      </Link>
+      <Link className="builder-next-help small" to="/help#first-bot">
+        How it works
+      </Link>
+    </aside>
   );
 }
 

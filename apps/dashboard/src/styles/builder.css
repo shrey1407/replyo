@@ -1059,3 +1059,151 @@ ol.builder-steps .builder-code-row {
     margin-left: 0;
   }
 }
+
+/* Putting the chat on a website: three numbered steps, each ticked off once it's done. */
+.builder-steps {
+  list-style: none;
+  counter-reset: builder-step;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 18px;
+}
+.builder-steps > li {
+  counter-increment: builder-step;
+  position: relative;
+  padding-left: 44px;
+  display: grid;
+  gap: 10px;
+}
+.builder-steps > li::before {
+  content: counter(builder-step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 650;
+  font-size: 13px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-line);
+}
+.builder-steps > li.done::before {
+  content: '✓';
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: var(--ok-line);
+}
+.builder-steps > li + li::after {
+  content: '';
+  position: absolute;
+  left: 13.5px;
+  top: -18px;
+  height: 18px;
+  border-left: 1px dashed var(--line-strong);
+}
+.builder-step-head h3 {
+  margin: 3px 0 2px;
+  font-size: 0.98rem;
+}
+.builder-step-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Developer tools, folded away. */
+.builder-dev {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
+  background: var(--panel-2);
+}
+.builder-dev > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-weight: 560;
+  list-style: none;
+}
+.builder-dev > summary::-webkit-details-marker {
+  display: none;
+}
+.builder-dev > summary::after {
+  content: 'Show';
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--accent-text);
+}
+.builder-dev[open] > summary::after {
+  content: 'Hide';
+}
+.builder-dev > summary svg {
+  width: 16px;
+  height: 16px;
+}
+.builder-dev-body {
+  margin-top: 14px;
+}
+
+/* A channel that needs outside setup, folded until someone starts it. */
+.builder-collapsed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+.builder-collapsed p {
+  margin: 0;
+  max-width: 52ch;
+}
+
+/* The bot's next step, until it's answering people somewhere. */
+.builder-next {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 4px 0 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--panel));
+}
+.builder-next-icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-line);
+}
+.builder-next-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.builder-next-body {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 14rem;
+}
+.builder-next-count {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.builder-next-help {
+  color: var(--muted);
+}

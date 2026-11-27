@@ -193,6 +193,11 @@ pnpm replyo gaps:answer demo-store <gap-id> --answer "Yes, we ship to Nepal in 7
 
 ## Use the dashboard
 
+New here? Open **Help** in the dashboard's sidebar: a five-minute guide to your first bot, where
+customers can chat, how answers are made, every page, and fixes for the usual surprises. Each bot
+also shows its next step at the top (add content → try it and go live → share it) until it is
+answering people somewhere.
+
 The dashboard is where owners do everything without code (Phase 4): create a bot from a type,
 add its content and watch it being read, make it yours, connect Telegram or WhatsApp, read
 conversations, answer the gap list, see costs, manage the team, and export or delete a

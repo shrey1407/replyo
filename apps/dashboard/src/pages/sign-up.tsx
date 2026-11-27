@@ -473,6 +473,10 @@ export function OnboardingChecklist() {
           );
         })}
       </ol>
+      <p className="auth-onboarding-help small">
+        New here? <Link to="/help">Read the short guide</Link>: your first bot from start to finish,
+        in about five minutes.
+      </p>
     </section>
   );
 }
