@@ -392,6 +392,19 @@ The chat opens in a frame from Replyo, and browsers only show it on the allowed 
 `window.Replyo.identify(token)` with a token your server signed (see "Logged-in users" in
 [packages/react/README.md](packages/react/README.md)). `data-position="bottom-left"` moves it.
 
+**Try it without a website of your own.** `examples/plain-site` is a bare page that adds the tag
+itself from `?key=` in its address:
+
+1. In the dashboard, open your bot → Publish → Your website: add `http://localhost:4000` to the
+   allowed websites and copy the publishable key (`pk_…`).
+2. Serve the page:
+
+   ```bash
+   python3 -m http.server 4000 --bind 127.0.0.1 --directory examples/plain-site
+   ```
+
+3. Open `http://localhost:4000/?key=pk_…` (your key) and click the bubble, bottom-right.
+
 ## Every bot's shareable link
 
 Every live bot has its own chat page, so no website is needed:
