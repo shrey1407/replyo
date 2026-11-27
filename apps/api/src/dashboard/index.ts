@@ -2,6 +2,12 @@ import type { Server as HttpServer } from 'node:http';
 import { createAuthService, type AuthService } from '@replyo/auth';
 import { loadDashboardConfig, loadOrExit, type DashboardConfig } from '@replyo/config';
 import {
+  createOpenAiProvider,
+  MockLlmProvider,
+  withCircuitBreaker,
+  type LlmProvider,
+} from '@replyo/llm';
+import {
   createRazorpayClient,
   createSafeFetcher,
   createSmtpMailer,
@@ -43,6 +49,7 @@ import { teamRoutes } from './routes/team.js';
 import { twoStepRoutes } from './routes/two-step.js';
 import { createTurnstileVerifier } from '../chat/turnstile.js';
 import { inboxRoutes } from './routes/inbox.js';
+import { assistantRoutes } from './routes/assistant.js';
 import { webRoutes } from './routes/web.js';
 
 /**
@@ -69,6 +76,8 @@ export interface DashboardDependencies {
   verifyBotCheck?: (token: string) => Promise<boolean>;
   /** Razorpay (D-110): defaults to the configured keys, or none. Tests pass the fake's. */
   razorpay?: RazorpayClient | null;
+  /** The in-app assistant's AI (D-117): defaults to the configured one. Tests pass a mock. */
+  llm?: LlmProvider;
 }
 
 export interface Dashboard {
@@ -298,6 +307,13 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
         )(),
     }),
     billing,
+    llm:
+      deps.llm ??
+      (config.LLM_PROVIDER === 'openai'
+        ? withCircuitBreaker(
+            createOpenAiProvider({ apiKey: config.LLM_API_KEY!, baseUrl: config.LLM_BASE_URL }),
+          )
+        : new MockLlmProvider()),
     logger,
   };
 
@@ -314,6 +330,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...privacyRoutes(ctx, privacyQueue),
     ...webRoutes(ctx),
     ...inboxRoutes(ctx),
+    ...assistantRoutes(ctx),
   ];
 
   const parsers: Record<NonNullable<RouteSpec['body']>, RequestHandler> = {

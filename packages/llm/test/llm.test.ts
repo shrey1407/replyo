@@ -419,10 +419,18 @@ describe('tool calling (Phase 5)', () => {
         ],
       });
     const result = await provider().complete(request({ tools: [hoursTool] }));
+    // The answer is a tool too (D-118): the model must pick one, and there is no reply format.
     expect(received[0]!.body).toMatchObject({
-      tools: [{ type: 'function', function: hoursTool }],
-      tool_choice: 'auto',
+      tools: [
+        { type: 'function', function: hoursTool },
+        {
+          type: 'function',
+          function: { name: 'final_answer', parameters: request().output.schema, strict: true },
+        },
+      ],
+      tool_choice: 'required',
     });
+    expect(received[0]!.body).not.toHaveProperty('response_format');
     expect(result.json).toBeUndefined();
     expect(result.toolCalls).toEqual([
       { id: 'call_1', name: 'get_store_hours', arguments: '{"date":"2026-11-29"}' },
@@ -446,6 +454,9 @@ describe('tool calling (Phase 5)', () => {
         ],
       }),
     );
+    // Tools are listed but can't be called: the reply format is back, and no answer tool.
+    expect(received[0]!.body).toHaveProperty('response_format.type', 'json_schema');
+    expect((received[0]!.body as { tools: unknown[] }).tools).toHaveLength(1);
     expect(received[0]!.body).toMatchObject({
       tool_choice: 'none',
       messages: [
@@ -465,6 +476,37 @@ describe('tool calling (Phase 5)', () => {
         { role: 'tool', tool_call_id: 'call_1', content: '{"open_now":false}' },
       ],
     });
+  });
+
+  it('OpenAI: takes the answer from the answer tool, and real tools before an early answer', async () => {
+    const toolCall = (name: string, args: string) => ({
+      id: `call_${name}`,
+      type: 'function',
+      function: { name, arguments: args },
+    });
+    const replyWith =
+      (calls: unknown[]) => (_req: IncomingMessage, _body: unknown, res: ServerResponse) =>
+        json(res, 200, {
+          ...completion(''),
+          choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: calls } }],
+        });
+
+    handler = replyWith([toolCall('final_answer', '{"reply":"We open at 9."}')]);
+    const answered = await provider().complete(request({ tools: [hoursTool] }));
+    expect(answered.json).toEqual({ reply: 'We open at 9.' });
+    expect(answered.toolCalls).toBeUndefined();
+
+    handler = replyWith([
+      toolCall('final_answer', '{"reply":"Probably 9."}'),
+      toolCall('get_store_hours', '{}'),
+    ]);
+    const looked = await provider().complete(request({ tools: [hoursTool] }));
+    expect(looked.json).toBeUndefined();
+    expect(looked.toolCalls?.map((c) => c.name)).toEqual(['get_store_hours']);
+
+    handler = replyWith([toolCall('final_answer', '{"reply":')]);
+    const broken = await failureOf(provider().complete(request({ tools: [hoursTool] })));
+    expect(broken?.kind).toBe('invalid_output');
   });
 
   it('OpenAI: sends no tools when there are none', async () => {
@@ -527,5 +569,78 @@ describe('tool calling (Phase 5)', () => {
     });
     // Without tools on offer, a scripted call is just an odd answer.
     expect((await mock.complete(request())).toolCalls).toBeUndefined();
+  });
+});
+
+describe('the in-app assistant stand-in (D-117)', () => {
+  const tool = (name: string) => ({
+    name,
+    description: name,
+    parameters: { type: 'object', properties: {} },
+  });
+  const assistant = (text: string, overrides: Partial<LlmRequest> = {}) =>
+    defaultMockReply(
+      request({
+        output: {
+          name: 'assistant',
+          schema: { type: 'object', properties: {}, additionalProperties: false },
+        },
+        tools: [tool('create_bot'), tool('open_page')],
+        messages: [{ role: 'user', content: text }],
+        ...overrides,
+      }),
+    );
+
+  it('makes the bot asked for, opens pages, and says when it is done', () => {
+    expect(assistant('Make a Q&A bot called Tea Corner')).toEqual({
+      toolCalls: [{ name: 'create_bot', arguments: { name: 'Tea Corner', type: 'qa' } }],
+    });
+    expect(assistant('create a customer care bot for me')).toEqual({
+      toolCalls: [{ name: 'create_bot', arguments: { name: 'My bot', type: 'support' } }],
+    });
+    expect(assistant('open insights please')).toEqual({
+      toolCalls: [{ name: 'open_page', arguments: { page: 'insights' } }],
+    });
+    expect(
+      assistant('', {
+        messages: [
+          { role: 'user', content: 'make a bot' },
+          {
+            role: 'assistant',
+            content: '',
+            toolCalls: [{ id: 'c1', name: 'create_bot', arguments: '{}' }],
+          },
+          { role: 'tool', toolCallId: 'c1', content: '{"ok":true}' },
+        ],
+      }),
+    ).toEqual({ reply: '(mock AI) Done. Anything else?' });
+  });
+
+  it('puts the bot on the page live, and hears a no', () => {
+    const botId = '0b9a4c56-8a3e-4a55-9b1e-1f0c2a3d4e5f';
+    const other = '1c8b5d67-9b4f-4b66-8c2f-2a1d3b4e5f60';
+    const system = `They are on the page: /bots/${botId}/publish\n- Other (bot_id ${other}; qa; draft)`;
+    expect(assistant('put it live', { system, tools: [tool('set_bot_status')] })).toEqual({
+      toolCalls: [{ name: 'set_bot_status', arguments: { bot_id: botId, status: 'live' } }],
+    });
+    expect(
+      assistant('', {
+        messages: [
+          { role: 'user', content: 'put it live' },
+          {
+            role: 'assistant',
+            content: '',
+            toolCalls: [{ id: 'c1', name: 'set_bot_status', arguments: '{}' }],
+          },
+          { role: 'tool', toolCallId: 'c1', content: '{"ok":false,"declined":true}' },
+        ],
+      }),
+    ).toEqual({ reply: '(mock AI) Okay, I left it as it is.' });
+  });
+
+  it('only asks for actions it was offered, and none when told not to', () => {
+    expect(assistant('make a bot', { tools: [tool('open_page')] })).toHaveProperty('reply');
+    expect(assistant('make a bot', { toolChoice: 'none' })).toHaveProperty('reply');
+    expect(assistant('what is a gap list?')).toHaveProperty('reply');
   });
 });

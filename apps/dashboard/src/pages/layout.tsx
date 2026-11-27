@@ -16,9 +16,10 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { onSignedOut, post } from '../api';
+import { Assistant, AssistantLauncher } from '../assistant';
 import { initials } from '../format';
 import { connectLive } from '../live';
 import { useInboxCounts } from './inbox';
@@ -51,6 +52,17 @@ export function Layout() {
   const location = useLocation();
   const [live, setLive] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The in-app assistant (D-117): it keeps its conversation while closed.
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const openAssistant = useCallback(() => {
+    setMenuOpen(false);
+    setAssistantOpen(true);
+  }, []);
+  const closeAssistant = useCallback(() => setAssistantOpen(false), []);
+  const toggleAssistant = useCallback(() => {
+    setMenuOpen(false);
+    setAssistantOpen((open) => !open);
+  }, []);
   const accountId = me?.account?.id;
   const counts = useInboxCounts(Boolean(accountId) && can('inbox:work'));
 
@@ -125,6 +137,8 @@ export function Layout() {
     return <Navigate to="/choose-account" replace />;
   }
 
+  const showAssistant = Boolean(me.account) && can('bots:read');
+
   const groups: { label?: string; items: NavItem[] }[] = [
     {
       items: [
@@ -168,7 +182,9 @@ export function Layout() {
   ];
 
   return (
-    <div className={`app${menuOpen ? ' menu-open' : ''}`}>
+    <div
+      className={`app${menuOpen ? ' menu-open' : ''}${showAssistant && assistantOpen ? ' assistant-open' : ''}`}
+    >
       <a href="#main" className="skip-link">
         Skip to content
       </a>
@@ -185,6 +201,9 @@ export function Layout() {
         </button>
         <span className="brand">Replyo</span>
         <span className="spacer" />
+        {showAssistant ? (
+          <AssistantLauncher compact open={assistantOpen} onToggle={toggleAssistant} />
+        ) : null}
         {me.account ? (
           <span
             className={`live${live ? ' on' : ''}`}
@@ -223,6 +242,9 @@ export function Layout() {
               </span>
             )}
           </div>
+        ) : null}
+        {showAssistant ? (
+          <AssistantLauncher open={assistantOpen} onToggle={toggleAssistant} />
         ) : null}
         <nav className="nav" aria-label="Main">
           {groups.map((group, index) => {
@@ -292,6 +314,14 @@ export function Layout() {
           <Outlet />
         </main>
       </div>
+      {showAssistant && me.account ? (
+        <Assistant
+          key={me.account.id}
+          open={assistantOpen}
+          onOpen={openAssistant}
+          onClose={closeAssistant}
+        />
+      ) : null}
     </div>
   );
 }

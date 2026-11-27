@@ -38,6 +38,9 @@ const production = {
   IDENTITY_HASH_PEPPER: 'a-real-pepper-0123456789-0123456789-xyz',
   PRIVACY_POLICY_URL: 'https://app.replyo.example/privacy',
   ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 9).toString('base64')}`,
+  // The in-app assistant (D-117): production refuses the mock AI, as the worker does.
+  LLM_PROVIDER: 'openai',
+  LLM_API_KEY: ['sk', 'prod', 'k'.repeat(24)].join('-'),
 };
 
 const problems = (load: () => unknown) => {
@@ -65,6 +68,14 @@ describe('dashboard settings', () => {
     ).toBe(true);
     expect(problems(() => loadDashboardConfig({ ...local, CONFIRM_SIGN_UP_EMAIL: 'yes' }))).toMatch(
       /CONFIRM_SIGN_UP_EMAIL must be true or false/,
+    );
+  });
+
+  it('gives the in-app assistant the same AI: the mock locally, a real one in production (D-117)', () => {
+    expect(loadDashboardConfig(local).LLM_PROVIDER).toBe('mock');
+    const { LLM_PROVIDER: _provider, LLM_API_KEY: _key, ...keyless } = production;
+    expect(problems(() => loadDashboardConfig(keyless))).toMatch(
+      /LLM_PROVIDER mock is for development and tests/,
     );
   });
 

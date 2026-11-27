@@ -16,6 +16,19 @@
   border-color: var(--accent-line);
   color: var(--accent-text);
 }
+.help-ask {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.help-ask h2 {
+  margin: 4px 0 4px;
+  font-size: 1.05rem;
+}
+.help-ask p {
+  margin: 0;
+  color: var(--muted);
+}
 .help-steps {
   list-style: none;
   margin: 8px 0 18px;

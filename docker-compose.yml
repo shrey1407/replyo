@@ -25,7 +25,7 @@ x-telegram-env: &telegram-env
   META_GRAPH_BASE_URL: ${META_GRAPH_BASE_URL:-http://mock-channels:4010/graph}
 
 # The AI: a free mock unless .env says otherwise (README: "Real AI replies"). The worker answers
-# with it; migrate uses it for `pnpm replyo ask`.
+# with it; migrate uses it for `pnpm replyo ask`; the api's in-app assistant uses it (D-117).
 x-llm-env: &llm-env
   LLM_PROVIDER: ${LLM_PROVIDER:-mock}
   LLM_API_KEY: ${LLM_API_KEY:-}
@@ -169,7 +169,7 @@ services:
       DATABASE_URL: postgres://replyo_app:${REPLYO_APP_DB_PASSWORD:-app_role_dev_only}@postgres:5432/replyo
       REDIS_URL: redis://redis:6379
       SENTRY_DSN: ${SENTRY_DSN:-}
-      <<: [*secrets-env, *telegram-env, *billing-env]
+      <<: [*secrets-env, *telegram-env, *llm-env, *billing-env]
       # The web chat (Phase 3): the notice links the privacy page; visitors' IPs are counted as
       # keyed hashes. Turnstile uses Cloudflare's public test keys unless .env sets real ones.
       PRIVACY_POLICY_URL: ${PRIVACY_POLICY_URL:-http://localhost:5173/privacy}

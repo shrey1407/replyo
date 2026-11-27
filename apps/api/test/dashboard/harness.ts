@@ -16,6 +16,7 @@ import {
   type SafeFetcher,
 } from '@replyo/core';
 import { createDb, createPool, schema, withTenant } from '@replyo/db';
+import type { LlmProvider } from '@replyo/llm';
 import { createLogger } from '@replyo/observability';
 import { createQueues } from '@replyo/queue';
 import { Redis } from 'ioredis';
@@ -142,6 +143,8 @@ export async function startDashboard(
      * the product's default is off, D-116, tested with false).
      */
     confirmEmail?: boolean;
+    /** The in-app assistant's AI (D-117): the plain mock unless a test scripts one. */
+    llm?: LlmProvider;
   } = {},
 ) {
   const telegram: FakeTelegramServer = await startFakeTelegram();
@@ -196,6 +199,7 @@ export async function startDashboard(
     mailer,
     socketRecheckMs: options.socketRecheckMs ?? 60_000,
     ...(options.fetcher ? { fetcher: options.fetcher } : {}),
+    ...(options.llm ? { llm: options.llm } : {}),
     // Sign-up's bot check: "pass" passes (Cloudflare's test keys would pass everything).
     verifyBotCheck: options.verifyBotCheck ?? ((token) => Promise.resolve(token === 'pass')),
   });

@@ -68,6 +68,9 @@ importers:
       '@replyo/live':
         specifier: workspace:*
         version: link:../../packages/live
+      '@replyo/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@replyo/observability':
         specifier: workspace:*
         version: link:../../packages/observability

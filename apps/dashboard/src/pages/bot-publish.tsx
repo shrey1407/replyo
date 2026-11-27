@@ -128,7 +128,7 @@ function GoLive(props: { bot: Bot; canChange: boolean }) {
   const Icon = STATUS_ICONS[status];
   const tone = STATUS_TONE[status];
   return (
-    <section className="card">
+    <section className="card" data-testid="go-live">
       <div className="builder-status">
         <span className={`builder-status-icon ${tone}`} aria-hidden="true">
           <Icon />

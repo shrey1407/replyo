@@ -118,7 +118,7 @@ For real answers, in your customer's language:
    bash scripts/set-llm-key.sh
    ```
 
-3. Restart the worker:
+3. Restart the worker and the api (the api's in-app assistant uses the same AI):
 
    ```bash
    docker compose up -d --wait
@@ -197,6 +197,13 @@ New here? Open **Help** in the dashboard's sidebar: a five-minute guide to your 
 customers can chat, how answers are made, every page, and fixes for the usual surprises. Each bot
 also shows its next step at the top (add content → try it and go live → share it) until it is
 answering people somewhere.
+
+Or just ask. **Ask Replyo** at the top of the sidebar (⌘K / Ctrl K) opens an assistant: type
+"make a Q&A bot called Bakery Help", "add our opening hours: 9 to 6, closed Sunday", "put it on
+myshop.com" or "how do hand-overs work?". It does each step with the same API the buttons use,
+in your own session, and moves to the page where it happened, so you see it done. Putting a bot
+live or pausing it waits for your yes, and it refuses tokens and keys (those go into their own
+forms). It uses the same AI as the bots — the mock until a key is set (D-117).
 
 The dashboard is where owners do everything without code (Phase 4): create a bot from a type,
 add its content and watch it being read, make it yours, connect Telegram or WhatsApp, read

@@ -117,6 +117,8 @@
 | [D-114](#d-114--the-dashboards-look-a-small-design-system-in-plain-css) | The dashboard's look: a small design system in plain CSS | Review |
 | [D-115](#d-115--a-structured-review-each-finding-proven-each-fix-tested) | A structured review: each finding proven, each fix tested | Review |
 | [D-116](#d-116--sign-up-without-a-confirmation-email-behind-a-switch) | Sign-up without a confirmation email, behind a switch | Review |
+| [D-117](#d-117--an-in-app-assistant-that-plans-with-the-ai-and-acts-in-the-browser) | An in-app assistant that plans with the AI and acts in the browser | Extra |
+| [D-118](#d-118--with-tools-on-offer-the-answer-is-a-tool-too) | With tools on offer, the answer is a tool too | Extra |
 
 ---
 
@@ -2421,4 +2423,69 @@ D-030.*
   per-address limits and the bot check still apply. Turn it on before real users arrive.
 - **Say it like this:** "Email confirmation is a feature flag — off for a frictionless demo, on
   for production — and both paths are covered by tests."
+
+### D-117 · An in-app assistant that plans with the AI and acts in the browser
+**Extra · Accepted** · *28 Nov 2026*
+
+- **Problem:** New people found the dashboard hard: the steps to a working bot (make it, add
+  content, try it, go live, share it) are spread over several pages. The owner wanted to type
+  "create a Q&A bot for me" and have it done, for every feature.
+- **Options:** (a) a guide only (the Help page, already there); (b) an AI that drives the screen
+  — reads the page and clicks buttons: slow, and it breaks whenever the layout changes; (c) an AI
+  with tools (function calling), each tool one of the dashboard's API calls, run by the server;
+  (d) the same tools, but the server only *proposes* the calls and the browser runs them.
+- **Decision:** (d). `POST /api/assistant/turn` (any member; 60 turns per 10 minutes) sends the
+  conversation to the AI with only the tools the person's role allows — an agent gets "look up
+  a bot" and "open a page", an owner also gets make a bot, add text / Q&A / a web page, live or
+  pause, allow a website and get the website code. The route never runs a tool: it checks each
+  proposed call against its schema and returns it. The browser (`assistant.tsx`) runs each one
+  through the ordinary API in the person's own session, moves to the page where it happened and
+  outlines it, and sends the results back for the next round: at most six rounds per message,
+  then words. Putting a bot live or pausing it waits for "Yes" in the panel. Tokens and keys
+  never reach the AI: the browser won't send a message with one, and the route cuts any that
+  slip through (and card and Aadhaar numbers, as the bots do); Telegram's token goes into its
+  form, which the assistant opens. Its knowledge is `assistant-guide.ts`, a short version of the
+  Help page.
+- **Why:** every permission check, plan limit, audit entry and live update is exactly what a
+  click meets, because it *is* a click's API call — there is no second, privileged path to keep
+  safe, and it can't do anything the person couldn't. The person watches each step happen on the
+  real page, so they learn where things are. Tools are API calls, not screen positions, so a
+  redesign doesn't break it. Without a key, a mock plans "make a bot called …", "put it live" and
+  "open …", so tests and keyless demos work.
+- **Trade-off:** each action is a round trip through the browser (a little slower than running it
+  on the server); the guide must be kept in step with the Help page; the conversation lives in
+  the tab (closing the panel keeps it, a reload starts over). The api now needs the AI settings
+  too, and production refuses the mock there, as the worker does. Each message is two or three AI
+  calls of about 5,000 tokens (the guide and the tools are most of it): measured with Haiku 5.5,
+  about US$0.0014 a message. Logged per turn, not counted in any bot's daily budget (it's the team's own use, not a customer's).
+- **Say it like this:** "The assistant plans with the LLM but acts through the same API as the
+  buttons, in the user's own session — so it can never do more than the user could, and every
+  action is audited like a click."
+
+### D-118 · With tools on offer, the answer is a tool too
+**Extra · Accepted** · *28 Nov 2026. Changes how D-011's structured output meets Phase 5's tools.*
+
+- **Problem:** Every AI call asked for a strict JSON answer (`response_format`), tools or not.
+  With Claude Haiku through OpenRouter, that combination never calls a tool: the model writes
+  its JSON answer first and stops. The in-app assistant answered "Creating your bot now." and
+  made nothing; a shop's bot answered "where is my order #1042?" with an empty reply, three
+  times out of three. OpenAI's models had hidden it, and the tests use the mock.
+- **Options:** (a) drop the JSON format when tools are offered and accept plain text (the bots
+  need their flags: hand over, not sure, sources); (b) two calls, tools first, then the JSON
+  answer (double the cost and the wait); (c) while tools may be called, drop the format and
+  add the answer as one more tool, `final_answer`, whose arguments are the answer's schema, with
+  `tool_choice: required`: the model must pick a real tool or the answer.
+- **Decision:** (c), inside the provider, so the bots and the assistant both get it and nothing
+  that calls the AI changes. An answer given alongside a real tool call is dropped (it's asked
+  for again once the tool has answered). With `toolChoice: none`, or no tools, the strict
+  format is used as before.
+- **Why:** one call per round, the same strict schema (the answer tool is `strict`), and it
+  works the same with OpenAI and with Claude. Checked against Haiku: the tool is called when it
+  helps, and plain questions come back through `final_answer`.
+- **Trade-off:** the answer travels as a tool call, so providers must support `required` tool
+  choice (OpenAI, Anthropic and Gemini do). There is still no eval case with tools: a real
+  model's tool use is checked by hand.
+- **Say it like this:** "Forcing JSON while offering tools made Claude answer instead of acting,
+  so when tools are available the final answer becomes a tool itself — one call, still schema-
+  checked, provider-neutral."
 

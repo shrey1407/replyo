@@ -3,6 +3,7 @@ import type { DashboardConfig } from '@replyo/config';
 import type { BillingDependencies, Mailer, SafeFetcher, Source } from '@replyo/core';
 import type { Keyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
+import type { LlmProvider } from '@replyo/llm';
 import type { Logger } from '@replyo/observability';
 import type { Request, Response } from 'express';
 import type pg from 'pg';
@@ -43,6 +44,8 @@ export interface DashboardContext {
   confirm: ConfirmItsYou;
   /** Plans and billing (D-110): Razorpay's client is null when it isn't set up here. */
   billing: BillingDependencies;
+  /** The in-app assistant's AI (D-117): the same provider and model as the bots' answers. */
+  llm: LlmProvider;
   logger: Logger;
 }
 

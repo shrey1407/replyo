@@ -19,6 +19,15 @@ import type {
  * `temperature` and count hidden reasoning tokens inside `max_completion_tokens`.
  */
 
+/**
+ * The answer, as a tool (D-118). While the model may call tools, a JSON-only reply format makes
+ * some models (Claude through OpenRouter, checked 28 Nov 2026) write "Let me look that up" as
+ * their JSON answer and stop, never calling the tool. So while tools may be called the format
+ * is dropped and the answer becomes one more tool the model must choose: a real tool, or this
+ * one with the answer as its arguments (the same schema the format would have enforced).
+ */
+export const ANSWER_TOOL = 'final_answer';
+
 export interface OpenAiOptions {
   apiKey: string;
   /** Default https://api.openai.com/v1. */
@@ -172,13 +181,22 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
     async complete(request: LlmRequest): Promise<LlmResult> {
       const started = Date.now();
       const tools = request.tools?.length ? request.tools : undefined;
+      const answerAsTool = tools !== undefined && request.toolChoice !== 'none';
       const body = {
         model: request.model,
         messages: [{ role: 'system', content: request.system }, ...request.messages.map(toWire)],
-        response_format: {
-          type: 'json_schema',
-          json_schema: { name: request.output.name, strict: true, schema: request.output.schema },
-        },
+        ...(answerAsTool
+          ? {}
+          : {
+              response_format: {
+                type: 'json_schema',
+                json_schema: {
+                  name: request.output.name,
+                  strict: true,
+                  schema: request.output.schema,
+                },
+              },
+            }),
         max_completion_tokens: request.maxOutputTokens,
         ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
         // Not strict: zod checks every call anyway, and an invalid one goes back to the model
@@ -186,15 +204,31 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
         // arguments and parallel calls.
         ...(tools
           ? {
-              tools: tools.map((tool) => ({
-                type: 'function',
-                function: {
-                  name: tool.name,
-                  description: tool.description,
-                  parameters: tool.parameters,
-                },
-              })),
-              tool_choice: request.toolChoice ?? 'auto',
+              tools: [
+                ...tools.map((tool) => ({
+                  type: 'function',
+                  function: {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters: tool.parameters,
+                  },
+                })),
+                ...(answerAsTool
+                  ? [
+                      {
+                        type: 'function',
+                        function: {
+                          name: ANSWER_TOOL,
+                          description:
+                            'Give your answer. Call this, instead of writing text, once no other tool is needed.',
+                          parameters: request.output.schema,
+                          strict: true,
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+              tool_choice: answerAsTool ? 'required' : 'none',
             }
           : {}),
       };
@@ -223,16 +257,27 @@ export function createOpenAiProvider(options: OpenAiOptions): LlmProvider {
         throw unusable('invalid_output', 'the reply was cut off (max tokens)');
       }
       const calls = choice.message.tool_calls ?? [];
-      if (calls.length > 0) {
+      const isAnswer = (name: string) => answerAsTool && name === ANSWER_TOOL;
+      // Real tools first: an answer given alongside them is premature, and is asked for again.
+      const wanted = calls.filter((call) => !isAnswer(call.function.name));
+      if (wanted.length > 0) {
         return {
           ...result,
           json: undefined,
-          toolCalls: calls.map((call) => ({
+          toolCalls: wanted.map((call) => ({
             id: call.id,
             name: call.function.name,
             arguments: call.function.arguments,
           })),
         };
+      }
+      const answer = calls.find((call) => isAnswer(call.function.name));
+      if (answer) {
+        try {
+          return { ...result, json: JSON.parse(answer.function.arguments) as unknown };
+        } catch {
+          throw unusable('invalid_output', 'the answer was not valid JSON');
+        }
       }
       let json: unknown;
       try {

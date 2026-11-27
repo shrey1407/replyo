@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import { ASSISTANT_SHORTCUT } from '../assistant';
 import { PageHeader } from '../ui';
 
 /**
@@ -250,6 +251,22 @@ export function Help() {
           </a>
         ))}
       </nav>
+
+      <section className="card help-ask" aria-labelledby="ask-title">
+        <span className="help-step-icon" aria-hidden="true">
+          <Sparkles />
+        </span>
+        <div>
+          <h2 id="ask-title">Or just ask</h2>
+          <p>
+            Press <strong>Ask Replyo</strong> at the top of the sidebar ({ASSISTANT_SHORTCUT}) and
+            type what you want: “make a Q&amp;A bot called Bakery Help”, “add our opening hours”,
+            “put it on my website”, or “how do hand-overs work?”. It does each step for you and
+            takes you to where it happened. It asks before putting a bot live, and never needs a
+            password, token or key.
+          </p>
+        </div>
+      </section>
 
       <section className="card" id="first-bot" aria-labelledby="first-bot-title">
         <h2 id="first-bot-title">Your first bot, start to finish</h2>

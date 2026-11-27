@@ -288,6 +288,7 @@ export function defaultMockReply(request: LlmRequest): Record<string, unknown> {
   if (request.output.name === 'handoff_summary') {
     return { summary: `(mock AI) The customer wrote: ${last.replace(/\s+/g, ' ').slice(0, 200)}` };
   }
+  if (request.output.name === 'assistant') return mockAssistant(request, userAt, last);
   const lastLine = last.split('\n').at(-1)?.trim() ?? '';
   const nothing = { not_sure: false, sources: [] };
   if (SKIP_WORDS.test(lastLine))
@@ -307,6 +308,69 @@ export function defaultMockReply(request: LlmRequest): Record<string, unknown> {
     ? `(mock AI) आपका संदेश मिला: "${quoted}". असली जवाब LLM key सेट होने पर आएँगे।`
     : `(mock AI) Got it: "${quoted}". Real answers arrive once an LLM key is set.`;
   return { reply, no_reply: false, needs_human: false, ...nothing };
+}
+
+const PAGE_WORDS: [RegExp, string][] = [
+  [/\binsights?\b/i, 'insights'],
+  [/\bcosts?\b|\bspend/i, 'costs'],
+  [/\binbox\b/i, 'inbox'],
+  [/\bconversations?\b|\bchats\b/i, 'conversations'],
+  [/\bleads?\b/i, 'leads'],
+  [/\bbilling\b|\bplans?\b/i, 'billing'],
+  [/\bteam\b|\binvite/i, 'team'],
+  [/\bhelp\b|\bguide\b/i, 'help'],
+];
+
+/**
+ * The in-app assistant's stand-in (D-117): enough to drive its loop in tests and keyless demos.
+ * "Create a Q&A bot called Bakery Help" asks for create_bot; "put it live" asks for
+ * set_bot_status; "open insights" (and the other pages) asks for open_page; once tools have
+ * answered it says how it went.
+ */
+function mockAssistant(request: LlmRequest, userAt: number, last: string): Record<string, unknown> {
+  const results = request.messages
+    .slice(userAt + 1)
+    .flatMap((m) => (m.role === 'tool' ? [m.content] : []));
+  if (results.length > 0) {
+    const all = results.join(' ');
+    const reply = all.includes('"error"')
+      ? "(mock AI) That didn't work: see above."
+      : all.includes('"declined"')
+        ? '(mock AI) Okay, I left it as it is.'
+        : '(mock AI) Done. Anything else?';
+    return { reply };
+  }
+  const offers = (name: string) =>
+    request.toolChoice !== 'none' && (request.tools ?? []).some((t) => t.name === name);
+  // "Put it live": the bot on the page, else the first one listed.
+  if (/\blive\b/i.test(last) && /\b(?:go|put|make|set)\b/i.test(last) && offers('set_bot_status')) {
+    const onPage = /They are on the page: \/bots\/([0-9a-f-]{36})/.exec(request.system)?.[1];
+    const botId = onPage ?? /\(bot_id ([0-9a-f-]{36});/.exec(request.system)?.[1];
+    if (botId) {
+      return {
+        toolCalls: [{ name: 'set_bot_status', arguments: { bot_id: botId, status: 'live' } }],
+      };
+    }
+  }
+  if (/\b(?:create|make|new|build)\b.*\bbot\b/i.test(last) && offers('create_bot')) {
+    const named = /\b(?:called|named)\s+["“]?([^"”\n]{1,80}?)["”]?\s*$/i.exec(last)?.[1]?.trim();
+    const type = /\b(?:customer care|support)\b/i.test(last)
+      ? 'support'
+      : /\blead/i.test(last)
+        ? 'leads'
+        : 'qa';
+    return {
+      toolCalls: [{ name: 'create_bot', arguments: { name: named || 'My bot', type } }],
+    };
+  }
+  const page = PAGE_WORDS.find(([words]) => words.test(last))?.[1];
+  if (page && /\b(?:open|show|go|take)\b/i.test(last) && offers('open_page')) {
+    return { toolCalls: [{ name: 'open_page', arguments: { page } }] };
+  }
+  return {
+    reply:
+      '(mock AI) I can make a bot, add content, put it live or open a page. Real answers arrive once an LLM key is set.',
+  };
 }
 
 /** FNV-1a: a small, stable 32-bit hash. */

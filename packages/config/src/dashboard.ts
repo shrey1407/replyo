@@ -9,6 +9,7 @@ import {
   DEV_AUTH_SECRET,
   httpSection,
   identitySection,
+  llmSection,
   mailSection,
   metaSection,
   privacySection,
@@ -55,7 +56,9 @@ const dashboardSchema = dashboardRules(
       // Open sign-up's bot check, the same Turnstile keys as the web chat's (Phase 6).
       .extend(webChatSection.pick({ TURNSTILE_SITE_KEY: true, TURNSTILE_SECRET_KEY: true }).shape)
       // Plans and billing, Razorpay test mode only (Phase 6, D-110).
-      .extend(billingSection.shape),
+      .extend(billingSection.shape)
+      // The in-app assistant talks to the same AI as the bots (D-117).
+      .extend(llmSection.shape),
   ),
 );
 
