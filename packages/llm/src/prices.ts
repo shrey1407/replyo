@@ -16,9 +16,13 @@ const PRICES: Record<string, { input: number; cachedInput: number; output: numbe
   'text-embedding-3-large': { input: 0.13, cachedInput: 0.13, output: 0 },
 };
 
-/** "gpt-5-mini-2025-08-07" → "gpt-5-mini": snapshots cost the same as their family. */
+/**
+ * "gpt-5-mini-2025-08-07" → "gpt-5-mini": snapshots cost the same as their family. OpenRouter
+ * names OpenAI's models "openai/gpt-5-mini" and passes OpenAI's prices through, so the prefix is
+ * dropped too.
+ */
 function priceFor(model: string) {
-  const name = model.replace(/^mock\//, '');
+  const name = model.replace(/^(mock|openai)\//, '');
   if (PRICES[name]) return PRICES[name];
   const family = Object.keys(PRICES)
     .filter((key) => name.startsWith(`${key}-`))

@@ -236,6 +236,8 @@ describe('costs', () => {
     // 200 × 0.25 + 1000 × 0.025 + 300 × 2.00 = 50 + 25 + 600
     expect(costMicroUsd('gpt-5-mini', usage)).toBe(675);
     expect(costMicroUsd('gpt-5-mini-2025-08-07', usage)).toBe(675);
+    // OpenRouter's name for the same model, at the same price.
+    expect(costMicroUsd('openai/gpt-5-mini', usage)).toBe(675);
     expect(costMicroUsd('some-unknown-model', usage)).toBeUndefined();
   });
 

@@ -108,7 +108,9 @@ To go back to the fake Telegram, remove both lines from `.env` and run step 3 ag
 Out of the box the AI is a free mock: replies start with "(mock AI)" and repeat the question.
 For real answers, in your customer's language:
 
-1. Create an API key at platform.openai.com, and set a monthly spend limit there first.
+1. Create an API key at platform.openai.com (set a monthly spend limit there first), or at
+   openrouter.ai (give the key a credit limit). OpenRouter speaks the same API: an `sk-or-…` key
+   also points Replyo at OpenRouter, with OpenAI's models under its names (`openai/gpt-5-mini`).
 2. Save it to `.env`. The key is typed hidden, so it never shows on screen or in shell history:
 
    ```bash
