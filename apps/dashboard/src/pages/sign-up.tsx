@@ -1,5 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Circle, CircleCheck, MailCheck, MailX, type LucideIcon } from 'lucide-react';
+import {
+  ArrowLeft,
+  Circle,
+  CircleCheck,
+  Inbox,
+  MailCheck,
+  MailX,
+  type LucideIcon,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { ApiError, get, post } from '../api';
@@ -210,6 +218,34 @@ export function SignUp() {
   );
 }
 
+/**
+ * On a laptop, every email Replyo sends lands in a local test mailbox (Mailpit), never in a real
+ * inbox. When the server says where that mailbox is, the "check your email" pages point to it —
+ * otherwise people wait for an email that will never arrive.
+ */
+export function LocalMailbox() {
+  const mailbox = useQuery({
+    queryKey: ['mailbox'],
+    queryFn: () => get<{ url: string | null }>('/api/session/mailbox'),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const url = mailbox.data?.url;
+  if (!url) return null;
+  return (
+    <div className="notice auth-mailbox" role="note">
+      <p>
+        <strong>Running Replyo on your own computer?</strong> Its emails don’t reach real inboxes: a
+        local test mailbox catches them all.
+      </p>
+      <a className="button auth-submit" href={url} target="_blank" rel="noopener noreferrer">
+        <Inbox aria-hidden="true" />
+        Open the local mailbox
+      </a>
+    </div>
+  );
+}
+
 function CheckYourEmail(props: { email: string }) {
   const resend = useMutation({
     mutationFn: () => post('/api/session/resend-verification', { email: props.email }),
@@ -220,14 +256,16 @@ function CheckYourEmail(props: { email: string }) {
       icon={MailCheck}
       lede={
         <>
-          If <strong>{props.email}</strong> can be used, a link to confirm it is on its way. It
-          works for 24 hours.
+          We’ve sent an email to <strong>{props.email}</strong>. Open the link in it to confirm your
+          address: it works for 24 hours.
         </>
       }
       footer={<BackToSignIn />}
     >
+      <LocalMailbox />
       <p className="auth-note">
-        Already have an account with this address? The email says so, with a link to sign in.
+        Already have an account with this address? Then the email says so, with a link to sign in
+        instead.
       </p>
       <ErrorNotice error={resend.error} />
       <button
@@ -292,6 +330,7 @@ export function VerifyEmail() {
               ? 'If the address needs it, a new link is on its way'
               : 'Send a new link'}
           </button>
+          {resend.isSuccess ? <LocalMailbox /> : null}
         </form>
       </AuthCard>
     );

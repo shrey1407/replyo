@@ -26,6 +26,12 @@ async function linkTokenFor(email: string, subject: RegExp) {
 }
 
 describe('open sign-up', () => {
+  it('says where emails go only when a local mailbox is set (not here)', async () => {
+    const res = await new Client(h.baseUrl).get('/api/session/mailbox');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ url: null });
+  });
+
   it('confirm the email, sign in, start an account, and land in it as its owner', async () => {
     const browser = new Client(h.baseUrl);
     const email = newEmail();

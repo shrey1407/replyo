@@ -17,7 +17,7 @@ import { initials } from '../format';
 import { useMe, useResetSession } from '../session';
 import type { Me, Role } from '../types';
 import { Badge, ErrorNotice, Field, Loading } from '../ui';
-import { AuthCard, BackToSignIn, BotCheck, StartAccount } from './sign-up';
+import { AuthCard, BackToSignIn, BotCheck, LocalMailbox, StartAccount } from './sign-up';
 import '../styles/auth.css';
 
 /** Reads a secret from the link's fragment (#token=…): never sent to any server or Referer. */
@@ -234,9 +234,12 @@ export function ForgotPassword() {
       footer={<BackToSignIn />}
     >
       {send.isSuccess ? (
-        <div className="notice ok" role="status">
-          If {email} has a Replyo login, a reset link is on its way. It works for 30 minutes.
-        </div>
+        <>
+          <div className="notice ok" role="status">
+            If {email} has a Replyo login, a reset link is on its way. It works for 30 minutes.
+          </div>
+          <LocalMailbox />
+        </>
       ) : (
         <form
           onSubmit={(e) => {

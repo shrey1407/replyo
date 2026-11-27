@@ -448,3 +448,14 @@
     height: 26px;
   }
 }
+
+/* Local development: where the emails went (Mailpit). */
+.auth-mailbox {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 14px;
+  text-align: left;
+}
+.auth-mailbox p {
+  margin: 0;
+}

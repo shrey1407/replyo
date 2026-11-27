@@ -178,6 +178,8 @@ services:
       DASHBOARD_URL: http://localhost:5173
       AUTH_SECRET: ${AUTH_SECRET:-replyo-dev-only-auth-secret-do-not-use-in-production}
       SMTP_URL: smtp://mailpit:1025
+      # Every email lands in Mailpit here: the "check your email" pages link to it.
+      DEV_MAILBOX_URL: http://localhost:8025
       # The dashboard's nginx sits in front of /api (D-072): rate limits use the address before it.
       TRUSTED_PROXY_HOPS: '1'
       # The web chat (/v1, /c/) is reached two ways: directly on port 3000 (the bubble, the link

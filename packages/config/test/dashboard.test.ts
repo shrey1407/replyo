@@ -58,6 +58,17 @@ describe('dashboard settings', () => {
     expect(config.TELEGRAM_TRANSPORT).toBe('webhook');
   });
 
+  it('points the "check your email" pages at the local mailbox, but only off production', () => {
+    expect(loadDashboardConfig(local).DEV_MAILBOX_URL).toBeUndefined();
+    const withMailbox = { DEV_MAILBOX_URL: 'http://localhost:8025' };
+    expect(loadDashboardConfig({ ...local, ...withMailbox }).DEV_MAILBOX_URL).toBe(
+      'http://localhost:8025',
+    );
+    expect(problems(() => loadDashboardConfig({ ...production, ...withMailbox }))).toMatch(
+      /DEV_MAILBOX_URL is for local development only/,
+    );
+  });
+
   it('refuses the development secret and http links in production', () => {
     expect(problems(() => loadDashboardConfig(production))).toBe('');
     expect(

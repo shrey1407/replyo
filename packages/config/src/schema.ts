@@ -362,6 +362,9 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     ) {
       fail('TELEGRAM_API_BASE_URL', 'must be https in production');
     }
+    if (env.DEV_MAILBOX_URL !== undefined) {
+      fail('DEV_MAILBOX_URL', 'is for local development only (Mailpit)');
+    }
     if (Array.isArray(env.DEV_TELEGRAM_BOT_TOKENS) && env.DEV_TELEGRAM_BOT_TOKENS.length > 0) {
       fail('DEV_TELEGRAM_BOT_TOKENS', 'must not be set in production');
     }
@@ -483,4 +486,9 @@ export const dashboardSection = z.object({
    * elsewhere.
    */
   TRUSTED_PROXY_HOPS: proxyHops(),
+  /**
+   * On a laptop every email lands in Mailpit, not in anyone's inbox: the "check your email" pages
+   * link to it so people know where to look (http://localhost:8025). Never set in production.
+   */
+  DEV_MAILBOX_URL: optional(httpUrl()),
 });

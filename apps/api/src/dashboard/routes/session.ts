@@ -255,6 +255,17 @@ export function sessionRoutes(ctx: DashboardContext, limiter: SignInLimiter): Ro
       },
     },
     {
+      // Where this machine's emails go when Replyo runs on a laptop (Mailpit), so the "check
+      // your email" pages can say so. Null everywhere else: production refuses the setting.
+      method: 'get',
+      path: '/api/session/mailbox',
+      access: 'public',
+      handler(_req, res) {
+        res.json({ url: ctx.config.DEV_MAILBOX_URL ?? null });
+        return Promise.resolve();
+      },
+    },
+    {
       method: 'get',
       path: '/api/me',
       access: 'session',
