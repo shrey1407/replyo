@@ -15,7 +15,7 @@
   "dependencies": {
     "@replyo/react": "workspace:*",
     "@tanstack/react-query": "^5.108.4",
-    "lucide-react": "^1.79.0",
+    "lucide-react": "^1.80.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.2",
