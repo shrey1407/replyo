@@ -20,6 +20,7 @@ export {
 export {
   composeAnswer,
   keepAllowedLinks,
+  sourceLabel,
   type AnswerDependencies,
   type AnswerInput,
   type AnswerOutcome,

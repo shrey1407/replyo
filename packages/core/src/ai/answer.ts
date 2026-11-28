@@ -257,6 +257,36 @@ export function keepAllowedLinks(reply: string, allowed: Set<string>): string {
 }
 
 /** The reply as it will be sent, and the pieces it used. */
+/** File endings no one needs in "From: clinic-guide". */
+const FILE_ENDING = /\.(?:pdf|docx?|csv|txt|md|markdown)$/i;
+const LABEL_MAX = 120;
+const shortLabel = (text: string) =>
+  text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1).trimEnd()}…` : text;
+
+/**
+ * What a customer sees under an answer (D-121): the question a Q&A pair answers ("Do you ship
+ * abroad?") instead of "Q&A pairs", a web page's own title instead of the site's address, a
+ * file's name without ".pdf". A text keeps the title its owner gave it.
+ */
+export function sourceLabel(
+  hit: Pick<SearchHit, 'sourceKind' | 'sourceTitle' | 'titlePath' | 'content' | 'isFaq'>,
+): string {
+  if (hit.isFaq) {
+    const question = /^Q: (.+)$/m.exec(hit.content)?.[1]?.trim();
+    if (question) return shortLabel(question);
+  }
+  if (hit.sourceKind === 'website') {
+    // The page's title is the first heading; "Gift wrapping | Kurta Corner" loses the site name.
+    const page = hit.titlePath.split(' › ')[0]?.split(' | ')[0]?.trim();
+    if (page) return shortLabel(page);
+  }
+  if (hit.sourceKind === 'file') {
+    const name = hit.sourceTitle.replace(FILE_ENDING, '').trim();
+    if (name) return shortLabel(name);
+  }
+  return shortLabel(hit.sourceTitle);
+}
+
 function finish(outcome: AnswerOutcome, input: AnswerInput, toolResults: string[]): void {
   const decision = outcome.decision!;
   const cited = [
@@ -267,11 +297,22 @@ function finish(outcome: AnswerOutcome, input: AnswerInput, toolResults: string[
         .filter((hit): hit is SearchHit => hit !== undefined),
     ),
   ];
-  outcome.sources = cited.map((hit) => ({
-    title: hit.sourceTitle,
-    ...(hit.url ? { url: hit.url } : {}),
-    ...(hit.page ? { page: hit.page } : {}),
-  }));
+  // "From: …" under the answer (D-121): what a customer recognises, each once. None under an
+  // "I'm not sure": that answer didn't come from anywhere.
+  const seen = new Set<string>();
+  outcome.sources = decision.not_sure
+    ? []
+    : cited.flatMap((hit) => {
+        const source: AnswerSource = {
+          title: sourceLabel(hit),
+          ...(hit.url ? { url: hit.url } : {}),
+          ...(hit.page ? { page: hit.page } : {}),
+        };
+        const key = `${source.title}\n${source.url ?? ''}\n${source.page ?? ''}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [source];
+      });
   const allowed = allowedHosts([
     ...outcome.hits.flatMap((hit) => [hit.url ?? '', hit.content]),
     input.bot.description ?? '',
@@ -281,9 +322,10 @@ function finish(outcome: AnswerOutcome, input: AnswerInput, toolResults: string[
     ...toolResults,
   ]);
   let reply = keepAllowedLinks(decision.reply, allowed);
-  // Where to read more: the web page the answer came from.
+  // Where to read more: the web page the answer came from. Not in the web chat, where the
+  // "From:" label under the answer already links that page (D-121).
   const page = cited.find((hit) => hit.url)?.url;
-  if (page && !decision.not_sure && !reply.includes(page)) {
+  if (page && input.channel !== 'web' && !decision.not_sure && !reply.includes(page)) {
     const lang = outcome.understanding?.language === 'hi' || input.bot.language === 'hi';
     reply = `${reply}\n${texts.moreLinkLabel(lang ? 'hi' : 'en')} ${page}`;
   }

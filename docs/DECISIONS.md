@@ -121,6 +121,7 @@
 | [D-118](#d-118--with-tools-on-offer-the-answer-is-a-tool-too) | With tools on offer, the answer is a tool too | Extra |
 | [D-119](#d-119--a-drafts-handle-stays-free-until-people-can-have-its-link) | A draft's handle stays free until people can have its link | Extra |
 | [D-120](#d-120--in-an-emergency-the-112-line-is-codes-not-the-ais) | In an emergency, the 112 line is code's, not the AI's | Extra |
+| [D-121](#d-121--from-labels-a-customer-recognises) | "From:" labels a customer recognises | Extra |
 
 ---
 
@@ -2583,3 +2584,29 @@ D-030.*
   are India's numbers, fixed in code: a bot for another country would need its own.
 - **Say it like this:** "The AI decides *that* it's an emergency; Replyo decides *what to say*.
   Life-safety words are code, so no model wording or handover path can drop them."
+
+### D-121 · "From:" labels a customer recognises
+**Extra · Accepted** · *28 Nov 2026.*
+
+- **Problem:** the web chat already showed where an answer came from (Phase 3: the model cites
+  its pieces, the reply keeps them in `payload.sources`, the kit draws a "Sources:" row). But the
+  labels were the names Replyo files content under: every Q&A answer said "Q&A pairs", a web page
+  said "127.0.0.1:4000/help" (the address the owner typed), a file said "clinic-guide.pdf", and
+  two pieces of one source showed the same label twice. A web answer also ended with a "More:"
+  link to the very page its label already linked.
+- **Options:** (a) store a better title when content is read (only new content would benefit,
+  after a re-read); (b) build the label when the answer is made, from what search already
+  returns with each piece; (c) send the kit raw pieces and let it decide.
+- **Decision:** (b), in one function (`sourceLabel`): a Q&A pair shows its question; a web page
+  its own title (its first heading, without a " | Site name" ending), linking to that page; a
+  file its name without the ending, with the page number for PDFs; a text the title its owner
+  gave it. Repeats are dropped, labels stay under 120 characters, an "I'm not sure" answer gets
+  none (it didn't come from anywhere), and the row reads "From:". The "More:" line stays on
+  Telegram and WhatsApp, which show no labels, and goes from the web chat.
+- **Why:** it works for every bot's existing content at once, keeps the reply's shape (contract
+  3 in TRACKS.md: `title`, `url`, `page`), so the API, the kit and the dashboard's "From:" in
+  the inbox needed no change.
+- **Trade-off:** replies sent before keep their old labels: a label is saved when the reply is,
+  so history stays as it was shown. A page whose first heading is unhelpful ("Home") shows that.
+- **Say it like this:** "Citations are for the customer, so they use the customer's words: the
+  question they'd ask, the page they'd click — not our storage names."

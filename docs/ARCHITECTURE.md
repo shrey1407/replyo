@@ -428,12 +428,15 @@ eval set:
   the owner's contact); `thanks` → no reply; greetings skip search.
 - *Search* (§7) embeds the English query and also matches its words and the person's own.
 - *Answer* gets REFERENCE pieces labelled `[K1]`…`[K6]` and returns `reply`, `no_reply`,
-  `needs_human`, `not_sure` and `sources` (the labels it used). `not_sure` puts the question on
-  the gap list (§7).
+  `needs_human`, `emergency`, `not_sure` and `sources` (the labels it used). `not_sure` puts the
+  question on the gap list (§7). `emergency` (also asked in *Understand*) makes the turn put
+  code's own 112/108 line first, whatever it sends (D-120).
 - *Post-processing:* links in the reply must point to a domain that the bot's content, profile
   or contact mentions; others are removed (EC-D21). When the answer used a web page, a
-  "More: <url>" line points to it. The sources are saved on the reply's `payload.sources`, for
-  the web chat's citations (Phase 3).
+  "More: <url>" line points to it, except in the web chat, where the label under the answer
+  links it. The sources are saved on the reply's `payload.sources` for the web chat's "From:"
+  row, each labelled as a customer would recognise it (D-121): a Q&A pair's question, a web
+  page's title, a file's name without its ending; repeats dropped, and none under a "not sure".
 - *Records:* one `llm_runs` row per call (`understand`, `embed`, `reply`); the reply's row keeps
   the IDs of the pieces shown (`chunk_ids`) and the best similarity (`search_confidence`).
 - *Budget:* a gate check before anything else (§12, D-057).

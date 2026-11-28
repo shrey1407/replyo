@@ -51,7 +51,7 @@ export const en: Strings = {
   offline: "You're offline. Messages will be sent when you're back.",
   reconnecting: 'Reconnecting…',
   loadOlder: 'Earlier messages',
-  sources: 'Sources',
+  sources: 'From',
   page: (page) => `p. ${page}`,
   botCheck: 'Please confirm you are a person to start chatting.',
   error: 'Something went wrong. Please try again later.',

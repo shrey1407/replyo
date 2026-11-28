@@ -100,6 +100,7 @@ const ask = async (
   business: { tenantId: string; replyoBotId: string },
   question: string,
   deps: Partial<AnswerDependencies> = {},
+  channel: 'web' | 'telegram' = 'web',
 ) => {
   const bot = await withTenant(h.db, business.tenantId, (tx) => getBot(tx, business.replyoBotId));
   return composeAnswer(
@@ -108,7 +109,7 @@ const ask = async (
       tenantId: business.tenantId,
       botId: business.replyoBotId,
       bot: botProfile(bot!),
-      channel: 'web',
+      channel,
       history: [],
       latest: [{ from: 'customer', kind: 'text', text: question }],
       hasContent: true,
@@ -279,10 +280,16 @@ describe('the answer pipeline (D-012)', () => {
       [await addWebsiteSource(h.db, tenantId, tenantId, { url: `${base}/` })],
       local,
     );
-    const wrapped = await ask({ tenantId, replyoBotId: tenantId }, 'How much is gift wrapping?');
+    const bot = { tenantId, replyoBotId: tenantId };
+    // On the web the "From:" label links the page (D-121): no "More:" line under the answer.
+    const wrapped = await ask(bot, 'How much is gift wrapping?');
     expect(wrapped.reply).toContain('Rs 50');
-    expect(wrapped.reply.endsWith(`\nMore: ${base}/`)).toBe(true);
-    expect(wrapped.sources).toEqual([{ title: `127.0.0.1:${port}`, url: `${base}/` }]);
+    expect(wrapped.reply).not.toContain('More:');
+    // Labelled with the page's own title, not the site's address.
+    expect(wrapped.sources).toEqual([{ title: 'Gift wrapping', url: `${base}/` }]);
+    // Telegram and WhatsApp show no labels, so the link goes in the text.
+    const onTelegram = await ask(bot, 'How much is gift wrapping?', {}, 'telegram');
+    expect(onTelegram.reply.endsWith(`\nMore: ${base}/`)).toBe(true);
   });
 });
 
