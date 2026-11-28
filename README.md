@@ -180,6 +180,13 @@ Try a question without Telegram, and see what search found and which pieces the 
 pnpm replyo ask demo-clinic "how much does a consultation cost?"
 ```
 
+**Websites stay current by themselves** ([D-122](docs/DECISIONS.md)). Early every Sunday morning
+(India time) the worker reads each bot's websites again. Changed pages update the bot, and only
+text that changed is embedded again, so a weekly read of an unchanged site costs nothing. If a
+page the bot used now answers "not found", the bot stops using it and the account's owners get
+one email naming it (locally, in Mailpit). The Content tab shows "Checked weekly" and any pages
+that have gone.
+
 Questions a bot couldn't answer collect on its gap list, most asked first. Answering one turns
 it into a Q&A pair:
 

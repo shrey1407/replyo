@@ -222,6 +222,10 @@ const PROBLEMS: { q: string; a: ReactNode }[] = [
     a: 'It only answers from its content. Add the missing facts on the Content tab, and check the Gap list for other questions it couldn’t answer.',
   },
   {
+    q: 'I changed my website. Does the bot know?',
+    a: 'Yes, within a week: every Sunday morning Replyo reads each website again, and only the text that changed costs anything. To update it now, press "Read again" on the Content tab. If a page now says "not found", the bot stops using it, the account’s owners get one email, and the Content tab lists it under the pages gone.',
+  },
+  {
     q: 'Every answer starts with "(mock AI)"',
     a: 'No AI key is set yet, so a free stand-in answers. Run "bash scripts/set-llm-key.sh" in the project folder and restart with "docker compose up -d --wait".',
   },

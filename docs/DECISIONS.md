@@ -122,6 +122,7 @@
 | [D-119](#d-119--a-drafts-handle-stays-free-until-people-can-have-its-link) | A draft's handle stays free until people can have its link | Extra |
 | [D-120](#d-120--in-an-emergency-the-112-line-is-codes-not-the-ais) | In an emergency, the 112 line is code's, not the AI's | Extra |
 | [D-121](#d-121--from-labels-a-customer-recognises) | "From:" labels a customer recognises | Extra |
+| [D-122](#d-122--websites-are-read-again-every-week-paying-only-for-changed-text) | Websites are read again every week, paying only for changed text | Extra |
 
 ---
 
@@ -2610,3 +2611,34 @@ D-030.*
   so history stays as it was shown. A page whose first heading is unhelpful ("Home") shows that.
 - **Say it like this:** "Citations are for the customer, so they use the customer's words: the
   question they'd ask, the page they'd click — not our storage names."
+
+### D-122 · Websites are read again every week, paying only for changed text
+**Extra · Accepted** · *28 Nov 2026. Planned as `recrawl-sources` in ARCHITECTURE §3.*
+
+- **Problem:** a website was read once, and again only when its owner pressed "Read again". So
+  a bot kept answering from last month's prices; and when it was read again, one edited page
+  meant paying to embed every piece of the site, because "unchanged" was one fingerprint for
+  the whole site. A page the owner deleted simply dropped out of the bot, and nobody was told.
+- **Options:** for *when*: a schedule per source, or one weekly run. For *what is paid for*: a
+  fingerprint per page, or reuse per piece. For *telling the owner*: send an email and then
+  record it (like the usage alerts), or record a notice in the outbox and send it from there.
+- **Decision:** one paced weekly run, early on Sunday morning in India (`0 4 * * 0`,
+  Asia/Kolkata): websites not read or tried for 6 days (so last Sunday's late ones are due
+  again), of bots that aren't deleted, in accounts that answer, ten at a time, waiting while
+  owners' own reads are queued. Any re-read of any source reuses the vector of every piece whose
+  exact text and model the live version already has; only new or changed text is embedded,
+  and repeated text once. A new table, `kb_pages`, remembers each page read; a page that had
+  been read and now answers 404 or 410 becomes *gone*, the bot stops using it, and the owners
+  get one email per website naming the gone pages, linking to the bot's Content tab. Changed
+  pages send no email (the owner's choice: email only when there is something to fix). The
+  Content tab shows "Checked weekly" and the gone pages.
+- **Why:** a quiet hour and a slow pace keep owners' own reads fast; reuse per piece works for
+  files and Q&A too and needs no new state; the notice is saved in the same transaction as the
+  page going, so it is sent once, retried if mail fails, and never for a page that came back.
+- **Trade-off:** a page deleted *and* unlinked is never requested again, so it never counts as
+  gone (it just leaves the bot). A page that times out drops out until the next read, as with
+  "Read again". If the start page itself answers 404 or 410, the whole site is gone: its pieces
+  are removed, and the next read that works pays for all of them again. Sites read before this
+  change have no page records until their next read, so they get no email the first time.
+- **Say it like this:** "Every Sunday the bot re-reads its websites, pays only for sentences that
+  changed, and tells the owner once when a page disappears."
