@@ -1,12 +1,15 @@
 import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { costMicroUsd, LlmError, NO_USAGE, type LlmProvider, type OutputSchema } from '@replyo/llm';
 import { maskString } from '@replyo/observability';
-import { and, desc, eq, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { z } from 'zod';
+import { ownersOf } from '../accounts/lifecycle.js';
 import type { AiSettings } from '../ai/answer.js';
 import { spentToday } from '../ai/budget.js';
 import { redactSensitive } from '../ai/redact.js';
+import { gonePagesNotice, type GonePagesEmail } from '../knowledge/pages.js';
+import { dashboardLinks, pagesGoneMessage } from '../mail.js';
 import { openMinutesSince } from './hours.js';
 import { getSkillSettings } from './settings.js';
 
@@ -25,9 +28,9 @@ const {
 /**
  * The skills' minute job in the worker (ARCHITECTURE §5, D-086 – D-088): a short AI summary
  * for every new handoff, an email to the owner when a handoff has waited 15 minutes of opening
- * hours (EC-G03), and the owner emails in the outbox (new leads, waiting handoffs). One
- * cross-account query finds the work (IDs only, like the reconciler); each piece is then done
- * inside its own account.
+ * hours (EC-G03), and the owner emails in the outbox (new leads, waiting handoffs, pages of a
+ * website that have gone). One cross-account query finds the work (IDs only, like the
+ * reconciler); each piece is then done inside its own account.
  */
 
 /** Sends an email. The worker's is SMTP (Mailpit locally); tests record what was sent. */
@@ -41,6 +44,8 @@ export interface HousekeepingDependencies {
   llm: LlmProvider;
   ai: AiSettings;
   mailer?: AlertMailer;
+  /** Where the dashboard is (DASHBOARD_URL): owners' emails link to it when it's known. */
+  dashboardUrl?: string;
   logger: { warn(obj: object, msg?: string): void };
 }
 
@@ -316,8 +321,45 @@ async function render(
   };
 }
 
+/**
+ * A website's pages are gone (knowledge/pages.ts): the account's owners hear, not the bot's
+ * alert address — it's about the bot's content, not a customer waiting. One email for all of
+ * the website's pending notices, so a read that finds five pages gone sends one.
+ */
+async function gonePagesEmails(
+  deps: HousekeepingDependencies,
+  tenantId: string,
+  botId: string,
+  email: GonePagesEmail,
+) {
+  const owners = await ownersOf(deps.db, tenantId);
+  const contentLink = deps.dashboardUrl
+    ? dashboardLinks(deps.dashboardUrl).botContent(botId)
+    : undefined;
+  return owners.map((owner) => {
+    const message = pagesGoneMessage({
+      to: owner.email,
+      name: owner.name,
+      ...email,
+      ...(contentLink ? { contentLink } : {}),
+    });
+    return { ...message, subject: oneLine(message.subject) };
+  });
+}
+
+interface Prepared {
+  notification: typeof notifications.$inferSelect;
+  /** Every notice this email answers for (several for a website's gone pages). */
+  ids: string[];
+  /** Leads and waiting handoffs: the bot's alert address, and the email. */
+  to?: string;
+  email?: Email;
+  /** Gone pages: what the owners' email says. */
+  gone?: GonePagesEmail;
+}
+
 async function deliver(deps: HousekeepingDependencies, tenantId: string, notificationId: string) {
-  const prepared = await withTenant(deps.db, tenantId, async (tx) => {
+  const prepared: Prepared | undefined = await withTenant(deps.db, tenantId, async (tx) => {
     // Take a 2-minute lease: another run (another worker, a slow mail server) skips it.
     const [notification] = await tx
       .update(notifications)
@@ -331,21 +373,41 @@ async function deliver(deps: HousekeepingDependencies, tenantId: string, notific
       )
       .returning();
     if (!notification) return undefined;
+    if (notification.kind === 'page_gone') {
+      const notice = await gonePagesNotice(tx, notification);
+      return { notification, ids: notice.ids, ...(notice.email ? { gone: notice.email } : {}) };
+    }
     const settings = await getSkillSettings(tx, notification.botId);
-    return { notification, to: settings.alertEmail, email: await render(tx, notification) };
+    const email = await render(tx, notification);
+    return {
+      notification,
+      ids: [notification.id],
+      ...(settings.alertEmail ? { to: settings.alertEmail } : {}),
+      ...(email ? { email } : {}),
+    };
   });
   if (!prepared) return false;
+  // Notices sent together are one email: they share its tries and its outcome.
   const finish = (fields: Partial<typeof notifications.$inferInsert>) =>
     withTenant(deps.db, tenantId, (tx) =>
-      tx.update(notifications).set(fields).where(eq(notifications.id, notificationId)),
+      tx.update(notifications).set(fields).where(inArray(notifications.id, prepared.ids)),
     );
   const fail = (reason: string) =>
     finish({ status: 'failed', lastError: reason, attempts: prepared.notification.attempts + 1 });
-  if (!prepared.email) return (fail('its subject is gone'), false);
-  if (!prepared.to) return (fail('no alert email set'), false);
+  let messages: { to: string; subject: string; text: string }[];
+  if (prepared.notification.kind === 'page_gone') {
+    if (!prepared.gone) return (fail('its subject is gone'), false);
+    messages = await gonePagesEmails(deps, tenantId, prepared.notification.botId, prepared.gone);
+    if (messages.length === 0) return (fail('the account has no owner'), false);
+  } else {
+    if (!prepared.email) return (fail('its subject is gone'), false);
+    if (!prepared.to) return (fail('no alert email set'), false);
+    messages = [{ to: prepared.to, ...prepared.email }];
+  }
   if (!deps.mailer) return (fail('email is not set up (SMTP_URL)'), false);
   try {
-    await deps.mailer.send({ to: prepared.to, ...prepared.email });
+    // Owners one at a time, as the usage emails go: a failure tries them all again later.
+    for (const message of messages) await deps.mailer.send(message);
     await finish({
       status: 'sent',
       sentAt: new Date(),

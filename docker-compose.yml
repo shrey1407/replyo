@@ -225,6 +225,8 @@ services:
       AI_REPLY_DEBOUNCE_MS: ${AI_REPLY_DEBOUNCE_MS:-2500}
       # The api's address, as the api has it: the Telegram drift check compares whole webhook URLs.
       APP_BASE_URL: http://localhost:3000
+      # Where owners' emails from the worker link to (a website's pages gone: the bot's Content tab).
+      DASHBOARD_URL: http://localhost:5173
       # Phase 5: the real Shopify unless .env points at the fake (http://mock-channels:4010/shopify).
       SHOPIFY_API_BASE_URL: ${SHOPIFY_API_BASE_URL:-}
       # Owner emails (new leads, handoffs waiting 15 minutes) land in Mailpit: localhost:8025.

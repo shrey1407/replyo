@@ -121,6 +121,25 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
     skipped: { tenant_id: ACCOUNT_ID },
   },
   {
+    file: 'knowledge/website-pages.jsonl',
+    table: 'kb_pages',
+    columns: [
+      'id',
+      'source_id',
+      'url',
+      'title',
+      'status',
+      'http_status',
+      'first_seen_at',
+      'last_seen_at',
+      'gone_at',
+    ],
+    skipped: {
+      tenant_id: ACCOUNT_ID,
+      fingerprint: 'internal bookkeeping (a hash of the text, to tell a changed page)',
+    },
+  },
+  {
     file: 'knowledge/unanswered-questions.jsonl',
     table: 'knowledge_gaps',
     columns: [
@@ -439,8 +458,8 @@ line; times are UTC (ISO 8601); money is in millionths of a US dollar (AI) or in
   account.json                 the account, its settings and the team
   bots.jsonl, channels.jsonl   the bots and where they live (never their tokens)
   bot-skills.jsonl             opening hours and alert addresses
-  knowledge/                   content: pasted text, Q&As, websites, uploaded files, and the
-                               questions the bots couldn't answer
+  knowledge/                   content: pasted text, Q&As, websites (and each page read from
+                               them), uploaded files, and the questions the bots couldn't answer
   chats/                       customers, conversations, messages (with the AI's topic),
                                ratings of answers, handoffs, team notes
   leads.jsonl, tickets.jsonl   what the bots collected

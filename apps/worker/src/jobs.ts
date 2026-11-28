@@ -11,6 +11,7 @@ import {
   runUsageAlerts,
   sendOutboundMessage,
   SendPacedError,
+  WEEKLY_READS,
   type AiTurnDependencies,
   type IngestDependencies,
   type AlertMailer,
@@ -39,9 +40,38 @@ import { DelayedError, Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import { startPrivacyJobs } from './privacy.js';
+import { queueWeeklyReads, WEEKLY_READS_SCHEDULE } from './weekly-reads.js';
 
 export interface JobWorkers {
   close(): Promise<void>;
+}
+
+/**
+ * Housekeeping on a schedule (ARCHITECTURE §3). Schedulers live in Redis: however many workers
+ * run, each tick runs once. Upserting is idempotent, so every start can do it.
+ */
+export async function scheduleMaintenance(queues: Pick<Queues, 'maintenance'>): Promise<void> {
+  const { maintenance } = queues;
+  await maintenance.upsertJobScheduler('reconcile', { every: 60_000 }, { name: 'reconcile' });
+  await maintenance.upsertJobScheduler(
+    'telegram-webhook-check',
+    { every: 15 * 60_000 },
+    { name: 'telegram-webhook-check' },
+  );
+  await maintenance.upsertJobScheduler(
+    'skills-housekeeping',
+    { every: 60_000 },
+    { name: 'skills-housekeeping' },
+  );
+  await maintenance.upsertJobScheduler(
+    'usage-alerts',
+    { every: 5 * 60_000 },
+    { name: 'usage-alerts' },
+  );
+  // Websites are read again every week, a few at a time (weekly-reads.ts).
+  await maintenance.upsertJobScheduler('recrawl-sources', WEEKLY_READS_SCHEDULE, {
+    name: 'recrawl-sources',
+  });
 }
 
 /**
@@ -60,6 +90,8 @@ export function startJobWorkers(options: {
       mailer?: AlertMailer;
       /** Razorpay, when its keys are set: a deleted account's subscription is cancelled first. */
       razorpay?: RazorpayClient | null;
+      /** DASHBOARD_URL: owners' emails from the worker link to the dashboard when it's set. */
+      dashboardUrl?: string;
     };
   /** The burst pause before an AI turn (D-007). */
   aiDebounceMs: number;
@@ -71,6 +103,8 @@ export function startJobWorkers(options: {
     onlyTenants?: readonly string[];
     /** Where Telegram webhooks point (APP_BASE_URL): the drift check compares the whole URL. */
     webhookBaseUrl?: string;
+    /** The weekly re-read's pace (WEEKLY_READS); tests make it small and quick. */
+    weeklyReads?: { batch?: number; pauseMs?: number };
   };
   logger: Logger;
 }): JobWorkers {
@@ -175,8 +209,30 @@ export function startJobWorkers(options: {
   const maintenance = options.maintenance
     ? new Worker<Record<string, never>, unknown, MaintenanceJobName>(
         QUEUE_NAMES.maintenance,
-        async (job) => {
+        async (job, token) => {
           const deps = { ...core, pool: options.maintenance!.pool, logger };
+          // Every week, websites are read again: a few at a time, this same job coming back
+          // after a pause until none is due (weekly-reads.ts). It holds no worker meanwhile.
+          if (job.name === 'recrawl-sources') {
+            const { onlyTenants, weeklyReads } = options.maintenance!;
+            const step = await queueWeeklyReads(
+              { db: core.db, pool: deps.pool, queues },
+              {
+                ...(weeklyReads?.batch ? { batch: weeklyReads.batch } : {}),
+                ...(onlyTenants ? { onlyTenants } : {}),
+              },
+            );
+            if (step.queued > 0)
+              logger.info({ sources: step.queued }, 'weekly website reads queued');
+            if (step.more) {
+              await job.moveToDelayed(
+                Date.now() + (weeklyReads?.pauseMs ?? WEEKLY_READS.pauseMs),
+                token,
+              );
+              throw new DelayedError();
+            }
+            return step;
+          }
           if (job.name === 'telegram-webhook-check') {
             const { webhookBaseUrl } = options.maintenance!;
             return checkTelegramWebhooks({

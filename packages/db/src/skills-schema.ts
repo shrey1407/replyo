@@ -197,12 +197,15 @@ export const leads = pgTable('leads', {
   ...timestamps,
 });
 
-/** Emails to owners, saved before they're sent (the outbox). */
+/**
+ * Emails to owners, saved before they're sent (the outbox). page_gone (migration 0027): a page
+ * of a website source disappeared; its subject is the page (kb_pages).
+ */
 export const notifications = pgTable('notifications', {
   id: id(),
   tenantId: uuid('tenant_id').notNull(),
   botId: uuid('bot_id').notNull(),
-  kind: text('kind', { enum: ['lead', 'handoff_waiting'] }).notNull(),
+  kind: text('kind', { enum: ['lead', 'handoff_waiting', 'page_gone'] }).notNull(),
   subjectId: uuid('subject_id').notNull(),
   status: text('status', { enum: ['pending', 'sent', 'failed'] })
     .notNull()

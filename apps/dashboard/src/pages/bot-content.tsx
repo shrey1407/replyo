@@ -17,7 +17,7 @@ import {
 import { useRef, useState, type FormEvent } from 'react';
 import { Navigate } from 'react-router';
 import { del, get, post, upload } from '../api';
-import { KIND_LABELS, sourceStatus } from '../format';
+import { KIND_LABELS, pagePath, sourceStatus } from '../format';
 import { useCan } from '../session';
 import type { Faq, Source } from '../types';
 import { Badge, ConfirmDialog, Empty, ErrorNotice, Field, Loading, SafeLink } from '../ui';
@@ -268,9 +268,13 @@ function SourceRow(props: {
             {source.stats.unreadablePages} page(s) left out: their text comes out garbled.
           </div>
         ) : null}
+        {source.gonePages && source.gonePages.count > 0 ? (
+          <GonePages gone={source.gonePages} />
+        ) : null}
       </td>
       <td className="builder-when">
         <TimeAgo iso={source.lastSyncedAt} empty="Not yet" />
+        {source.checkedWeekly ? <div className="builder-when-note">Checked weekly</div> : null}
       </td>
       <td>
         {props.canWrite ? (
@@ -298,6 +302,41 @@ function SourceRow(props: {
         ) : null}
       </td>
     </tr>
+  );
+}
+
+/**
+ * A website's pages that now answer "not found". Nothing to do here: the bot already stopped
+ * using them (the owners were emailed); the list says which, in case one has moved.
+ */
+function GonePages(props: { gone: NonNullable<Source['gonePages']> }) {
+  const { count, pages } = props.gone;
+  const one = count === 1;
+  return (
+    <details className="builder-gone" data-testid="gone-pages">
+      <summary>
+        {count} {one ? 'page' : 'pages'} gone
+      </summary>
+      <p className="builder-gone-note">
+        {one ? 'It now answers' : 'They now answer'} “not found”, so the bot no longer uses{' '}
+        {one ? 'it' : 'them'}.
+      </p>
+      <ul className="builder-gone-list">
+        {pages.map((page) => (
+          <li key={page.url}>
+            <span className="builder-gone-path" title={page.url}>
+              {pagePath(page.url)}
+            </span>
+            <span className="builder-gone-when">
+              <TimeAgo iso={page.goneAt} />
+            </span>
+          </li>
+        ))}
+        {count > pages.length ? (
+          <li className="builder-gone-more">and {count - pages.length} more</li>
+        ) : null}
+      </ul>
+    </details>
   );
 }
 

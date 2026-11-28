@@ -422,6 +422,47 @@ code.builder-url {
   font-size: 13px;
   color: var(--muted);
 }
+.builder-when-note {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--subtle);
+}
+/* A website's pages that now answer "not found": a quiet warning, opened on demand. */
+.builder-gone {
+  margin-top: 6px;
+  max-width: 34ch;
+  font-size: 12.5px;
+}
+.builder-gone > summary {
+  color: var(--warn);
+  font-weight: 600;
+}
+.builder-gone-note {
+  margin: 4px 0 6px;
+  color: var(--muted);
+}
+.builder-gone-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* Each page on its own: its path, and when it went just under it (paths can be long). */
+.builder-gone-list li {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+.builder-gone-path {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.builder-gone-when,
+.builder-gone-more {
+  font-size: 12px;
+  color: var(--subtle);
+}
 .builder-faqs {
   list-style: none;
   margin: 0;

@@ -41,11 +41,23 @@ export interface CrawledPage {
   url: string;
   title: string;
   sections: Section[];
+  /** What the site answered (2xx; after any redirects). */
+  status: number;
+}
+
+export interface SkippedPage {
+  url: string;
+  reason: string;
+  /**
+   * The HTTP status when the site answered with an error (404, 410, 500…): a page that now
+   * answers 404 or 410 is gone (pages.ts), unlike one that merely took too long.
+   */
+  status?: number;
 }
 
 export interface CrawlResult {
   pages: CrawledPage[];
-  skipped: { url: string; reason: string }[];
+  skipped: SkippedPage[];
 }
 
 /** The rules for us in robots.txt: "User-agent: *" or "ReplyoBot", Disallow prefixes. */
@@ -192,6 +204,7 @@ export async function crawlSite(
       continue;
     }
     let html: string;
+    let status: number;
     try {
       const res = await fetcher(url, {
         maxBytes: limits.maxBytesPerPage,
@@ -202,9 +215,17 @@ export async function crawlSite(
         continue;
       }
       html = res.body.toString('utf8');
+      status = res.status;
     } catch (err) {
       if (depth === 0 && result.pages.length === 0 && err instanceof FetchRefusedError) throw err;
-      result.skipped.push({ url, reason: err instanceof Error ? err.message : 'failed' });
+      result.skipped.push({
+        url,
+        reason: err instanceof Error ? err.message : 'failed',
+        // Kept with the page: "not found" means something different from "too slow".
+        ...(err instanceof FetchRefusedError && err.status !== undefined
+          ? { status: err.status }
+          : {}),
+      });
       continue;
     }
     const page = extractHtml(html, url);
@@ -212,7 +233,7 @@ export async function crawlSite(
       // Built with JavaScript only: nothing in the HTML to read (EC-E06).
       result.skipped.push({ url, reason: 'no text in the page (it may need JavaScript)' });
     } else {
-      result.pages.push({ url, title: page.title, sections: page.sections });
+      result.pages.push({ url, title: page.title, sections: page.sections, status });
     }
     if (depth < limits.maxDepth) {
       for (const link of page.links) {

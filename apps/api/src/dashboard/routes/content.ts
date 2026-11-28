@@ -6,6 +6,7 @@ import {
   answerGap,
   closeGap,
   getLiveBot,
+  gonePagesOf,
   listFaqs,
   listGaps,
   listSources,
@@ -14,6 +15,7 @@ import {
   removeSource,
   resyncSource,
   SOURCE_LIMITS,
+  type GonePage,
   type Source,
 } from '@replyo/core';
 import { schema, withTenant } from '@replyo/db';
@@ -30,8 +32,12 @@ import { idParam, readBody } from '../input.js';
  * reads, cuts and embeds afterwards, and the browser hears about each step live (D-020).
  */
 
-/** What the content tab shows about a source; the text itself stays on the server. */
-export function sourceView(source: Source) {
+/**
+ * What the content tab shows about a source; the text itself stays on the server. A website
+ * also says it is read again every week, and which of its pages have gone since they were read
+ * (a few, newest first, and how many in all).
+ */
+export function sourceView(source: Source, gone?: { count: number; pages: GonePage[] }) {
   return {
     id: source.id,
     kind: source.kind,
@@ -46,6 +52,19 @@ export function sourceView(source: Source) {
     lastSyncedAt: source.lastSyncedAt,
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
+    ...(source.kind === 'website'
+      ? {
+          checkedWeekly: true,
+          gonePages: {
+            count: gone?.count ?? 0,
+            pages: (gone?.pages ?? []).map((page) => ({
+              url: page.url,
+              goneAt: page.goneAt,
+              httpStatus: page.httpStatus,
+            })),
+          },
+        }
+      : {}),
   };
 }
 
@@ -107,7 +126,15 @@ export function contentRoutes(ctx: DashboardContext): RouteSpec[] {
         const { tenantId } = member(res);
         const bot = await botOf(req, tenantId);
         const sources = await listSources(db, tenantId, bot.id);
-        res.json({ sources: sources.map(sourceView), limits: SOURCE_LIMITS });
+        const gone = await gonePagesOf(
+          db,
+          tenantId,
+          sources.filter((s) => s.kind === 'website').map((s) => s.id),
+        );
+        res.json({
+          sources: sources.map((s) => sourceView(s, gone.get(s.id))),
+          limits: SOURCE_LIMITS,
+        });
       },
     },
     {
@@ -199,7 +226,8 @@ export function contentRoutes(ctx: DashboardContext): RouteSpec[] {
         const owned = await sourceOf(tenantId, bot.id, idParam(req, 'sourceId', 'That source'));
         const source = await resyncSource(db, tenantId, owned.id);
         await saved(tenantId, user.id, source, 'content.resynced');
-        res.json(sourceView(source));
+        const gone = await gonePagesOf(db, tenantId, source.kind === 'website' ? [source.id] : []);
+        res.json(sourceView(source, gone.get(source.id)));
       },
     },
     {

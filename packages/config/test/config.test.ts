@@ -177,6 +177,20 @@ describe('production safety rules', () => {
     ]);
   });
 
+  it("may know the dashboard's address, for owners' emails: https in production", () => {
+    expect(loadWorkerConfig(localWorker).DASHBOARD_URL).toBeUndefined(); // the emails go without the link
+    expect(
+      loadWorkerConfig({ ...localWorker, DASHBOARD_URL: 'http://localhost:5173' }).DASHBOARD_URL,
+    ).toBe('http://localhost:5173');
+    expect(() =>
+      loadWorkerConfig({ ...productionWorker, DASHBOARD_URL: 'https://app.replyo.example' }),
+    ).not.toThrow();
+    const problems = problemsOf(() =>
+      loadWorkerConfig({ ...productionWorker, DASHBOARD_URL: 'http://app.replyo.example' }),
+    );
+    expect(problems).toEqual(['DASHBOARD_URL must be https in production']);
+  });
+
   it('refuses the mock AI and a plain-http AI endpoint in production', () => {
     const problems = problemsOf(() =>
       loadWorkerConfig({

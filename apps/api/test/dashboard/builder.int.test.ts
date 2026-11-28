@@ -318,6 +318,67 @@ describe('content', () => {
       200,
     );
   });
+
+  it('shows a website as read every week, with the pages that have gone since', async () => {
+    const bot = await newBot();
+    const site = await owner.client.post<{ id: string }>(`/api/bots/${bot.id}/sources/website`, {
+      url: 'https://example.com/help',
+    });
+    expect(site.body).toMatchObject({ checkedWeekly: true, gonePages: { count: 0, pages: [] } });
+    // The pages as reads would leave them: one still there, two gone (the newest first).
+    const day = 86_400_000;
+    await withTenant(h.db, tenantId, (tx) =>
+      tx.insert(schema.kbPages).values([
+        {
+          tenantId,
+          sourceId: site.body.id,
+          url: 'https://example.com/help',
+          fingerprint: 'a'.repeat(64),
+          title: 'Help',
+        },
+        {
+          tenantId,
+          sourceId: site.body.id,
+          url: 'https://example.com/help/older',
+          fingerprint: 'b'.repeat(64),
+          title: 'Older',
+          status: 'gone',
+          httpStatus: 410,
+          goneAt: new Date(Date.now() - 2 * day),
+        },
+        {
+          tenantId,
+          sourceId: site.body.id,
+          url: 'https://example.com/help/old',
+          fingerprint: 'c'.repeat(64),
+          title: 'Old',
+          status: 'gone',
+          httpStatus: 404,
+          goneAt: new Date(Date.now() - day),
+        },
+      ]),
+    );
+    await owner.client.post(`/api/bots/${bot.id}/sources/text`, { title: 'Fees', text: '500.' });
+    const list = await owner.client.get<{ sources: Record<string, unknown>[] }>(
+      `/api/bots/${bot.id}/sources`,
+    );
+    expect(list.body.sources.find((s) => s.kind === 'website')).toMatchObject({
+      checkedWeekly: true,
+      gonePages: {
+        count: 2,
+        pages: [
+          { url: 'https://example.com/help/old', httpStatus: 404 },
+          { url: 'https://example.com/help/older', httpStatus: 410 },
+        ],
+      },
+    });
+    const text = list.body.sources.find((s) => s.kind === 'text');
+    expect(text).not.toHaveProperty('checkedWeekly');
+    expect(text).not.toHaveProperty('gonePages');
+    // "Read again" answers with the same view.
+    const again = await owner.client.post(`/api/bots/${bot.id}/sources/${site.body.id}/resync`);
+    expect(again.body).toMatchObject({ status: 'pending', gonePages: { count: 2 } });
+  });
 });
 
 describe('the gap list', () => {

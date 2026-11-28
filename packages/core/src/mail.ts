@@ -366,6 +366,39 @@ export function planRepliesAlertMessage(input: {
   );
 }
 
+/**
+ * Pages of a website a bot reads have disappeared: a read (the weekly one, or "Read again")
+ * found them answering "not found". Told once per page; the bot has already stopped using
+ * them, so there's nothing to undo, only something to know (a moved page, a broken link).
+ */
+export function pagesGoneMessage(input: {
+  to: string;
+  name: string;
+  botName: string;
+  /** The website as the Content page names it ("shop.example/help"). */
+  site: string;
+  /** Each page by its path ("/offers"), with the day it was found gone. */
+  pages: { path: string; goneOn: string }[];
+  /** Gone pages beyond the ones listed. */
+  more?: number;
+  /** The bot's Content page, when the worker knows where the dashboard is. */
+  contentLink?: string;
+}): MailMessage {
+  const count = input.pages.length + (input.more ?? 0);
+  const one = count === 1;
+  return notice(
+    input.to,
+    `${input.botName}: ${one ? 'a page' : `${count} pages`} of ${input.site} ${one ? 'is' : 'are'} gone`,
+    [
+      `Hi ${input.name}, Replyo read ${input.site} again for ${input.botName}, and ${one ? 'a page it used to read now answers' : `${count} pages it used to read now answer`} "not found":`,
+      ...input.pages.map((page) => `${page.path} (gone since ${page.goneOn})`),
+      ...(input.more ? [`…and ${input.more} more.`] : []),
+      `${input.botName} no longer answers from ${one ? 'it' : 'them'}. If ${one ? 'it has' : 'they have'} moved, add the new address on the bot's Content page. The rest of the site is read again every week, so changes there reach the bot by themselves.`,
+    ],
+    input.contentLink ? { label: "Open the bot's content", url: input.contentLink } : undefined,
+  );
+}
+
 /** Links carry their secret after `#`: browsers never send it to a server or a Referer. */
 export const dashboardLinks = (dashboardUrl: string) => {
   const base = dashboardUrl.replace(/\/+$/, '');
@@ -376,5 +409,7 @@ export const dashboardLinks = (dashboardUrl: string) => {
     verifyEmail: (token: string) => `${base}/verify-email#token=${token}`,
     signIn: () => `${base}/sign-in`,
     account: () => `${base}/account`,
+    // A bot opens on its Content tab.
+    botContent: (botId: string) => `${base}/bots/${botId}`,
   };
 };

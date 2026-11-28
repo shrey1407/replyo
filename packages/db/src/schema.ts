@@ -397,6 +397,26 @@ export const kbChunks = pgTable('kb_chunks', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const PAGE_STATUSES = ['ok', 'gone'] as const;
+
+/**
+ * A page of a website source, as last read (migration 0027): `gone` once a page that had been
+ * read answers 404 or 410, so the owners can be told it disappeared.
+ */
+export const kbPages = pgTable('kb_pages', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  sourceId: uuid('source_id').notNull(),
+  url: text('url').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  title: text('title').notNull(),
+  status: text('status', { enum: PAGE_STATUSES }).notNull().default('ok'),
+  httpStatus: integer('http_status'),
+  firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  goneAt: timestamp('gone_at', { withTimezone: true }),
+});
+
 export const GAP_STATUSES = ['open', 'answered', 'dismissed'] as const;
 
 /** A question a bot couldn't answer from its content (ARCHITECTURE §7, "Knowledge gaps"). */
@@ -477,6 +497,7 @@ export const tenantTables = {
   kbSources,
   faqs,
   kbChunks,
+  kbPages,
   knowledgeGaps,
   apiKeys,
   identitySecrets,

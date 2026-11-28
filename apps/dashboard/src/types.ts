@@ -80,6 +80,13 @@ export interface Source {
   stats: { chunks?: number; pages?: number; unreadablePages?: number };
   lastSyncedAt: string | null;
   createdAt: string;
+  /** Websites: read again every week by themselves. */
+  checkedWeekly?: boolean;
+  /** Websites: pages that had been read and now answer "not found" (a few, newest first). */
+  gonePages?: {
+    count: number;
+    pages: { url: string; goneAt: string; httpStatus: number | null }[];
+  };
 }
 
 export interface Faq {

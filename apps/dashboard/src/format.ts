@@ -65,6 +65,16 @@ export const KIND_LABELS: Record<Source['kind'], string> = {
   website: 'Website',
 };
 
+/** A page of a website as people know it: its path ("/offers"), or the address as it is. */
+export function pagePath(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return url;
+  }
+}
+
 /**
  * Our own replies are stored as Telegram HTML (bold, links). The dashboard shows them as plain
  * text: an inert parser (no scripts, no loading) only reads the text out, never renders HTML.

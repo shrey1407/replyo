@@ -26,7 +26,7 @@ import { createLogger, flushErrorReports, initSentry, reportError } from '@reply
 import { plugins } from '@replyo/plugins';
 import { createQueues, createWorkerConnection, enqueueEvent } from '@replyo/queue';
 import { createShutdown, redisReadinessCheck, runReadinessChecks } from '@replyo/shared';
-import { startJobWorkers } from './jobs.js';
+import { scheduleMaintenance, startJobWorkers } from './jobs.js';
 import { createSmtpMailer } from './mailer.js';
 import { createRedisPacer } from './pacer.js';
 
@@ -105,6 +105,8 @@ const core = {
   keyring,
   mailer,
   razorpay,
+  // Owners' emails link to the dashboard when the worker knows where it is.
+  ...(config.DASHBOARD_URL ? { dashboardUrl: config.DASHBOARD_URL } : {}),
   telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
   pepper: config.IDENTITY_HASH_PEPPER,
   privacyUrl: config.PRIVACY_POLICY_URL,
@@ -166,24 +168,8 @@ const workers = startJobWorkers({
 });
 shutdown.register({ name: 'job workers', close: () => workers.close() });
 
-// Housekeeping on a schedule (ARCHITECTURE §3). Schedulers live in Redis: however many
-// workers run, each tick runs once. Upserting is idempotent, so every start can do it.
-await queues.maintenance.upsertJobScheduler('reconcile', { every: 60_000 }, { name: 'reconcile' });
-await queues.maintenance.upsertJobScheduler(
-  'telegram-webhook-check',
-  { every: 15 * 60_000 },
-  { name: 'telegram-webhook-check' },
-);
-await queues.maintenance.upsertJobScheduler(
-  'skills-housekeeping',
-  { every: 60_000 },
-  { name: 'skills-housekeeping' },
-);
-await queues.maintenance.upsertJobScheduler(
-  'usage-alerts',
-  { every: 5 * 60_000 },
-  { name: 'usage-alerts' },
-);
+// Housekeeping on a schedule (ARCHITECTURE §3), the weekly website re-read included.
+await scheduleMaintenance(queues);
 
 let poller: TelegramPoller | undefined;
 if (config.TELEGRAM_TRANSPORT === 'polling') {

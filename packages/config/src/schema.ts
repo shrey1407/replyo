@@ -204,6 +204,11 @@ export const workerSection = z.object({
    * check wants the whole URL to be ours. Unset, it compares only the path.
    */
   APP_BASE_URL: optional(httpUrl()),
+  /**
+   * Where people use the dashboard, as the api has it: owners' emails from the worker (pages of
+   * a website gone) link to the bot there. Unset, they go without the link.
+   */
+  DASHBOARD_URL: optional(httpUrl()),
 });
 
 /** Only `bootstrap` (role passwords) and `seed` need these; plain `migrate` runs without them. */
@@ -345,6 +350,10 @@ export function withEnvironmentRules<T extends z.ZodObject>(schema: T) {
     }
     if (typeof env.APP_BASE_URL === 'string' && !env.APP_BASE_URL.startsWith('https://')) {
       fail('APP_BASE_URL', 'must be https in production');
+    }
+    // Emails link here, from the api and from the worker.
+    if (typeof env.DASHBOARD_URL === 'string' && !env.DASHBOARD_URL.startsWith('https://')) {
+      fail('DASHBOARD_URL', 'must be https in production');
     }
     if (
       Array.isArray(env.DASHBOARD_ORIGINS) &&

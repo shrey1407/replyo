@@ -111,8 +111,19 @@ export {
   DEFAULT_CRAWL_LIMITS,
   parseRobots,
   sitemapLocations,
+  type CrawledPage,
   type CrawlLimits,
+  type CrawlResult,
+  type SkippedPage,
 } from './knowledge/crawl.js';
+export {
+  gonePagesOf,
+  isGoneStatus,
+  pageFingerprint,
+  pagePath,
+  type GonePage,
+} from './knowledge/pages.js';
+export { findDueWebsites, startWeeklyRead, WEEKLY_READS } from './knowledge/recrawl.js';
 export {
   csvToSections,
   detectFileType,
@@ -289,6 +300,7 @@ export {
   dashboardLinks,
   existingAccountMessage,
   invitationEmail,
+  pagesGoneMessage,
   passwordResetEmail,
   twoStepChangedMessage,
   verifyEmailMessage,

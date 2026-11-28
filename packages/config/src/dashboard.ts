@@ -29,12 +29,10 @@ function dashboardRules<T extends z.ZodType<Record<string, unknown>>>(schema: T)
   return schema.superRefine((env, ctx) => {
     const fail = (key: string, message: string) =>
       ctx.addIssue({ code: 'custom', path: [key], message });
-    // Billing's own rules are in withEnvironmentRules: the worker has the keys too.
+    // Billing's own rules are in withEnvironmentRules: the worker has the keys too. So is the
+    // rule for DASHBOARD_URL, which the worker's emails link to.
     if (env.NODE_ENV !== 'production') return;
     if (env.AUTH_SECRET === DEV_AUTH_SECRET) fail('AUTH_SECRET', 'is the public development value');
-    if (typeof env.DASHBOARD_URL === 'string' && !env.DASHBOARD_URL.startsWith('https://')) {
-      fail('DASHBOARD_URL', 'must be https in production');
-    }
   });
 }
 

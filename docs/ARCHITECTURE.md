@@ -655,6 +655,27 @@ flowchart LR
     redirect is checked again; the size cap counts decompressed bytes (EC-E01 – EC-E05).
   - *Files* are kept in a `blobs` table for now (D-054). Content is managed from the command
     line until the dashboard (D-055).
+- **As built (weekly website re-read, migration 0027):**
+  - *Every week, by itself:* `recrawl-sources` (Sundays 04:00, Asia/Kolkata) re-reads websites
+    not read or tried for 6 days, of bots that aren't deleted, in accounts that aren't suspended
+    or closing (`due_website_sources`). It queues 10 at a time, as "Read again" does, and comes
+    back a minute later (the job moves itself to delayed, holding no worker) until none is due;
+    while the `ingest` queue still has 10 waiting it adds none, so an owner's own read never
+    waits behind more than one batch.
+  - *Only changed text is paid for:* on any re-read, of any kind of source, a piece whose exact
+    embedding input (title path + text) is in the live version, made by the current model,
+    keeps its vector; identical new pieces are embedded once. `llm_runs` records only what was
+    embedded (nothing embedded, no row). The whole-source hash still skips unchanged content.
+  - *Pages:* `kb_pages` remembers each page a website read reached (`ok`, with a fingerprint and
+    a title). A page that had been read and now answers 404 or 410 becomes `gone`; one merely
+    not reached (a time-out, no longer linked, a 5xx) is left as it was. A start page that
+    answers 404 or 410 fails the source as before and takes its pages with it: the bot stops
+    using them.
+  - *Owners hear once:* each newly gone page queues a `page_gone` notice in the email outbox; the
+    skills' minute job sends one email per website to the account's owners (not the bot's alert
+    address), linking to the bot's Content tab when the worker has `DASHBOARD_URL`. A page that
+    stays gone is not told again; one that comes back and goes again is. Changed and new pages
+    send nothing: the bot already has them.
 - **Hybrid search:**
   - *Meaning:* cosine distance on `embedding` through an HNSW index. pgvector ≥ 0.8 "iterative
     scans" stop the tenant and bot filters from starving the results.
@@ -807,6 +828,7 @@ Timestamps are `timestamptz` in UTC and shown in the account's timezone.
 | `kb_sources` | A bot's content: text, files, website, Q&A pairs | `bot_id`, `kind`, `status`, `error`, `version`, `revision` (D-056), `content_hash`, `blob_id`, `stats` |
 | `blobs` | Uploaded files, once per account (D-054) | `sha256`, `size_bytes`, `mime_type`, `content` |
 | `kb_chunks` | Searchable pieces | `bot_id`, `content`, `title_path`, `embedding vector(1536)`, `tsv`, `embedding_model`, `version` |
+| `kb_pages` | Each page a website source read (migration 0027) | `source_id`, `url`, `fingerprint` (SHA-256 of its text), `title`, `status` (ok / gone: answered 404 or 410 after being read), `http_status`, `first_seen_at`, `last_seen_at`, `gone_at` |
 | `faqs` | Owner-written Q&A pairs for one bot | `bot_id`; one chunk each; boosted |
 | `products` | Catalog | `sku` (unique per tenant), `name`, `price_paise`, `in_stock`, `url`, `attributes` |
 | `imported_orders` | Orders from CSV | `order_number`, `phone_e164`, `status`, `tracking_url`, `eta` — never embedded |
