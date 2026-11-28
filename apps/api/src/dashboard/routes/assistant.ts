@@ -129,6 +129,14 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     input: z.object({ bot_id: BotId, status: z.enum(['live', 'paused']) }),
   },
   {
+    name: 'delete_bot',
+    permission: 'bots:delete',
+    confirm: true,
+    description:
+      'Delete a bot for good: it stops answering at once, its website chat, Telegram and WhatsApp are disconnected and its content is removed (its conversations stay until the retention period ends). Only when the person clearly asks to delete that bot, never as a step of something else. The person is asked to confirm first.',
+    input: z.object({ bot_id: BotId }),
+  },
+  {
     name: 'add_allowed_website',
     permission: 'channels:manage',
     description:

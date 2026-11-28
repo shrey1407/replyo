@@ -2438,11 +2438,11 @@ D-030.*
 - **Decision:** (d). `POST /api/assistant/turn` (any member; 60 turns per 10 minutes) sends the
   conversation to the AI with only the tools the person's role allows — an agent gets "look up
   a bot" and "open a page", an owner also gets make a bot, add text / Q&A / a web page, rename
-  it, live or pause, allow a website and get the website code. The route never runs a tool: it checks each
+  it, live or pause, delete it, allow a website and get the website code. The route never runs a tool: it checks each
   proposed call against its schema and returns it. The browser (`assistant.tsx`) runs each one
   through the ordinary API in the person's own session, moves to the page where it happened and
   outlines it, and sends the results back for the next round: at most six rounds per message,
-  then words. Putting a bot live or pausing it waits for "Yes" in the panel. Tokens and keys
+  then words. Putting a bot live, pausing it or deleting it waits for "Yes" in the panel. Tokens and keys
   never reach the AI: the browser won't send a message with one, and the route cuts any that
   slip through (and card and Aadhaar numbers, as the bots do); Telegram's token goes into its
   form, which the assistant opens. Its knowledge is `assistant-guide.ts`, a short version of the
@@ -2467,6 +2467,12 @@ D-030.*
   And the bot list in the AI's context is sent fresh with each round, so after the rename it
   already showed the new name, and Haiku said the bot "was already named" that; the tool's
   result now says what the name was.
+- **Deleting, added the same day:** left out at first because it can't be undone, then asked
+  for. `delete_bot` is for owners only (`bots:delete`, as on the page) and always asks first,
+  with a red "Yes, delete it". The question names the bot from its ID in a freshly fetched
+  list, never from the AI's words, so if the AI mixed two bots up the person sees the one that
+  would really go. It is the page's own `DELETE`: channels disconnected, content removed,
+  conversations kept until retention ends, the handle never reused (D-074).
 - **Say it like this:** "The assistant plans with the LLM but acts through the same API as the
   buttons, in the user's own session — so it can never do more than the user could, and every
   action is audited like a click."

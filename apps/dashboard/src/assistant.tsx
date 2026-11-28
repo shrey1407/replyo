@@ -10,7 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { get, messageOf, patch, post } from './api';
+import { del, get, messageOf, patch, post } from './api';
 import { useCan } from './session';
 import type { ApiKey, Bot, BotSummary, Source, WebView } from './types';
 import { CopyButton } from './ui';
@@ -20,7 +20,7 @@ import { CopyButton } from './ui';
  * AI, which answers in words or with actions (tool calls). The actions run here, in the browser,
  * through the same API calls the dashboard's buttons make, with the person's own session: every
  * permission, plan limit, audit entry and live update is what a click would meet. Putting a bot
- * live or pausing it waits for the person to say yes. Each action moves the page to where it
+ * live, pausing it or deleting it waits for the person to say yes. Each action moves the page to where it
  * happened, so the person sees it done and learns where things are.
  */
 
@@ -49,7 +49,7 @@ type TurnAnswer =
 type Entry =
   | { id: number; kind: 'user' | 'assistant' | 'notice'; text: string }
   | { id: number; kind: 'done'; ok: boolean; text: string; to?: string; code?: string }
-  | { id: number; kind: 'confirm'; text: string; yes: string; answer?: boolean };
+  | { id: number; kind: 'confirm'; text: string; yes: string; danger?: boolean; answer?: boolean };
 type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never;
 type NewEntry = WithoutId<Entry>;
 
@@ -149,10 +149,16 @@ interface Tool {
   /** "Couldn't …": what failed, in the person's words. */
   failure: (args: Args, deps: Deps) => string;
   /** Ask first (the api marks these too). */
-  confirm?: (args: Args, deps: Deps) => { text: string; yes: string };
+  confirm?: (args: Args, deps: Deps) => Ask | Promise<Ask>;
   run: (args: Args, deps: Deps) => Promise<Outcome>;
 }
 type Args = Record<string, unknown>;
+/** A question for the person before an action; `danger` for one that can't be undone. */
+interface Ask {
+  text: string;
+  yes: string;
+  danger?: boolean;
+}
 
 const botsQuery = (queryClient: QueryClient) =>
   queryClient.fetchQuery({
@@ -160,9 +166,12 @@ const botsQuery = (queryClient: QueryClient) =>
     queryFn: () => get<{ bots: BotSummary[] }>('/api/bots'),
   });
 
+/** A bot as the page last listed it. */
+const botOf = (deps: Deps, botId: unknown): BotSummary | undefined =>
+  deps.queryClient.getQueryData<{ bots: BotSummary[] }>(['bots'])?.bots.find((b) => b.id === botId);
+
 function nameOf(deps: Deps, botId: unknown): string {
-  const bots = deps.queryClient.getQueryData<{ bots: BotSummary[] }>(['bots'])?.bots;
-  const name = bots?.find((b) => b.id === botId)?.name;
+  const name = botOf(deps, botId)?.name;
   return name ? `“${name}”` : 'the bot';
 }
 
@@ -271,9 +280,7 @@ const TOOLS: Record<string, Tool> = {
       const botId = id(a);
       const before = nameOf(deps, botId);
       // The bot list the AI sees next already has the new name: the result says what it was.
-      const was = deps.queryClient
-        .getQueryData<{ bots: BotSummary[] }>(['bots'])
-        ?.bots.find((b) => b.id === botId);
+      const was = botOf(deps, botId);
       const newName = typeof a.name === 'string';
       const newHandle = typeof a.handle === 'string';
       const bot = await patch<Bot>(`/api/bots/${botId}`, {
@@ -332,6 +339,38 @@ const TOOLS: Record<string, Tool> = {
           text: bot.status === 'live' ? `“${bot.name}” is live` : `Paused “${bot.name}”`,
           to: `/bots/${botId}/publish`,
         },
+      };
+    },
+  },
+  delete_bot: {
+    failure: (a, deps) => `delete ${nameOf(deps, a.bot_id)}`,
+    // The bot is named from its ID, freshly listed, never from the AI's words: if the AI mixed
+    // two bots up, the question names the one that would really go.
+    async confirm(a, deps) {
+      const { bots } = await botsQuery(deps.queryClient);
+      const bot = bots.find((b) => b.id === a.bot_id);
+      if (!bot) throw new Error('There is no bot with that bot_id in this account.');
+      return {
+        text: `Delete “${bot.name}”? It stops answering at once, its website chat, Telegram and WhatsApp are disconnected and its content is removed. This can't be undone.`,
+        yes: 'Yes, delete it',
+        danger: true,
+      };
+    },
+    async run(a, deps) {
+      const botId = id(a);
+      const name = botOf(deps, botId)?.name ?? 'the bot';
+      await del(`/api/bots/${botId}`);
+      // Off its pages first: they would find it gone.
+      deps.go('/');
+      deps.queryClient.removeQueries({ queryKey: ['bot', botId] });
+      await deps.queryClient.invalidateQueries({ queryKey: ['bots'] });
+      return {
+        result: {
+          ok: true,
+          deleted: name,
+          note: 'Its conversations stay until the retention period ends.',
+        },
+        done: { ok: true, text: `Deleted “${name}”` },
       };
     },
   },
@@ -598,9 +637,9 @@ export function Assistant(props: { open: boolean; onOpen: () => void; onClose: (
     currentBotId: () => BOT_IN_PATH.exec(pathname.current)?.[1],
   };
 
-  const askPerson = (ask: { text: string; yes: string }) =>
+  const askPerson = (ask: Ask) =>
     new Promise<boolean>((resolve) => {
-      const entryId = add({ kind: 'confirm', text: ask.text, yes: ask.yes });
+      const entryId = add({ kind: 'confirm', ...ask });
       answerConfirm.current = (yes) => {
         answerConfirm.current = null;
         setEntries((list) =>
@@ -618,17 +657,17 @@ export function Assistant(props: { open: boolean; onOpen: () => void; onClose: (
     }
     if (stopped.current) return JSON.stringify({ error: 'The person stopped the assistant.' });
     const args = call.args;
-    if (tool.confirm) {
-      const yes = await askPerson(tool.confirm(args, deps));
-      if (!yes) {
-        return JSON.stringify({
-          ok: false,
-          declined: true,
-          note: 'The person said no. Do not do it again unless they ask.',
-        });
-      }
-    }
     try {
+      if (tool.confirm) {
+        const yes = await askPerson(await tool.confirm(args, deps));
+        if (!yes) {
+          return JSON.stringify({
+            ok: false,
+            declined: true,
+            note: 'The person said no. Do not do it again unless they ask.',
+          });
+        }
+      }
       const outcome = await tool.run(args, deps);
       if (outcome.done) add({ kind: 'done', ...outcome.done });
       return JSON.stringify(outcome.result).slice(0, LIMITS.tool);
@@ -852,11 +891,18 @@ export function Assistant(props: { open: boolean; onOpen: () => void; onClose: (
               );
             case 'confirm':
               return (
-                <div key={entry.id} className="assistant-confirm">
+                <div
+                  key={entry.id}
+                  className={`assistant-confirm${entry.danger ? ' is-danger' : ''}`}
+                >
                   <p>{entry.text}</p>
                   {entry.answer === undefined ? (
                     <div className="row">
-                      <button type="button" onClick={() => answerConfirm.current?.(true)}>
+                      <button
+                        type="button"
+                        className={entry.danger ? 'danger' : undefined}
+                        onClick={() => answerConfirm.current?.(true)}
+                      >
                         {entry.yes}
                       </button>
                       <button

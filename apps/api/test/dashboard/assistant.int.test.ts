@@ -58,6 +58,7 @@ describe('the in-app assistant (D-117)', () => {
       'add_website_content',
       'bot_status',
       'create_bot',
+      'delete_bot',
       'get_website_code',
       'open_page',
       'rename_bot',
@@ -66,10 +67,11 @@ describe('the in-app assistant (D-117)', () => {
     expect(lastRequest().system).toContain('Their role in this account: owner');
     expect(lastRequest().system).toContain('They are on the page: /');
 
-    // Admins can't connect channels; agents only look things up and move around.
+    // Admins can't connect channels or delete bots; agents only look things up and move around.
     await admin.client.post('/api/assistant/turn', turn('hi'));
     expect(toolNames()).not.toContain('add_allowed_website');
     expect(toolNames()).not.toContain('get_website_code');
+    expect(toolNames()).not.toContain('delete_bot');
     expect(toolNames()).toContain('create_bot');
     expect(toolNames()).toContain('rename_bot');
     await agent.client.post('/api/assistant/turn', turn('hi'));
@@ -97,6 +99,7 @@ describe('the in-app assistant (D-117)', () => {
       toolCalls: [
         { name: 'create_bot', arguments: { name: 'Bakery Help', type: 'qa' } },
         { name: 'set_bot_status', arguments: { bot_id: botId, status: 'live' } },
+        { name: 'delete_bot', arguments: { bot_id: botId } },
         { name: 'add_text', arguments: { bot_id: 'not-a-bot', title: 'Hours', text: '9 to 5' } },
         { name: 'delete_everything', arguments: {} },
         { name: 'open_page', arguments: '{oops' },
@@ -110,6 +113,7 @@ describe('the in-app assistant (D-117)', () => {
     expect(answer.body.toolCalls).toMatchObject([
       { name: 'create_bot', args: { name: 'Bakery Help', type: 'qa' } },
       { name: 'set_bot_status', args: { bot_id: botId, status: 'live' }, confirm: true },
+      { name: 'delete_bot', args: { bot_id: botId }, confirm: true },
       { name: 'add_text', error: expect.stringMatching(/^Invalid arguments: bot_id/) as unknown },
       { name: 'delete_everything', error: 'That action is not available to you here.' },
       { name: 'open_page', error: 'The arguments were not valid JSON.' },
@@ -127,6 +131,14 @@ describe('the in-app assistant (D-117)', () => {
     );
     expect(fromAgent.body.toolCalls).toMatchObject([
       { name: 'create_bot', error: 'That action is not available to you here.' },
+    ]);
+    script = () => ({ toolCalls: [{ name: 'delete_bot', arguments: { bot_id: botId } }] });
+    const fromAdmin = await admin.client.post<{ toolCalls: Proposed[] }>(
+      '/api/assistant/turn',
+      turn('delete it'),
+    );
+    expect(fromAdmin.body.toolCalls).toMatchObject([
+      { name: 'delete_bot', error: 'That action is not available to you here.' },
     ]);
   });
 

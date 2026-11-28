@@ -268,7 +268,7 @@ export function Help() {
             type what you want: “make a Q&amp;A bot called Bakery Help”, “add our opening hours”,
             “rename it to Bakery Desk”, “put it on my website”, or “how do hand-overs work?”. It
             does each step for you and takes you to where it happened. It asks before putting a bot
-            live, and never needs a password, token or key.
+            live or deleting one, and never needs a password, token or key.
           </p>
         </div>
       </section>
