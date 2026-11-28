@@ -79,9 +79,11 @@ describe('API keys', () => {
       kind: 'secret',
       allowedOrigins: ['https://shop.example'],
     });
-    await expect(
-      webChat.resolveApiKey(w.pool, `${secret.key.slice(0, -1)}x`),
-    ).resolves.toBeUndefined();
+    // A key one character off. Not always "…x": a random key ends in "x" one time in 64, and
+    // then the "wrong" key is the right one (CI's first run on GitHub hit exactly that).
+    const wrong = `${secret.key.slice(0, -1)}${secret.key.endsWith('x') ? 'y' : 'x'}`;
+    expect(wrong).not.toBe(secret.key);
+    await expect(webChat.resolveApiKey(w.pool, wrong)).resolves.toBeUndefined();
     await webChat.revokeApiKey(w.harness.db, shop.tenantId, shop.botId, secret.info.id);
     await expect(webChat.resolveApiKey(w.pool, secret.key)).resolves.toBeUndefined();
   });
@@ -198,7 +200,10 @@ describe('sessions and who someone is (contract 1)', () => {
       tenantId: shop.tenantId,
       botId: shop.botId,
       identity: { kind: 'visitor', visitorId: visitor() },
-      ttlMs: -1,
+      // Expired a minute ago, not 1 ms ago: the expiry is set by this machine's clock and
+      // checked by Postgres's, and those can be a few milliseconds apart (Colima's VM runs
+      // ~11 ms behind the Mac). Real sessions last days, so the app itself doesn't care.
+      ttlMs: -60_000,
     });
     await expect(webChat.resolveWebSession(w.pool, short.token)).resolves.toBeUndefined();
 
