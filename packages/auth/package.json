@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@replyo/shared": "workspace:*",
-    "better-auth": "1.7.27",
+    "better-auth": "1.7.28",
     "pg": "^8.23.1"
   },
   "devDependencies": {
