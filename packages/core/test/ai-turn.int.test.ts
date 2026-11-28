@@ -522,6 +522,11 @@ describe('what never reaches the AI', () => {
     await clinic.receive(
       textUpdate('I have a fever, what should I take?', await consented(clinic)),
     );
-    expect(h.llm.requests[before]!.system).toContain('never give a diagnosis');
+    const system = h.llm.requests[before]!.system;
+    expect(system).toContain('never give a diagnosis');
+    // The AI raises the flag; it isn't told to write "call 112" itself, which a handover's
+    // fixed text used to replace (D-120).
+    expect(system).toContain('In an emergency, set emergency to true');
+    expect(system).not.toContain('tell them to call 112');
   });
 });

@@ -120,6 +120,7 @@ const HOW_IT_WORKS = [
   'Replyo saves it and, a couple of seconds later (so quick messages are read together), the AI reads it.',
   'It finds the closest pieces of that bot’s content — never another account’s.',
   'The AI writes the answer only from those pieces, in the customer’s language. If the answer isn’t there, it says so, and a Customer care bot can hand the chat to your team.',
+  'If someone may be in danger (fainted, chest pain, can’t breathe), every bot first sends Replyo’s own line: “Please call 112 now (108 for an ambulance)”. A Customer care bot also hands the chat to your team.',
   'The reply appears straight away, and the chat shows up in Conversations for you to read.',
 ];
 

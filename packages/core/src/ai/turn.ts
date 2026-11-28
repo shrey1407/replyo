@@ -88,6 +88,8 @@ export interface AiTurnResult {
   reason?: string;
   /** Outbound messages to put on the send queue. */
   sends: string[];
+  /** The AI said someone may be in danger: what was sent starts with the 112 line (D-120). */
+  emergency?: true;
 }
 
 /** Another turn holds this conversation: try again shortly, without using up a retry. */
@@ -595,6 +597,10 @@ export async function runAiTurn(
             : {}),
       });
     const lang: texts.Lang = answer?.understanding?.language === 'hi' ? 'hi' : p.lang;
+    // Someone may be in danger (D-120): whatever this turn sends starts with code's own 112/108
+    // line. It used to be the AI's words, and a handover's fixed text replaced them.
+    const emergency = answer?.emergency === true;
+    const urgent = (text: string) => (emergency ? texts.emergencyFirst(lang, text) : text);
     // The AI's short label for what was asked (Insights' top questions, D-112), kept on the
     // customer's own messages so retention and erasure take it with them. Not for hellos.
     const topic = topicOf(answer?.understanding);
@@ -616,7 +622,14 @@ export async function runAiTurn(
     let handoff: { reason: HandoffReason; note?: string } | undefined;
     if (p.bot.handoff) {
       if (p.overBudget) handoff = { reason: 'budget' };
-      else if (repeated) handoff = { reason: 'repeated' };
+      // Someone may be in danger: a person looks at once, whatever the AI decided (D-120).
+      else if (emergency) {
+        const note = answer?.effects?.handoff?.note;
+        handoff = {
+          reason: answer?.handoffReason ?? 'ai',
+          note: note ? `${texts.EMERGENCY_NOTE} ${note}` : texts.EMERGENCY_NOTE,
+        };
+      } else if (repeated) handoff = { reason: 'repeated' };
       else if (!llmDecision) {
         handoff = { reason: 'ai', note: `The AI could not answer (${failureKind}).` };
       } else if (llmDecision.needs_human) {
@@ -642,7 +655,7 @@ export async function runAiTurn(
         lang,
         business: p.bot.name,
       });
-      const id = await reply(text, 'system', 'command');
+      const id = await reply(urgent(text), 'system', 'command');
       if (handoff.reason === 'unsure') await gap();
       await settle(tx, pendingIds, 'answered');
       result = { status: 'handoff', reason: handoff.reason, sends: [id] };
@@ -652,11 +665,13 @@ export async function runAiTurn(
       // midnight once the budget is used up.
       await record(tx, 'error');
       const id = await reply(
-        texts.aiUnavailableNoHandoff(
-          p.lang,
-          p.bot.name,
-          p.bot.fallbackContact ?? null,
-          !p.overBudget,
+        urgent(
+          texts.aiUnavailableNoHandoff(
+            p.lang,
+            p.bot.name,
+            p.bot.fallbackContact ?? null,
+            !p.overBudget,
+          ),
         ),
         'system',
         'conversation',
@@ -672,7 +687,7 @@ export async function runAiTurn(
       // fixed text, not the AI's answer: it isn't counted as an AI reply.
       await record(tx, 'no_reply');
       const id = await reply(
-        texts.noHandoffText(p.lang, p.bot.name, p.bot.fallbackContact ?? null),
+        urgent(texts.noHandoffText(p.lang, p.bot.name, p.bot.fallbackContact ?? null)),
         'system',
         'conversation',
       );
@@ -685,14 +700,17 @@ export async function runAiTurn(
       await record(tx, 'no_reply');
       const share = answer.effects.identityNeeded === 'share_phone';
       const id = await reply(
-        share ? texts.sharePhoneAsk(lang, p.bot.name) : texts.loginForOrders(lang, p.bot.name),
+        urgent(
+          share ? texts.sharePhoneAsk(lang, p.bot.name) : texts.loginForOrders(lang, p.bot.name),
+        ),
         'system',
         'conversation',
         share ? { replyKeyboard: { requestPhone: texts.sharePhoneButton(lang) } } : {},
       );
       await settle(tx, pendingIds, 'answered');
       result = { status: 'replied', reason: 'identity_needed', sends: [id] };
-    } else if (llmDecision.no_reply) {
+    } else if (llmDecision.no_reply && !emergency) {
+      // (An emergency is never left unanswered: the reply below is then the 112 line alone.)
       await record(tx, 'no_reply');
       await settle(tx, pendingIds, 'skipped');
       result = { status: 'no_reply', sends: [] };
@@ -711,7 +729,7 @@ export async function runAiTurn(
           replyKeyboard = { requestPhone: texts.sharePhoneButton(lang) };
         }
       }
-      const id = await reply(text, 'ai', 'conversation', {
+      const id = await reply(urgent(text), 'ai', 'conversation', {
         sources: answer!.sources,
         notSure: llmDecision.not_sure,
         ...(replyKeyboard ? { replyKeyboard } : {}),
@@ -736,6 +754,7 @@ export async function runAiTurn(
         sends: [id],
       };
     }
+    if (emergency) result.emergency = true;
     await releaseLease(tx, conversationId, owner);
     return result;
   });

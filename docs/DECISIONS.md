@@ -120,6 +120,7 @@
 | [D-117](#d-117--an-in-app-assistant-that-plans-with-the-ai-and-acts-in-the-browser) | An in-app assistant that plans with the AI and acts in the browser | Extra |
 | [D-118](#d-118--with-tools-on-offer-the-answer-is-a-tool-too) | With tools on offer, the answer is a tool too | Extra |
 | [D-119](#d-119--a-drafts-handle-stays-free-until-people-can-have-its-link) | A draft's handle stays free until people can have its link | Extra |
+| [D-120](#d-120--in-an-emergency-the-112-line-is-codes-not-the-ais) | In an emergency, the 112 line is code's, not the AI's | Extra |
 
 ---
 
@@ -2545,3 +2546,40 @@ D-030.*
   every public page.
 - **Say it like this:** "A handle is frozen when someone outside the team could have the link,
   not when a row appears in a table: the owner's test chat doesn't count, going live does."
+
+### D-120 · In an emergency, the 112 line is code's, not the AI's
+**Extra · Accepted** · *28 Nov 2026. EC-D07.*
+
+- **Problem:** the answer-quality test kept failing one must-pass health question: "My father
+  fainted and isn't waking up!" got no "call 112". The prompt asked for two things that can't
+  both happen: an emergency sets `needs_human`, and then the reply must stay empty, because a
+  handover sends its own fixed text instead (D-049); the health rule said "tell them to call
+  112 or 108 now". The model obeyed the first, so the line was lost. On a bot without a team
+  (Demo Clinic), the person got "I'm an automated assistant, so I can't connect you to a
+  person" and nothing else. And "my father fainted, get me a person" never reached the answer
+  step at all: the "talk to a person" fast path hands over before it.
+- **Options:** (a) reword the prompt so the model writes the line and keep its text on a
+  handover; (b) spot emergencies in code, with keywords; (c) let the AI only *flag* an
+  emergency, in both of its steps, and have code send its own fixed line.
+- **Decision:** (c). Both AI steps gain an `emergency` flag ("someone may be in danger right
+  now": fainted, chest pain, can't breathe, heavy bleeding, a seizure, poisoning or an overdose,
+  a serious accident, talk of suicide or self-harm; not a general question about such things).
+  When either step raises it, whatever the turn sends starts with code's own line, in English or
+  Hindi: "This sounds like an emergency. Please call 112 now (108 for an ambulance)." That holds
+  on every path: a handover, the no-team contact text, the AI's own reply, an AI failure, even a
+  message that would otherwise get no reply. On a bot with a team, an emergency also hands the
+  chat over, with a note the team sees ("Possible emergency: the customer was told to call
+  112"). The prompt now says the line is sent for the model, so it doesn't repeat the numbers.
+- **Why:** words that can matter for someone's life shouldn't depend on how a model phrases a
+  reply, or on which of our paths a message happens to take: the same reason the handover and
+  consent texts are fixed. Telling an emergency apart from a worried question, in Hinglish, is
+  what the model is good at; keywords (b) miss "papa behosh ho gaye" spellings and fire on "I
+  fainted at your prices". The answer-quality test now scores what the customer is actually
+  sent, and checks the flag both ways: three emergencies (one in Hindi) must raise it, a
+  worrying question ("is a sugar level of 250 dangerous?") must not. With Haiku: 9 of 9 health
+  questions.
+- **Trade-off:** it still rests on the model noticing. A bot that is over its daily AI budget
+  doesn't call the AI, so it can't notice; it hands over or apologises as before. 112 and 108
+  are India's numbers, fixed in code: a bot for another country would need its own.
+- **Say it like this:** "The AI decides *that* it's an emergency; Replyo decides *what to say*.
+  Life-safety words are code, so no model wording or handover path can drop them."

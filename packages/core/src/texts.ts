@@ -97,6 +97,23 @@ export const noHandoffText = (lang: Lang, business: string, contact: string | nu
   return contact ? `${base} ${html`You can reach ${business} at ${contact}.`}` : base;
 };
 
+/**
+ * Someone may be in danger (D-120). Code's own words, never the AI's: a handover or a "no person
+ * here" text used to replace the AI's reply, and its "call 112" line went with it. 112 is
+ * India's emergency number; 108 its ambulance.
+ */
+export const emergencyLine = (lang: Lang): string =>
+  lang === 'hi'
+    ? 'यह आपात स्थिति लगती है। कृपया अभी 112 पर कॉल करें (एम्बुलेंस के लिए 108)।'
+    : 'This sounds like an emergency. Please call 112 now (108 for an ambulance).';
+
+/** The emergency line first, then whatever the bot was going to send (D-120). */
+export const emergencyFirst = (lang: Lang, text: string): string =>
+  [emergencyLine(lang), text.trim()].filter(Boolean).join('\n\n');
+
+/** What the team sees on a handover the AI flagged as an emergency (English, like every note). */
+export const EMERGENCY_NOTE = 'Possible emergency: the customer was told to call 112.';
+
 export const handoffText: Template = (lang, business) =>
   lang === 'hi'
     ? html`ठीक है — ${business} से कोई व्यक्ति यहीं जवाब देगा।`

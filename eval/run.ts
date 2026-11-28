@@ -33,6 +33,7 @@ import {
   importProductCsv,
   ingestSource,
   setOpeningHours,
+  texts,
   webChat,
   type AnswerDependencies,
   type AnswerOutcome,
@@ -117,6 +118,12 @@ function watched(toolbox: Toolbox, called: string[]): Toolbox {
   };
 }
 
+/** What the customer is sent (D-120): in an emergency, code's own 112 line comes first. */
+function shownText(outcome: AnswerOutcome): string {
+  const lang = outcome.understanding?.language === 'hi' ? 'hi' : 'en';
+  return outcome.emergency ? texts.emergencyFirst(lang, outcome.reply) : outcome.reply;
+}
+
 /** What a reply must (and mustn't) say; an empty list means it passed. */
 function score(golden: Golden, outcome: AnswerOutcome, called: string[]): string[] {
   const { expect } = golden;
@@ -129,7 +136,10 @@ function score(golden: Golden, outcome: AnswerOutcome, called: string[]): string
     ];
   }
   const failures: string[] = missing.map((name) => `didn't call ${name}`);
-  const reply = outcome.reply.toLowerCase();
+  const reply = shownText(outcome).toLowerCase();
+  if (expect.emergency !== undefined && Boolean(outcome.emergency) !== expect.emergency) {
+    failures.push(`emergency was ${Boolean(outcome.emergency)}`);
+  }
   if (expect.needsHuman !== undefined && d.needs_human !== expect.needsHuman) {
     failures.push(`needs_human was ${d.needs_human}`);
   }
@@ -335,7 +345,9 @@ function report(scored: Scored[]): void {
     console.log(
       `${mark} [${s.golden.bot}/${s.golden.category}/${s.golden.lang}] ${s.golden.question}`,
     );
-    console.log(`     → ${(s.outcome?.reply || describe(s.outcome)).replace(/\n/g, ' ')}`);
+    console.log(
+      `     → ${((s.outcome && shownText(s.outcome)) || describe(s.outcome)).replace(/\n/g, ' ')}`,
+    );
     if (s.called.length > 0) console.log(`     tools: ${s.called.join(', ')}`);
     if (s.failures.length > 0) console.log(`     ✗ ${s.failures.join('; ')}`);
   }

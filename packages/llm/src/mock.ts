@@ -45,6 +45,9 @@ const DEVANAGARI = /[ऀ-ॿ]/;
 const ANGRY =
   /\b(?:worst|pathetic|useless|fraud|cheat(?:ers?)?|scam|disgusting|furious|fed up|bakwas|bekaar|ghatiya|chor)\b|!!!/i;
 const SHOUTING = /\b[A-Z]{4,}(?:\s+[A-Z]{2,}){2,}\b/;
+/** Someone may be in danger right now (D-120), in English, Hinglish and Hindi. */
+const EMERGENCY =
+  /\b(?:fainted|fainting|unconscious|(?:won'?t|isn'?t|not) waking up|not breathing|can'?t breathe|chest pain|heart attack|seizure|overdose|poisoned|bleeding (?:heavily|a lot)|heavy bleeding|suicide|kill (?:my|him|her)self|behosh)\b|बेहोश|सांस नहीं|आत्महत्या/i;
 /** Words too common to say what a question is about. */
 const STOP_WORDS = new Set(
   (
@@ -94,6 +97,7 @@ function mockUnderstand(last: string): Record<string, unknown> {
     search_query_en: intent === 'question' ? last.replace(/\s+/g, ' ').slice(0, 300) : '',
     topic: words.slice(0, 3).join(' ') || 'other',
     angry: ANGRY.test(last) || SHOUTING.test(last),
+    emergency: EMERGENCY.test(last),
   };
 }
 
@@ -277,7 +281,8 @@ function mockToolAnswer(results: string[]): Record<string, unknown> {
 
 /**
  * Answers the schemas core uses: `understand` (D-012), and the reply (`reply`, `no_reply`,
- * `needs_human`, `not_sure`, `sources`): skips "ok" and "thanks", hands "talk to a person"
+ * `needs_human`, `emergency`, `not_sure`, `sources`): skips "ok" and "thanks", flags "my father
+ * fainted" as an emergency, hands "talk to a person"
  * over, asks for a tool when one helps (and then reports what it returned), answers from
  * REFERENCE when the prompt has it, and otherwise echoes the question.
  */
@@ -293,6 +298,10 @@ export function defaultMockReply(request: LlmRequest): Record<string, unknown> {
   const nothing = { not_sure: false, sources: [] };
   if (SKIP_WORDS.test(lastLine))
     return { reply: '', no_reply: true, needs_human: false, ...nothing };
+  // Like a real model: flag it, write nothing; core sends its own 112 line (D-120).
+  if (EMERGENCY.test(last)) {
+    return { reply: '', no_reply: false, needs_human: false, ...nothing, emergency: true };
+  }
   if (HUMAN_WORDS.test(last)) return { reply: '', no_reply: false, needs_human: true, ...nothing };
   const after = request.messages.slice(userAt + 1);
   const results = after.flatMap((m) => (m.role === 'tool' ? [m.content] : []));

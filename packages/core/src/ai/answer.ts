@@ -118,6 +118,12 @@ export interface AnswerOutcome {
   effects?: TurnEffects;
   /** Why the answer hands over, when it does (Phase 5's handoff triggers). */
   handoffReason?: HandoffReason;
+  /**
+   * Someone may be in danger right now, said by either AI step (D-120). Whatever is sent then
+   * starts with code's own 112/108 line (texts.emergencyFirst); on a bot with a person behind
+   * it, the chat is handed over too.
+   */
+  emergency?: boolean;
 }
 
 const UNDERSTAND_HISTORY = 6;
@@ -128,6 +134,7 @@ const decided = (fields: Partial<ReplyDecision>): ReplyDecision => ({
   reply: '',
   no_reply: false,
   needs_human: false,
+  emergency: false,
   not_sure: false,
   sources: [],
   ...fields,
@@ -297,6 +304,8 @@ export async function composeAnswer(
   if (input.hasContent) {
     const understanding = await understand(deps, input, outcome.calls);
     if (understanding) outcome.understanding = understanding;
+    // Before the fast paths: "my father fainted, get me a person" never reaches the answer step.
+    if (understanding?.emergency) outcome.emergency = true;
     // Fast paths (§6, step 5): no search and no answer call.
     if (understanding?.wants_human) {
       outcome.decision = decided({ needs_human: true });
@@ -347,6 +356,8 @@ export async function composeAnswer(
     : undefined;
   if (session) outcome.effects = session.effects;
   const toolResults = await answerWithTools(deps, input, outcome, reference, session);
+  // Read before a handoff replaces the decision below, which would forget it.
+  if (outcome.decision?.emergency) outcome.emergency = true;
 
   // handoff_to_human asked for a person: that decision stands, whatever the model wrote after.
   if (session?.effects.handoff) {
@@ -461,8 +472,10 @@ async function answerWithTools(
       return failed(new LlmError('invalid_output', 'the reply had the wrong shape'), call);
     }
     if (!parsed.data.no_reply && !parsed.data.needs_human && !parsed.data.reply.trim()) {
-      // An empty reply is fine when a tool already decided what happens next.
+      // An empty reply is fine when a tool already decided what happens next, or in an
+      // emergency, where code's own 112 line is the message (D-120).
       if (
+        !parsed.data.emergency &&
         !session?.effects.handoff &&
         !session?.effects.identityNeeded &&
         !session?.effects.leadConsent

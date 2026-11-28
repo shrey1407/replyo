@@ -31,6 +31,11 @@ const rendered = (lang: texts.Lang): [string, string][] => [
   ],
   ['mediaFallback', texts.mediaFallback(lang, business)],
   ['privateChatsOnly', texts.privateChatsOnly('asha_clinic_bot')],
+  ['emergencyLine', texts.emergencyLine(lang)],
+  [
+    'emergencyFirst before a handover',
+    texts.emergencyFirst(lang, texts.handoffText(lang, business)),
+  ],
 ];
 
 describe.each(['en', 'hi'] as const)('fixed customer texts (%s)', (lang) => {
@@ -54,6 +59,20 @@ describe.each(['en', 'hi'] as const)('fixed customer texts (%s)', (lang) => {
 
   it.each(rendered(lang))('%s fits in one Telegram message', (_name, text) => {
     expect(text.length).toBeLessThanOrEqual(telegram.TELEGRAM_LIMITS.maxTextLength);
+  });
+});
+
+describe('emergencies (D-120)', () => {
+  it.each(['en', 'hi'] as const)('the line names both numbers (%s)', (lang) => {
+    expect(texts.emergencyLine(lang)).toContain('112');
+    expect(texts.emergencyLine(lang)).toContain('108');
+  });
+
+  it('comes first, alone when there is nothing else to say', () => {
+    expect(texts.emergencyFirst('en', '  Stay with him.\n')).toBe(
+      `${texts.emergencyLine('en')}\n\nStay with him.`,
+    );
+    expect(texts.emergencyFirst('en', '')).toBe(texts.emergencyLine('en'));
   });
 });
 

@@ -527,7 +527,10 @@ of three places:
 A customer-care bot hands a chat to a person when they ask, when they're upset, when the AI is
 unsure twice or hears the same question three times, when a lookup keeps failing, or when the
 day's AI budget is used up ([D-086](docs/DECISIONS.md)). The message knows your hours ("a person
-will reply here tomorrow at 10:00"), and the agent gets a short AI summary. A lead-capture bot
+will reply here tomorrow at 10:00"), and the agent gets a short AI summary. When someone may be
+in danger (fainted, chest pain, can't breathe), every bot's message starts with Replyo's own
+"Please call 112 now (108 for an ambulance)", and a customer-care bot hands the chat over too: the
+AI only flags the emergency, the words are code's ([D-120](docs/DECISIONS.md)). A lead-capture bot
 asks interested people for their name and number — once, under a fixed consent line — and saves
 them only when they answer ([D-087](docs/DECISIONS.md)).
 
