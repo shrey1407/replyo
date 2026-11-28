@@ -226,3 +226,18 @@ export const conversationNotes = pgTable('conversation_notes', {
   text: text('text').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * The inbox's saved replies: answers the team writes once and puts into the reply box by
+ * typing "/" and the shortcut. One list per account, for every bot's chats.
+ */
+export const savedReplies = pgTable('saved_replies', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  /** 1–30 lowercase letters, digits and hyphens; one of each per account. */
+  shortcut: text('shortcut').notNull(),
+  body: text('body').notNull(),
+  /** Who wrote it or changed it last. */
+  updatedBy: uuid('updated_by'),
+  ...timestamps,
+});

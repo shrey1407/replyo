@@ -17,6 +17,7 @@ import { Help } from './pages/help';
 import { Insights } from './pages/insights';
 import { Layout, NotFound } from './pages/layout';
 import { PrivacyPage } from './pages/privacy';
+import { SavedReplies } from './pages/saved-replies';
 import { SignUp, VerifyEmail } from './pages/sign-up';
 import { RouteError } from './ui';
 
@@ -60,6 +61,8 @@ const router = createBrowserRouter([
         ],
       },
       { path: 'inbox', element: <Inbox /> },
+      // Before a chat's address: React Router prefers the fixed segment anyway.
+      { path: 'inbox/saved-replies', element: <SavedReplies /> },
       { path: 'inbox/:conversationId', element: <Inbox /> },
       { path: 'leads', element: <Leads /> },
       { path: 'conversations', element: <Conversations /> },

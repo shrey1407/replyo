@@ -30,7 +30,17 @@ import { idParam, readBody } from '../input.js';
  * the leads. Every change is a hint on the live connection, so other screens catch up.
  */
 
-const Reply = z.object({ text: z.string().min(1).max(AGENT_REPLY_MAX) }).strict();
+const Reply = z
+  .object({
+    text: z.string().min(1).max(AGENT_REPLY_MAX),
+    // The AI draft the reply started from (inbox-helpers.ts), as the browser got it: the reply
+    // keeps only how much of it was changed, worked out here, never the draft's text.
+    aiDraft: z
+      .object({ id: z.uuid(), text: z.string().min(1).max(AGENT_REPLY_MAX) })
+      .strict()
+      .optional(),
+  })
+  .strict();
 const Note = z.object({ text: z.string().min(1).max(NOTE_MAX) }).strict();
 const Assign = z.object({ userId: z.string().uuid() }).strict();
 const FILTERS = ['waiting', 'mine', 'open', 'done'] as const;
@@ -157,11 +167,12 @@ export function inboxRoutes(ctx: DashboardContext): RouteSpec[] {
       async handler(req, res) {
         const { tenantId, user } = member(res);
         const id = idParam(req, 'conversationId', 'That conversation');
-        const { text } = readBody(req, Reply);
+        const { text, aiDraft } = readBody(req, Reply);
         const messageId = await replyAsAgent(db, tenantId, {
           conversationId: id,
           userId: user.id,
           text,
+          ...(aiDraft ? { aiDraft } : {}),
         });
         await ctx.queueSend(tenantId, messageId);
         changed(tenantId, id);

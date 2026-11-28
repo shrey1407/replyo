@@ -14,6 +14,8 @@ const REFRESH: Record<string, string[]> = {
   'gap.updated': ['gaps'],
   'conversation.updated': ['conversations', 'messages', 'conversation', 'inbox', 'work', 'leads'],
   'message.updated': ['messages', 'conversations', 'inbox', 'work'],
+  // The inbox's saved replies: the reply box's "/" list and the page that edits them.
+  'saved-reply.updated': ['saved-replies'],
 };
 
 export function connectLive(

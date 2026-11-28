@@ -323,6 +323,25 @@ export interface ConversationWork {
   team: { id: string; name: string }[];
 }
 
+/** One of the account's saved replies: typed into the reply box as "/" and its shortcut. */
+export interface SavedReply {
+  id: string;
+  shortcut: string;
+  body: string;
+  updatedBy: { id: string; name: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A reply the AI wrote for the person to check and send (never sent by itself). */
+export interface AiDraft {
+  /** Sent back with the reply, which keeps how much of the draft was changed. */
+  id: string;
+  text: string;
+  sources: { title: string; url?: string; page?: number }[];
+  notSure: boolean;
+}
+
 export interface Lead {
   id: string;
   botId: string;

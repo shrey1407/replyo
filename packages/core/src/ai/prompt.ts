@@ -196,6 +196,8 @@ export function systemPrompt(
   channel: ChannelType,
   reference?: ReferencePiece[],
   tools: readonly string[] = [],
+  /** draft: the inbox's AI draft, which a person from the team checks and sends themselves. */
+  options: { draft?: boolean } = {},
 ): string {
   const name = clip(bot.name, 120);
   const contact = clip(bot.fallbackContact, 300);
@@ -253,6 +255,12 @@ export function systemPrompt(
       // Not "tell them to call 112": with needs_human the reply is dropped for the handover
       // text, and that line was lost with it (D-120). The flag makes code send it instead.
       `Health topics: never give a diagnosis, a dosage or medical advice. In an emergency, set emergency to true${bot.handoff ? ' and needs_human to true' : ''}: the message telling them to call 112 or 108 is sent for you.`,
+    );
+  }
+  if (options.draft) {
+    // The person they asked for is there now, so a draft is always a reply (the inbox's AI draft).
+    rules.push(
+      `Someone from ${name}'s team is handling this chat now. Your reply is a draft for them: they will check it, change it if needed and send it as their own, so write it in the team's voice, not as an AI. Always write a reply they could send now, even if the person asked for someone or is upset (someone is with them now): never leave reply empty, set no_reply and needs_human to false, and don't offer to connect them with anyone.`,
     );
   }
   const profile = [

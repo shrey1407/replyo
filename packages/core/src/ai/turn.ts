@@ -180,6 +180,37 @@ function settle(tx: TenantTx, ids: string[], aiState: 'answered' | 'skipped' | '
   return tx.update(messages).set({ aiState }).where(inArray(messages.id, ids));
 }
 
+/**
+ * The chat so far as the model reads it, oldest first: the newest `limit` messages (before
+ * `before`, when given), only real conversation (no commands or notices), and only replies that
+ * really went out. Used by the AI turn and by the inbox's AI drafts, so both read a chat alike.
+ */
+export async function chatHistory(
+  tx: TenantTx,
+  conversationId: string,
+  options: { before?: Date; limit?: number } = {},
+): Promise<PromptMessage[]> {
+  const recent = await tx
+    .select({ direction: messages.direction, kind: messages.kind, text: messages.text })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.purpose, 'conversation'),
+        options.before ? lt(messages.createdAt, options.before) : undefined,
+        or(eq(messages.direction, 'inbound'), inArray(messages.status, [...SENT_STATUSES])),
+      ),
+    )
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(options.limit ?? HISTORY_LIMIT);
+  return recent.reverse().map((m) => ({
+    from: m.direction === 'inbound' ? 'customer' : 'business',
+    kind: m.kind,
+    // Our replies are stored as Telegram HTML; the model reads plain text.
+    text: m.direction === 'outbound' && m.text ? telegram.stripHtml(m.text) : m.text,
+  }));
+}
+
 async function prepare(
   tx: TenantTx,
   job: AiTurnJob,
@@ -373,20 +404,7 @@ async function prepare(
     .limit(1);
 
   // Recent history before this burst, oldest first; only real conversation, only what was sent.
-  const firstPending = pending[0]!;
-  const recent = await tx
-    .select({ direction: messages.direction, kind: messages.kind, text: messages.text })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.conversationId, job.conversationId),
-        eq(messages.purpose, 'conversation'),
-        lt(messages.createdAt, firstPending.createdAt),
-        or(eq(messages.direction, 'inbound'), inArray(messages.status, [...SENT_STATUSES])),
-      ),
-    )
-    .orderBy(desc(messages.createdAt), desc(messages.id))
-    .limit(HISTORY_LIMIT);
+  const history = await chatHistory(tx, job.conversationId, { before: pending[0]!.createdAt });
 
   return {
     kind: 'ready',
@@ -398,12 +416,7 @@ async function prepare(
         payload,
         providerMessageId,
       })),
-      history: recent.reverse().map((m) => ({
-        from: m.direction === 'inbound' ? 'customer' : 'business',
-        kind: m.kind,
-        // Our replies are stored as Telegram HTML; the model reads plain text.
-        text: m.direction === 'outbound' && m.text ? telegram.stripHtml(m.text) : m.text,
-      })),
+      history,
       channelType: channel.type,
       channelId: channel.id,
       chatId: leased.externalChatId,

@@ -54,6 +54,13 @@ function statusOf(code: string): number {
       'not_failed',
       // Suspended or waiting to be deleted (D-108).
       'account_paused',
+      // Saved replies: a shortcut in use, or the list full.
+      'shortcut_taken',
+      'too_many',
+      // AI drafts: the bot's budget is used up, nothing to answer, or no draft came back.
+      'over_budget',
+      'nothing_to_answer',
+      'no_draft',
     ].includes(code)
   ) {
     return 409;
@@ -61,6 +68,7 @@ function statusOf(code: string): number {
   if (code === 'meta_unreachable' || code === 'telegram_setup_failed' || code === 'unavailable') {
     return 502;
   }
+  if (code === 'ai_unavailable') return 503;
   if (code === 'too_big') return 413;
   return 400;
 }

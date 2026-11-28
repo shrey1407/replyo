@@ -82,6 +82,12 @@ export interface AnswerInput {
   skills?: BotSkills;
   /** The chat, for tools that act for the customer. Absent in `replyo ask` and the eval. */
   chat?: ToolChat;
+  /**
+   * A draft for the team (the inbox's AI draft), which a person checks and sends: it always
+   * gets a reply, so the understand step's shortcuts (asked for a person, angry, thanks) are
+   * skipped and the prompt says it's a draft. Its caller gives it no tools: a draft never acts.
+   */
+  draft?: boolean;
 }
 
 /** One model call, for `llm_runs`. */
@@ -349,18 +355,18 @@ export async function composeAnswer(
     // Before the fast paths: "my father fainted, get me a person" never reaches the answer step.
     if (understanding?.emergency) outcome.emergency = true;
     // Fast paths (§6, step 5): no search and no answer call.
-    if (understanding?.wants_human) {
+    if (understanding?.wants_human && !input.draft) {
       outcome.decision = decided({ needs_human: true });
       outcome.handoffReason = 'asked';
       return outcome;
     }
     // An angry person gets a person, when the bot has one (a handoff trigger, D-086).
-    if (understanding?.angry && input.bot.handoff) {
+    if (understanding?.angry && input.bot.handoff && !input.draft) {
       outcome.decision = decided({ needs_human: true });
       outcome.handoffReason = 'angry';
       return outcome;
     }
-    if (understanding?.intent === 'thanks') {
+    if (understanding?.intent === 'thanks' && !input.draft) {
       outcome.decision = decided({ no_reply: true });
       return outcome;
     }
@@ -432,6 +438,7 @@ async function answerWithTools(
     input.channel,
     reference,
     definitions.map((d) => d.name),
+    { draft: input.draft === true },
   );
   const deadline = Date.now() + ANSWER_BUDGET_MS;
   const toolResults: string[] = [];

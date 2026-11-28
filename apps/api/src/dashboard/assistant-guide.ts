@@ -28,7 +28,9 @@ Replyo makes AI chat bots that answer a business's customers from the business's
 - WhatsApp: needs a verified Meta business and its own WhatsApp Cloud API app; set up on Publish.
 
 ## Pages
-Bots (all bots), Inbox (chats waiting for a person: Take, reply, Resolve or Back to the AI),
+Bots (all bots), Inbox (chats waiting for a person: Take, reply, Resolve or Back to the AI; in
+the reply box, type / and a shortcut for a saved reply, or press "Draft with AI" for a reply to
+check and send; owners and admins write saved replies under Inbox → Saved replies),
 Conversations (every chat), Leads (people who left details; Download CSV), Insights (how the bots
 are doing), Costs (what the AI costs; each bot has a daily budget), Team (invite owners, admins,
 agents), Billing (plans; demo prices, Razorpay test mode), Audit log (who changed what), Account

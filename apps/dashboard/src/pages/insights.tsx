@@ -17,6 +17,7 @@ import {
   Table,
   ThumbsUp,
   UserRoundCheck,
+  WandSparkles,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -62,6 +63,8 @@ interface InsightsData {
   leadsPerDay: { day: string; saved: number }[];
   telegramConsent: { asked: number; agreed: number };
   helpful: { up: number; down: number };
+  /** The team's replies that started as an AI draft; how much was changed, from 0 to 1. */
+  aiDrafts: { sent: number; changedAverage: number | null };
   definitions: Record<string, string>;
 }
 
@@ -465,6 +468,17 @@ function Report(props: {
           value={share(d.telegramConsent.agreed, d.telegramConsent.asked)}
           detail={`${d.telegramConsent.agreed} of ${d.telegramConsent.asked} shown the notice`}
         />
+        <StatTile
+          icon={WandSparkles}
+          label="AI drafts"
+          value={`${d.aiDrafts.sent.toLocaleString('en-IN')} sent`}
+          detail={
+            d.aiDrafts.changedAverage === null
+              ? 'None in this period'
+              : `changed ${Math.round(d.aiDrafts.changedAverage * 100)}% on average`
+          }
+          testId="kpi-ai-drafts"
+        />
       </div>
 
       <div className="settings-grid-2">
@@ -640,6 +654,7 @@ function Report(props: {
             Leads: d.definitions.leads,
             'Agreed to the AI on Telegram': d.definitions.telegramConsent,
             'Helpful answers': d.definitions.helpful,
+            'AI drafts': d.definitions.aiDrafts,
           }).map(([term, meaning]) => (
             <div key={term}>
               <dt>{term}</dt>

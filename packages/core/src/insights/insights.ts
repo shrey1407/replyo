@@ -44,6 +44,8 @@ export const INSIGHT_DEFINITIONS = {
   telegramConsent:
     'Telegram customers shown the notice in the period, and how many agreed before the AI answered them.',
   helpful: 'Web chat visitors’ 👍 and 👎 on the AI’s answers.',
+  aiDrafts:
+    'Replies from the team that started as an AI draft in the inbox, and how much of the draft they changed before sending, on average: 0% sent as the AI wrote it, 100% rewritten.',
 } as const;
 
 interface Metrics {
@@ -208,6 +210,17 @@ export async function insightsFor(
         JOIN channels ch ON ch.id = c.channel_id
         JOIN contacts ct ON ct.id = c.contact_id
        WHERE ${inWindow(sql`fb.updated_at`)} AND ${chatFilter}`);
+    // The team's replies that started as an AI draft, and how much each was changed (0 to 1,
+    // kept on the reply when it was sent; the draft's text never is).
+    const drafts = await tx.execute<{ sent: number; changed: string | number | null }>(sql`
+      SELECT count(*)::int AS sent, avg((m.payload -> 'ai_draft' ->> 'changed')::numeric) AS changed
+        FROM messages m
+        JOIN conversations c ON c.id = m.conversation_id
+        JOIN channels ch ON ch.id = c.channel_id
+        JOIN contacts ct ON ct.id = c.contact_id
+       WHERE m.direction = 'outbound' AND m.author = 'agent' AND m.payload ? 'ai_draft'
+         AND ${inWindow(sql`m.created_at`)} AND ${chatFilter}`);
+    const draftRow = drafts.rows[0];
 
     return {
       timezone: w.timezone,
@@ -235,6 +248,14 @@ export async function insightsFor(
       leadsPerDay: leads.rows.map((r) => ({ day: r.day, saved: r.saved })),
       telegramConsent: consent.rows[0] ?? { asked: 0, agreed: 0 },
       helpful: feedback.rows[0] ?? { up: 0, down: 0 },
+      aiDrafts: {
+        sent: draftRow?.sent ?? 0,
+        /** From 0 to 1; null when none were sent. */
+        changedAverage:
+          draftRow?.changed === null || draftRow?.changed === undefined
+            ? null
+            : Math.round(Number(draftRow.changed) * 1_000) / 1_000,
+      },
       definitions: INSIGHT_DEFINITIONS,
     };
   });

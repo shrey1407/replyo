@@ -1,6 +1,13 @@
 import type { AuthService } from '@replyo/auth';
 import type { DashboardConfig } from '@replyo/config';
-import type { BillingDependencies, Mailer, SafeFetcher, Source } from '@replyo/core';
+import type {
+  AiDraftDependencies,
+  AiSettings,
+  BillingDependencies,
+  Mailer,
+  SafeFetcher,
+  Source,
+} from '@replyo/core';
 import type { Keyring } from '@replyo/crypto';
 import type { Db } from '@replyo/db';
 import type { LlmProvider } from '@replyo/llm';
@@ -21,7 +28,13 @@ export interface LiveEvents {
 }
 
 export type LiveEventName =
-  'source.updated' | 'bot.updated' | 'conversation.updated' | 'message.updated' | 'gap.updated';
+  | 'source.updated'
+  | 'bot.updated'
+  | 'conversation.updated'
+  | 'message.updated'
+  | 'gap.updated'
+  // The inbox's saved replies: added, changed or deleted.
+  | 'saved-reply.updated';
 
 export interface DashboardContext {
   db: Db;
@@ -46,6 +59,9 @@ export interface DashboardContext {
   billing: BillingDependencies;
   /** The in-app assistant's AI (D-117): the same provider and model as the bots' answers. */
   llm: LlmProvider;
+  /** The bots' own answer settings, as the worker has them: the inbox's AI drafts use them. */
+  ai: AiSettings;
+  embedding: AiDraftDependencies['embedding'];
   logger: Logger;
 }
 

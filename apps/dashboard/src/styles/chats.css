@@ -688,6 +688,199 @@
   font-size: 11px;
 }
 
+/* The reply box's helpers: the "/" list of saved replies, and the AI's draft. */
+.chats-composer-box {
+  position: relative;
+}
+/* Opens upwards over the messages, so the box and its buttons stay where they are. */
+.chats-slash {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  max-height: min(300px, 45vh);
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+.chats-slash-option {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.chats-slash-option.active {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.chats-slash-key {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.chats-slash-body {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.chats-slash-option.active .chats-slash-body {
+  color: var(--text);
+}
+.chats-slash-empty {
+  padding: 9px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+/* High-contrast themes drop backgrounds: the chosen one keeps a frame. */
+@media (forced-colors: active) {
+  .chats-slash-option.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.chats-ai-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+.chats-ai-note > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+.chats-ai-note p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.chats-ai-note.is-unsure {
+  border-color: var(--warn-line);
+  background: var(--warn-soft);
+}
+.chats-ai-note.is-unsure > svg {
+  color: var(--warn);
+}
+.chats-ai-from {
+  color: var(--muted);
+}
+.chats-ai-note button.link {
+  flex: none;
+  margin-top: 1px;
+  font-size: 12.5px;
+}
+/* Phones: the AI's button keeps its icon and gives Send the room. */
+@container chats (width < 420px) {
+  .chats-composer-foot button.secondary {
+    padding-inline: 10px;
+  }
+}
+
+/* ───────────────────────── Saved replies (their own page) ───────────────────────── */
+
+.replies-count {
+  color: var(--muted);
+  font-weight: 500;
+}
+.replies-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  gap: 0 16px;
+}
+@media (max-width: 720px) {
+  .replies-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A field's direct span is its label text (styles.css); this one holds the "/" and the box. */
+label.field > span.replies-shortcut-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.replies-slash {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.replies-form textarea {
+  min-height: 4.5rem;
+}
+.replies-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The buttons sit beside the text, or under it when there's no room (phones). */
+.replies-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.replies-item:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+.replies-item.is-editing {
+  display: block;
+}
+.replies-text {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.replies-shortcut {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-text);
+  overflow-wrap: anywhere;
+}
+.replies-body {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.replies-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.replies-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 /* ───────────────────────── Beside the chat ───────────────────────── */
 
 .chats-card h3 {

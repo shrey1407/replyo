@@ -26,6 +26,7 @@ import {
   notifications,
   orderConnectors,
   products,
+  savedReplies,
   skillSettings,
   supportTickets,
   toolCalls,
@@ -310,7 +311,10 @@ export const llmRuns = pgTable('llm_runs', {
   tenantId: uuid('tenant_id').notNull(),
   botId: uuid('bot_id'),
   conversationId: uuid('conversation_id'),
-  purpose: text('purpose', { enum: ['reply', 'understand', 'embed', 'summary'] }).notNull(),
+  /** 'draft': the inbox's AI draft, which a person checks and sends — never a plan's AI reply. */
+  purpose: text('purpose', {
+    enum: ['reply', 'understand', 'embed', 'summary', 'draft'],
+  }).notNull(),
   provider: text('provider').notNull(),
   model: text('model').notNull(),
   inputTokens: integer('input_tokens').notNull().default(0),
@@ -512,6 +516,7 @@ export const tenantTables = {
   leads,
   notifications,
   conversationNotes,
+  savedReplies,
   subscriptions,
   messageFeedback,
   conversationFacts,

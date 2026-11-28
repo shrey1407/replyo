@@ -8,18 +8,35 @@ import {
   Hand,
   Inbox as InboxIcon,
   Mail,
+  MessageSquareText,
   NotebookPen,
   Phone,
   Send,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import { Link, useParams } from 'react-router';
 import { get, post } from '../api';
 import { channelLabel, plainText, when } from '../format';
 import { useCan, useMe } from '../session';
-import type { ChannelType, ConversationWork, InboxFilter, InboxItem, Lead } from '../types';
+import type {
+  AiDraft,
+  ChannelType,
+  ConversationWork,
+  InboxFilter,
+  InboxItem,
+  Lead,
+  SavedReply,
+} from '../types';
 import { Badge, ChannelIcon, Empty, ErrorNotice, Loading, PageHeader } from '../ui';
 import { useBots } from './bots';
 import {
@@ -115,12 +132,23 @@ function notifyWaiting() {
 
 export function Inbox() {
   const { conversationId } = useParams();
+  const can = useCan();
   return (
     <div className={`chats-page${conversationId ? ' is-open' : ''}`}>
       <PageHeader
         title="Inbox"
         description="Chats handed to your team, longest waiting first."
-        actions={<NotificationsButton />}
+        actions={
+          <>
+            <NotificationsButton />
+            {can('replies:manage') ? (
+              <Link to="/inbox/saved-replies" className="button secondary">
+                <MessageSquareText aria-hidden="true" />
+                Saved replies
+              </Link>
+            ) : null}
+          </>
+        }
       />
       <div className="chats-desk">
         <InboxList openId={conversationId} />
@@ -524,33 +552,192 @@ function useDraft(key: string) {
   return [text, update] as const;
 }
 
-const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
+/**
+ * AI drafts in the reply boxes, per person and chat, kept beside `drafts` (the unsent text) the
+ * same way: in memory only. Each remembers what the box held before it (for Undo), and goes with
+ * the reply, which keeps only how much of the draft was changed.
+ */
+interface HeldDraft extends AiDraft {
+  before: string;
+}
+const aiDrafts = new Map<string, HeldDraft>();
 
-/** The reply box, pinned under the messages. ⌘/Ctrl + Enter sends. */
+function useHeldDraft(key: string) {
+  const [held, setHeld] = useState(() => aiDrafts.get(key) ?? null);
+  const update = (value: HeldDraft | null) => {
+    setHeld(value);
+    if (value) aiDrafts.set(key, value);
+    else aiDrafts.delete(key);
+  };
+  return [held, update] as const;
+}
+
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
+/** The API's limit for one reply. */
+const REPLY_MAX = 4_000;
+/** Saved replies shown at once under "/". */
+const SLASH_OPTIONS = 8;
+
+export const SAVED_REPLIES = {
+  queryKey: ['saved-replies'],
+  queryFn: () => get<{ savedReplies: SavedReply[] }>('/api/saved-replies'),
+};
+
+/**
+ * The "/shortcut" the caret is just after: where its "/" is, and what follows it. Only at the
+ * start or after a space, so "and/or" and links never open the list.
+ */
+function shortcutAt(text: string, caret: number): { start: number; query: string } | null {
+  const match = /(?:^|\s)\/([a-z0-9-]{0,30})$/i.exec(text.slice(0, caret));
+  return match ? { start: caret - match[1]!.length - 1, query: match[1]!.toLowerCase() } : null;
+}
+
+/** Saved replies whose shortcut starts with what was typed, then those that contain it. */
+function matching(replies: SavedReply[], query: string): SavedReply[] {
+  const starts = replies.filter((r) => r.shortcut.startsWith(query));
+  const contains = query
+    ? replies.filter((r) => !r.shortcut.startsWith(query) && r.shortcut.includes(query))
+    : [];
+  return [...starts, ...contains].slice(0, SLASH_OPTIONS);
+}
+
+/**
+ * The reply box, pinned under the messages. ⌘/Ctrl + Enter sends. Typing "/" lists the saved
+ * replies: the arrow keys move, Enter or Tab puts the chosen one in place of the "/shortcut",
+ * Escape closes the list. "Draft with AI" has the bot write a reply into the box, for the person
+ * to check, change and send as usual; it is never sent by itself.
+ */
 function Composer(props: { conversationId: string; work: ConversationWork; onSent: () => void }) {
   const me = useMe().data;
-  const [text, setText] = useDraft(`${me?.user.id}:reply:${props.conversationId}`);
+  const can = useCan();
+  const key = `${me?.user.id}:reply:${props.conversationId}`;
+  const [text, setText] = useDraft(key);
+  const [held, setHeld] = useHeldDraft(key);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const draftButton = useRef<HTMLButtonElement>(null);
+  const ids = useId();
+  const listId = `${ids}-saved`;
+  const hintId = `${ids}-hint`;
+  const [caret, setCaret] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [active, setActive] = useState(0);
+  // Where the "/" was when Escape closed the list: it stays closed for that shortcut.
+  const [closedAt, setClosedAt] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  // Where the caret goes once the new text is in (after a saved reply or a draft).
+  const placeCaret = useRef<{ at: number; focus: boolean } | null>(null);
+  const saved = useQuery({ ...SAVED_REPLIES, staleTime: 60_000 });
+
   const send = useMutation({
-    mutationFn: (value: string) =>
-      post<{ messageId: string }>(`/api/conversations/${props.conversationId}/reply`, {
-        text: value,
-      }),
+    mutationFn: (reply: { text: string; aiDraft?: { id: string; text: string } }) =>
+      post<{ messageId: string }>(`/api/conversations/${props.conversationId}/reply`, reply),
     onSuccess: () => {
       setText('');
+      setHeld(null);
       props.onSent();
     },
   });
+  const draft = useMutation({
+    mutationFn: async (before: string) => ({
+      result: await post<AiDraft>(`/api/conversations/${props.conversationId}/ai-draft`),
+      before,
+    }),
+    onSuccess: ({ result, before }) => {
+      setText(result.text);
+      setHeld({ ...result, before });
+      setAnnouncement('The AI’s draft is in the reply box. Check it before you send it.');
+      // Into the box, ready to edit — unless the person has moved on to something else.
+      const at = document.activeElement;
+      placeCaret.current = {
+        at: result.text.length,
+        focus: !at || at === document.body || at === draftButton.current,
+      };
+    },
+  });
+
+  useLayoutEffect(() => {
+    const place = placeCaret.current;
+    const textarea = box.current;
+    if (!place || !textarea) return;
+    placeCaret.current = null;
+    if (place.focus) textarea.focus();
+    if (document.activeElement === textarea) textarea.setSelectionRange(place.at, place.at);
+    setCaret(place.at);
+  }, [text, held]);
+
   const rule = props.work.reply;
+  const token = caret === null ? null : shortcutAt(text, caret);
+  const listing = focused && token !== null && token.start !== closedAt;
+  const options = listing ? matching(saved.data?.savedReplies ?? [], token.query) : [];
+  const menuOpen = options.length > 0;
+  const activeIndex = Math.min(active, Math.max(options.length - 1, 0));
+  const activeId = menuOpen ? `${listId}-${options[activeIndex]!.id}` : undefined;
+  const noneYet = listing && token.query === '' && saved.data?.savedReplies.length === 0;
+
+  // The chosen saved reply stays in sight as the arrows move through a long list.
+  useEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
+  }, [activeId]);
+
+  const typed = (value: string, at: number | null) => {
+    setText(value);
+    setCaret(at);
+    setActive(0);
+    // Emptied by hand: whatever comes next isn't the draft, changed.
+    if (!value.trim()) setHeld(null);
+    const next = at === null ? null : shortcutAt(value, at);
+    if (!next || next.start !== closedAt) setClosedAt(null);
+  };
+  const insert = (reply: SavedReply) => {
+    if (!token || caret === null) return;
+    const value = `${text.slice(0, token.start)}${reply.body}${text.slice(caret)}`.slice(
+      0,
+      REPLY_MAX,
+    );
+    setText(value);
+    setActive(0);
+    placeCaret.current = {
+      at: Math.min(token.start + reply.body.length, value.length),
+      focus: true,
+    };
+    setAnnouncement(`Saved reply /${reply.shortcut} is in the reply box.`);
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (text.trim() && !send.isPending) send.mutate(text.trim());
+    const value = text.trim();
+    if (!value || send.isPending) return;
+    // An earlier "no draft" is old news once a reply goes.
+    draft.reset();
+    send.mutate({ text: value, ...(held ? { aiDraft: { id: held.id, text: held.text } } : {}) });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Keys that pick a letter in an input method (Hindi, say) are the input method's own.
+    if (event.nativeEvent.isComposing) return;
+    if (menuOpen) {
+      const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        setActive((activeIndex + step + options.length) % options.length);
+        return;
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && plain) {
+        event.preventDefault();
+        insert(options[activeIndex]!);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setClosedAt(token!.start);
+        return;
+      }
+    }
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
     }
   };
+
   return (
     <form className="chats-composer" onSubmit={submit}>
       {!rule.allowed ? (
@@ -558,35 +745,126 @@ function Composer(props: { conversationId: string; work: ConversationWork; onSen
           {rule.message}
         </div>
       ) : null}
-      <ErrorNotice error={send.error} />
+      <ErrorNotice error={send.error ?? draft.error} />
+      {held ? (
+        <AiDraftNote
+          draft={held}
+          onUndo={() => {
+            setText(held.before);
+            setHeld(null);
+            setAnnouncement('The AI’s draft is gone from the reply box.');
+          }}
+        />
+      ) : null}
       <div className="chats-composer-box">
+        {menuOpen ? (
+          <ul className="chats-slash" role="listbox" id={listId} aria-label="Saved replies">
+            {options.map((reply, i) => (
+              <li
+                key={reply.id}
+                id={`${listId}-${reply.id}`}
+                role="option"
+                aria-selected={i === activeIndex}
+                className={`chats-slash-option${i === activeIndex ? ' active' : ''}`}
+                // Pressed, not clicked: the caret stays in the box.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insert(reply)}
+                onMouseMove={() => setActive(i)}
+              >
+                <span className="chats-slash-key">/{reply.shortcut}</span>
+                <span className="chats-slash-body">{reply.body}</span>
+              </li>
+            ))}
+          </ul>
+        ) : noneYet ? (
+          <p className="chats-slash chats-slash-empty">
+            No saved replies yet.
+            {can('replies:manage') ? ' Add them with “Saved replies” at the top of the inbox.' : ''}
+          </p>
+        ) : null}
         <textarea
+          ref={box}
           aria-label="Your reply"
+          aria-autocomplete="list"
+          aria-controls={menuOpen ? listId : undefined}
+          aria-activedescendant={activeId}
+          aria-describedby={rule.allowed ? hintId : undefined}
+          aria-busy={draft.isPending || undefined}
           placeholder={
             props.work.mode === 'ai'
               ? 'Write to take this chat over from the AI'
-              : 'Write to the customer'
+              : 'Write to the customer, or type / for a saved reply'
           }
           rows={2}
-          maxLength={4_000}
+          maxLength={REPLY_MAX}
           value={text}
           disabled={!rule.allowed}
-          onChange={(e) => setText(e.target.value)}
+          readOnly={draft.isPending}
+          onChange={(e) => typed(e.target.value, e.target.selectionStart)}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onKeyDown={onKeyDown}
         />
         <div className="chats-composer-foot">
           {rule.allowed ? (
-            <span className="chats-hint">
-              <kbd>{MAC ? '⌘' : 'Ctrl'}</kbd> + <kbd>Enter</kbd> to send
+            <span className="chats-hint" id={hintId}>
+              <kbd>/</kbd> saved replies · <kbd>{MAC ? '⌘' : 'Ctrl'}</kbd> + <kbd>Enter</kbd> to
+              send
             </span>
           ) : null}
+          <button
+            ref={draftButton}
+            type="button"
+            className="secondary"
+            disabled={!rule.allowed || draft.isPending || send.isPending}
+            onClick={() => {
+              draft.reset();
+              draft.mutate(text);
+            }}
+          >
+            {draft.isPending ? (
+              <span className="spinner" aria-hidden="true" />
+            ) : (
+              <Sparkles aria-hidden="true" />
+            )}
+            {draft.isPending ? 'Writing a draft…' : 'Draft with AI'}
+          </button>
           <button type="submit" disabled={!rule.allowed || send.isPending || !text.trim()}>
             <Send aria-hidden="true" />
             {send.isPending ? 'Sending…' : 'Send'}
           </button>
         </div>
       </div>
+      <span className="visually-hidden" role="status">
+        {menuOpen
+          ? `${options.length} saved ${options.length === 1 ? 'reply' : 'replies'}: up and down to choose, Enter to put it in.`
+          : announcement}
+      </span>
     </form>
+  );
+}
+
+/** Above the reply box while it holds the AI's draft: check it, what it used, and Undo. */
+function AiDraftNote(props: { draft: HeldDraft; onUndo: () => void }) {
+  const { draft } = props;
+  const from = [...new Set(draft.sources.map((s) => s.title))];
+  return (
+    <div
+      className={`chats-ai-note${draft.notSure ? ' is-unsure' : ''}`}
+      data-testid="ai-draft-note"
+    >
+      <Sparkles aria-hidden="true" />
+      <p>
+        {draft.notSure
+          ? 'The AI wasn’t sure about this one: check it closely before you send it.'
+          : 'Drafted by the AI: check it, and change what you need, before you send it.'}
+        {from.length > 0 ? <span className="chats-ai-from"> From: {from.join(', ')}.</span> : null}
+      </p>
+      <button type="button" className="link" onClick={props.onUndo}>
+        Undo
+      </button>
+    </div>
   );
 }
 

@@ -3,6 +3,7 @@ import { schema, withTenant, type Db, type TenantTx } from '@replyo/db';
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { accountAnswers } from '../accounts/lifecycle.js';
 import { queueReply } from '../outbound/queue.js';
+import { draftEdit } from './draft-edits.js';
 
 const {
   authUsers,
@@ -37,7 +38,15 @@ export type InboxErrorCode =
   | 'not_with_team'
   | 'not_failed'
   | 'account_paused'
-  | 'invalid_input';
+  | 'invalid_input'
+  // Saved replies (saved-replies.ts).
+  | 'shortcut_taken'
+  | 'too_many'
+  // AI drafts (ai-draft.ts).
+  | 'over_budget'
+  | 'ai_unavailable'
+  | 'nothing_to_answer'
+  | 'no_draft';
 
 export class InboxError extends Error {
   constructor(
@@ -396,11 +405,19 @@ export const resolveConversation = (
  * A person from the team writes to the customer. It follows each app's rules (replyRule), and
  * replying claims the chat — or takes it over from the AI. Returns the queued message's ID:
  * the caller queues it for sending after the transaction commits.
+ *
+ * `aiDraft` is the AI draft the reply started from, as the inbox got it (ai-draft.ts): the reply
+ * keeps how much of it was changed, a number, and the draft's ID — never the draft's text.
  */
 export async function replyAsAgent(
   db: Db,
   tenantId: string,
-  input: { conversationId: string; userId: string; text: string },
+  input: {
+    conversationId: string;
+    userId: string;
+    text: string;
+    aiDraft?: { id: string; text: string };
+  },
 ): Promise<string> {
   const text = input.text.replace(/\r\n?/g, '\n').trim();
   if (!text || text.length > AGENT_REPLY_MAX) {
@@ -411,6 +428,9 @@ export async function replyAsAgent(
     const rule = replyRule({ ...chat, lastInboundAt: chat.conversation.lastInboundAt });
     if (!rule.allowed) throw new InboxError(rule.code, rule.message);
     await giveTo(tx, tenantId, chat, input.userId);
+    const aiDraft = input.aiDraft
+      ? await draftEdit(tx, chat.conversation.id, input.aiDraft, text)
+      : undefined;
     const messageId = await queueReply(tx, {
       tenantId,
       conversationId: chat.conversation.id,
@@ -420,6 +440,7 @@ export async function replyAsAgent(
       purpose: 'conversation',
       author: 'agent',
       agent: { id: input.userId, name: await nameOf(tx, input.userId) },
+      ...(aiDraft ? { aiDraft } : {}),
     });
     await tx
       .update(conversations)

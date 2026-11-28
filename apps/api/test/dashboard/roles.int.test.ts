@@ -40,6 +40,16 @@ describe('role × route matrix (EC-I12, T-14)', () => {
       (r) => r.access !== 'public' && r.access !== 'session',
     );
     expect(guarded.length).toBeGreaterThan(25);
+    // The inbox's helpers are walked like every other route: saved replies and AI drafts.
+    expect(guarded.map((r) => `${r.method} ${r.path} ${r.access}`)).toEqual(
+      expect.arrayContaining([
+        'get /api/saved-replies inbox:work',
+        'post /api/saved-replies replies:manage',
+        'patch /api/saved-replies/:savedReplyId replies:manage',
+        'delete /api/saved-replies/:savedReplyId replies:manage',
+        'post /api/conversations/:conversationId/ai-draft inbox:work',
+      ]),
+    );
     const mismatches: string[] = [];
     for (const route of guarded) {
       for (const role of ROLES) {

@@ -24,7 +24,7 @@ import {
   type SafeFetcher,
 } from '@replyo/core';
 import { createLocalKeyring, parseKeyring } from '@replyo/crypto';
-import type { Db } from '@replyo/db';
+import { schema, type Db } from '@replyo/db';
 import type { Logger } from '@replyo/observability';
 import { createPrivacyQueue, enqueueIngest, enqueueSend, type Queues } from '@replyo/queue';
 import express, { Router, type RequestHandler } from 'express';
@@ -49,6 +49,7 @@ import { teamRoutes } from './routes/team.js';
 import { twoStepRoutes } from './routes/two-step.js';
 import { createTurnstileVerifier } from '../chat/turnstile.js';
 import { inboxRoutes } from './routes/inbox.js';
+import { inboxHelperRoutes } from './routes/inbox-helpers.js';
 import { assistantRoutes } from './routes/assistant.js';
 import { webRoutes } from './routes/web.js';
 
@@ -314,6 +315,19 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
             createOpenAiProvider({ apiKey: config.LLM_API_KEY!, baseUrl: config.LLM_BASE_URL }),
           )
         : new MockLlmProvider()),
+    // The inbox's AI drafts answer as the bots do in the worker: the same models and limits.
+    ai: {
+      model: config.LLM_MODEL_ANSWER,
+      understandModel: config.LLM_MODEL_UNDERSTAND,
+      reasoningEffort: config.LLM_REASONING_EFFORT,
+      maxOutputTokens: config.LLM_MAX_OUTPUT_TOKENS,
+      timeoutMs: config.LLM_TIMEOUT_MS,
+    },
+    embedding: {
+      model: config.EMBEDDING_MODEL,
+      dimensions: schema.EMBEDDING_DIMENSIONS,
+      timeoutMs: config.LLM_TIMEOUT_MS,
+    },
     logger,
   };
 
@@ -330,6 +344,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...privacyRoutes(ctx, privacyQueue),
     ...webRoutes(ctx),
     ...inboxRoutes(ctx),
+    ...inboxHelperRoutes(ctx),
     ...assistantRoutes(ctx),
   ];
 

@@ -116,6 +116,9 @@ const ACTION_WORDS: Record<string, string> = {
   'api_key.created': 'created an API key',
   'api_key.revoked': 'revoked an API key',
   'identity_secret.rotated': 'made a new identity secret',
+  'saved_reply.created': 'added a saved reply',
+  'saved_reply.updated': 'changed a saved reply',
+  'saved_reply.deleted': 'deleted a saved reply',
 };
 export const actionWords = (action: string) => ACTION_WORDS[action] ?? action;
 

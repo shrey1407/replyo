@@ -44,7 +44,11 @@ export type AuditAction =
   | 'web.updated'
   | 'api_key.created'
   | 'api_key.revoked'
-  | 'identity_secret.rotated';
+  | 'identity_secret.rotated'
+  // The inbox's saved replies (owners and admins): named by shortcut, never their text.
+  | 'saved_reply.created'
+  | 'saved_reply.updated'
+  | 'saved_reply.deleted';
 
 /** Small, flat facts: IDs, field names, counts. */
 export type AuditDetails = Record<string, string | number | boolean | null | string[]>;

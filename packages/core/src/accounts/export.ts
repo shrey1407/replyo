@@ -254,6 +254,12 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
     skipped: { tenant_id: ACCOUNT_ID },
   },
   {
+    file: 'chats/saved-replies.jsonl',
+    table: 'saved_replies',
+    columns: ['id', 'shortcut', 'body', 'updated_by', 'created_at', 'updated_at'],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
     file: 'chats/handoffs.jsonl',
     table: 'handoffs',
     columns: [
@@ -461,7 +467,7 @@ line; times are UTC (ISO 8601); money is in millionths of a US dollar (AI) or in
   knowledge/                   content: pasted text, Q&As, websites (and each page read from
                                them), uploaded files, and the questions the bots couldn't answer
   chats/                       customers, conversations, messages (with the AI's topic),
-                               ratings of answers, handoffs, team notes
+                               ratings of answers, handoffs, team notes, saved replies
   leads.jsonl, tickets.jsonl   what the bots collected
   orders/                      imported orders and products
   usage/                       AI replies (tokens and cost, never text) and tool calls

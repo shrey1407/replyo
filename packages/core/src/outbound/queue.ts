@@ -22,6 +22,11 @@ export interface QueueReplyInput {
   notSure?: boolean;
   /** Who from the team wrote it (the inbox): shown to the team, never to the customer. */
   agent?: { id: string; name: string };
+  /**
+   * The AI draft a person's reply started from (the inbox): its ID and how much of it they
+   * changed, from 0 (sent as written) to 1 (rewritten). Never the draft's text.
+   */
+  aiDraft?: { id: string; changed: number };
   /** A limit stopped the AI and this says so: it goes once while the limit lasts. */
   limitNotice?: 'reply_cap' | 'plan_limit';
 }
@@ -50,6 +55,7 @@ export async function queueReply(tx: TenantTx, input: QueueReplyInput): Promise<
         ...(input.replyKeyboard ? { reply_keyboard: input.replyKeyboard } : {}),
         ...(input.notSure ? { not_sure: true } : {}),
         ...(input.agent ? { agent: input.agent } : {}),
+        ...(input.aiDraft ? { ai_draft: input.aiDraft } : {}),
         ...(input.limitNotice ? { limit_notice: input.limitNotice } : {}),
       },
       status: 'queued',

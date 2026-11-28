@@ -42,7 +42,9 @@ export type Permission =
   // The team inbox and the leads list (Phase 5's screens).
   | 'inbox:work'
   | 'inbox:assign'
-  | 'leads:read';
+  | 'leads:read'
+  // Writing the inbox's saved replies (everyone who works the inbox uses them).
+  | 'replies:manage';
 
 /**
  * The role matrix (ARCHITECTURE §11). Owners do everything; admins everything except
@@ -70,6 +72,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'inbox:work',
     'inbox:assign',
     'leads:read',
+    'replies:manage',
   ],
   admin: [
     'bots:read',
@@ -88,8 +91,10 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'inbox:work',
     'inbox:assign',
     'leads:read',
+    'replies:manage',
   ],
-  // Agents work the inbox: claim, reply, note, hand back, resolve. Leads are for owners and admins.
+  // Agents work the inbox: claim, reply (saved replies and AI drafts too), note, hand back,
+  // resolve. Leads, and writing the saved replies, are for owners and admins.
   agent: ['bots:read', 'conversations:read', 'account:read', 'inbox:work'],
 };
 

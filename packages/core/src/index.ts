@@ -566,6 +566,19 @@ export {
   type InboxItem,
 } from './inbox/inbox.js';
 export {
+  createSavedReply,
+  deleteSavedReply,
+  listSavedReplies,
+  SAVED_REPLY_LIMITS,
+  SavedReplyChange,
+  SavedReplyInput,
+  SHORTCUT_PATTERN,
+  updateSavedReply,
+  type SavedReply,
+} from './inbox/saved-replies.js';
+export { draftReply, type AiDraft, type AiDraftDependencies } from './inbox/ai-draft.js';
+export { changeRatio, EDIT_COMPARE_MAX } from './inbox/draft-edits.js';
+export {
   fetchMessageMedia,
   MEDIA_MAX_BYTES,
   MediaError,
