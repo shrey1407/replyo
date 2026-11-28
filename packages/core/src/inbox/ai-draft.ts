@@ -13,6 +13,7 @@ import { redactSensitive } from '../ai/redact.js';
 import { chatHistory } from '../ai/turn.js';
 import { BillingError, cachedPlans, entitlementsIn } from '../billing/billing.js';
 import { botProfile } from '../bots.js';
+import * as texts from '../texts.js';
 import { AGENT_REPLY_MAX, InboxError, replyRule } from './inbox.js';
 
 const { bots, channels, contacts, conversations, kbChunks, llmRuns, tenants } = schema;
@@ -176,7 +177,11 @@ export async function draftReply(
       "The AI can't write a draft right now. Try again in a moment, or write the reply yourself.",
     );
   }
-  const text = answer.reply.trim().slice(0, AGENT_REPLY_MAX);
+  // Someone may be in danger: the draft starts with the same 112 line every bot message does
+  // (D-120), so the person sending it doesn't have to remember the numbers.
+  const lang: texts.Lang = answer.understanding?.language === 'hi' ? 'hi' : 'en';
+  const reply = answer.emergency ? texts.emergencyFirst(lang, answer.reply) : answer.reply;
+  const text = reply.trim().slice(0, AGENT_REPLY_MAX);
   const run = runs.find((r) => r.purpose === 'draft' && !r.errorCode);
   // The prompt asks for a reply every time; a model that still gives none gets this.
   if (!text || !run) {

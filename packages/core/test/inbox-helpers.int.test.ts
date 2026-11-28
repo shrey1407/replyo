@@ -24,6 +24,7 @@ import {
   listSavedReplies,
   replyAsAgent,
   sendOutboundMessage,
+  texts,
   updateSavedReply,
   usageIn,
 } from '../src/index.js';
@@ -374,6 +375,14 @@ describe('AI drafts', () => {
     expect(llm.requests.map((r) => r.output.name)).toEqual(['understand', 'bot_reply']);
     // A draft has no one to hand the chat to: the prompt doesn't offer one.
     expect(llm.requests[1]!.system).not.toContain('offer to connect them with a person');
+  });
+
+  it('starts with the 112 line when someone may be in danger, like every bot message (D-120)', async () => {
+    const { person, conversationId } = await handedOver(shop);
+    await customerWrites(shop, person, "My father fainted and isn't waking up!");
+    // The default mock flags it and writes nothing more, as a real model told of the line does.
+    const draft = await draftReply(h.deps, shop.tenantId, { conversationId });
+    expect(draft.text).toBe(texts.emergencyLine('en'));
   });
 
   it('says why when there is no draft: nothing new, nothing written, the AI down', async () => {
