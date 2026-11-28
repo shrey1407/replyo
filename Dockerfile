@@ -29,6 +29,6 @@ USER nonroot
 CMD ["--enable-source-maps", "dist/index.js"]
 
 # ---- dashboard: static files served by an unprivileged nginx -----------------------------
-FROM nginxinc/nginx-unprivileged:1.29-alpine AS dashboard
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS dashboard
 COPY apps/dashboard/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /repo/apps/dashboard/dist /usr/share/nginx/html
