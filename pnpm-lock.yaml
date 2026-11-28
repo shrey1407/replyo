@@ -84,8 +84,8 @@ importers:
         specifier: ^8.3.0
         version: 8.3.0(socket.io-adapter@2.5.9)
       bullmq:
-        specifier: ^6.7.8
-        version: 6.7.8(ioredis@6.1.0)(pg@8.23.1)
+        specifier: ^6.7.10
+        version: 6.7.10(ioredis@6.1.0)(pg@8.23.1)
       express:
         specifier: ^5.3.0
         version: 5.3.0
@@ -305,8 +305,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       bullmq:
-        specifier: ^6.7.8
-        version: 6.7.8(ioredis@6.1.0)(pg@8.23.1)
+        specifier: ^6.7.10
+        version: 6.7.10(ioredis@6.1.0)(pg@8.23.1)
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.9)(pg@8.23.1)
@@ -506,8 +506,8 @@ importers:
   packages/queue:
     dependencies:
       bullmq:
-        specifier: ^6.7.8
-        version: 6.7.8(ioredis@6.1.0)(pg@8.23.1)
+        specifier: ^6.7.10
+        version: 6.7.10(ioredis@6.1.0)(pg@8.23.1)
       ioredis:
         specifier: ^6.1.0
         version: 6.1.0
@@ -1844,8 +1844,8 @@ packages:
     resolution: {integrity: sha512-Vh3dmFbc4wZeox7M9I/0L9GfFd83Su4+yCck/OF9Gi/P/dAHn0RT7X4K9R7gMNMhDck3DvhR6QXsnQdjjgwNvQ==}
     engines: {node: 20 || >=22}
 
-  bullmq@6.7.8:
-    resolution: {integrity: sha512-Mt0+nKGNFWAruuwwzEUVE+5yEgK5XgzjoR2BjSKp/JeqfgeYO0pFh6oy78Ls8u9upVTsaLhBzSaEZAhYvjPlJg==}
+  bullmq@6.7.10:
+    resolution: {integrity: sha512-Gd+z7bqpO2WeTtol8q01OpIf2kWLrVJcpvJGYsB8c/GeLZgeW6ezyeg4DIs7u8+LTJt1y8XMI2BPmIXlgFe7xg==}
     engines: {node: '>=14.18.0'}
     peerDependencies:
       bullmq-otel: '>=2.0.0'
@@ -4381,7 +4381,7 @@ snapshots:
     dependencies:
       balanced-match: 4.0.4
 
-  bullmq@6.7.8(ioredis@6.1.0)(pg@8.23.1):
+  bullmq@6.7.10(ioredis@6.1.0)(pg@8.23.1):
     dependencies:
       cron-parser: 5.10.6
       msgpackr: 2.1.4
