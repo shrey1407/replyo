@@ -245,6 +245,10 @@ const PROBLEMS: { q: string; a: ReactNode }[] = [
     q: 'A customer wants to talk to a person',
     a: 'Customer care bots hand the chat over. It appears in the Inbox under Waiting: press Take, reply, then Resolve it or hand it back to the AI.',
   },
+  {
+    q: 'Typing the same answers again and again',
+    a: 'Owners and admins can save them: Inbox → Saved replies, each with a shortcut. Then in the reply box type / and the start of it (/ref finds /refund) and press Enter. Or press "Draft with AI": the bot writes a reply from its content for you to check, change and send — it never sends by itself.',
+  },
 ];
 
 export function Help() {

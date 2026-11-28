@@ -227,7 +227,16 @@ The **Inbox** has every chat handed to a person: someone asked, the AI wasn't su
 lookup kept failing. Take one, reply (the box says when an app's rules don't allow it, like
 WhatsApp after 24 hours), keep notes for the team, then hand it back to the AI or resolve it.
 Photos customers send show in the chat; other files download. "Notify me" turns on a
-browser notification when someone new is waiting. **Leads** lists the
+browser notification when someone new is waiting.
+
+Two helpers sit in the reply box ([D-123](docs/DECISIONS.md), [D-124](docs/DECISIONS.md)).
+**Saved replies:** owners and admins write the team's stock answers under Inbox → Saved replies,
+each with a shortcut; in the reply box, type `/` and the start of one (`/ref` finds `/refund`),
+pick it with the arrow keys and press Enter or Tab. One list works for every bot. **Draft with
+AI:** the bot writes a reply from its content and the chat so far; check it, change it, send
+it — it is never sent by itself and uses no tools. It uses the bot's daily AI budget, not the
+plan's AI replies. Insights shows how many drafted replies were sent and how much people changed
+them (Replyo keeps that one number, never the draft). **Leads** lists the
 details people gave a lead-capture bot, with a CSV download (owners and admins).
 
 **Sign up locally.** Open http://localhost:5173, choose "Create an account", and enter your

@@ -123,6 +123,8 @@
 | [D-120](#d-120--in-an-emergency-the-112-line-is-codes-not-the-ais) | In an emergency, the 112 line is code's, not the AI's | Extra |
 | [D-121](#d-121--from-labels-a-customer-recognises) | "From:" labels a customer recognises | Extra |
 | [D-122](#d-122--websites-are-read-again-every-week-paying-only-for-changed-text) | Websites are read again every week, paying only for changed text | Extra |
+| [D-123](#d-123--saved-replies-one-list-per-account-edited-by-owners-and-admins) | Saved replies: one list per account, edited by owners and admins | Extra |
+| [D-124](#d-124--an-ai-draft-is-measured-never-kept) | An AI draft is measured, never kept | Extra |
 
 ---
 
@@ -2642,3 +2644,51 @@ D-030.*
   change have no page records until their next read, so they get no email the first time.
 - **Say it like this:** "Every Sunday the bot re-reads its websites, pays only for sentences that
   changed, and tells the owner once when a page disappears."
+
+### D-123 · Saved replies: one list per account, edited by owners and admins
+**Extra · Accepted** · *28 Nov 2026. The owner's choices, asked before building.*
+
+- **Problem:** people answering handed-over chats type the same answers again and again
+  ("refunds take 5 to 7 working days"), slightly differently each time.
+- **Options:** a list per bot or per account; anyone may edit, or only owners and admins; a
+  picker button, or a shortcut typed in the reply box.
+- **Decision:** one list per account (a shortcut works in every bot's chats), each reply a
+  shortcut (lowercase letters, digits, hyphens) and up to 2,000 characters, at most 200 per
+  account. Owners and admins create, change and delete them (a new permission,
+  `replies:manage`); everyone who works the Inbox uses them. In the reply box, `/` and the start
+  of a shortcut opens a list (arrow keys, Enter or Tab to insert, Escape to close), built as a
+  proper listbox for screen readers. Changes are audited by shortcut, never by text, and other
+  open tabs update at once (a live hint).
+- **Why:** the stock answers are the business's voice, so the people responsible for it keep
+  them checked; one list is the least for an owner to set up.
+- **Trade-off:** a business whose bots need different answers to the same shortcut can't have
+  them (name them apart: `/refund-shop`, `/refund-clinic`). Shortcuts are plain text: no
+  `{name}` placeholders yet.
+- **Say it like this:** "Stock answers are the business's voice: owners and admins write them
+  once, the whole team uses them with a slash."
+
+### D-124 · An AI draft is measured, never kept
+**Extra · Accepted** · *28 Nov 2026.*
+
+- **Problem:** the person answering a handed-over chat can ask the bot to draft a reply. We want
+  to know how much people change those drafts (a good measure of whether the AI helps), but
+  Replyo keeps no AI text that nobody sent (`llm_runs` never stores text).
+- **Options:** (a) store each draft next to the reply that used it; (b) let the browser compute
+  the change and send a number; (c) the browser sends the draft back with the reply, the server
+  checks it belongs to this chat's own `draft` run, measures the change itself and keeps only
+  `{id, changed}`.
+- **Decision:** (c). "Draft with AI" runs the bot's usual answer (understand, search, answer)
+  with no tools, so it can't raise a ticket, take a lead or hand anything over, and with the
+  "talk to a person" fast paths off: the person is already there. It never sends anything. It
+  costs against the bot's daily AI budget (its own `draft` purpose), not the plan's AI replies,
+  and an account whose plan has lapsed gets no drafts. When a drafted reply is sent, the change
+  is the edit distance divided by the longer text, whitespace ignored; Insights shows "AI
+  drafts: N sent · changed X% on average". In an emergency the draft starts with the 112 line,
+  like every bot message (D-120).
+- **Why:** one number per reply, nothing new to retain, erase or export, measured by the server,
+  and tied to the draft's own cost row.
+- **Trade-off:** the draft travels to the server twice; a person could misstate it, which only
+  skews their own account's number. The measure counts characters, not meaning: rewording a
+  correct draft counts as changing it.
+- **Say it like this:** "We never keep the AI's draft: the server compares it with what was
+  sent and keeps one number — how much the person changed."
