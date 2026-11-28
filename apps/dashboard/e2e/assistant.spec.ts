@@ -2,7 +2,7 @@
  * The in-app assistant (D-117), on the mock AI: a new owner asks it for a bot, and the browser
  * makes it through the ordinary API and moves to the bot's page; putting the bot live waits for
  * a yes; renaming it shows in the open Settings at once; the conversation survives closing the
- * panel; a key typed into it is never sent; and deleting the bot asks first, in red.
+ * panel; and a key typed into it is never sent.
  */
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '@playwright/test';
@@ -86,20 +86,4 @@ test('the assistant makes a bot, puts it live after a yes, and keeps keys out', 
   await expect(panel.getByText(/looks like a token or a key, so it wasn’t sent/)).toBeVisible();
   await expect(box).toHaveValue(`here is my key ${key}`);
   expect(turns).toEqual([]);
-
-  // Deleting asks first, in red, naming the bot; "Not now" keeps it, "Yes" deletes it and
-  // moves to the bot list.
-  await box.fill('Delete this bot');
-  await box.press('Enter');
-  const ask = panel.locator('.assistant-confirm.is-danger').last();
-  await expect(ask).toContainText('Delete “Tea Corner Kolkata”?');
-  await ask.getByRole('button', { name: 'Not now' }).click();
-  // The second "left it" of the conversation (the first was going live).
-  await expect(panel.getByText('(mock AI) Okay, I left it as it is.')).toHaveCount(2);
-  await box.fill('Delete this bot');
-  await box.press('Enter');
-  await panel.getByRole('button', { name: 'Yes, delete it' }).click();
-  await expect(panel.getByText('Deleted “Tea Corner Kolkata”')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Bots' })).toBeVisible();
-  await expect(page.locator('main').getByText('Tea Corner Kolkata')).toHaveCount(0);
 });

@@ -202,7 +202,7 @@ Or just ask. **Ask Replyo** at the top of the sidebar (⌘K / Ctrl K) opens an a
 "make a Q&A bot called Bakery Help", "add our opening hours: 9 to 6, closed Sunday", "rename it
 to Bakery Desk", "put it on myshop.com" or "how do hand-overs work?". It does each step with the same API the buttons use,
 in your own session, and moves to the page where it happened, so you see it done. Putting a bot
-live, pausing it or deleting it waits for your yes, and it refuses tokens and keys (those go into their own
+live or pausing it waits for your yes, and it refuses tokens and keys (those go into their own
 forms). It uses the same AI as the bots — the mock until a key is set (D-117).
 
 The dashboard is where owners do everything without code (Phase 4): create a bot from a type,

@@ -45,9 +45,8 @@ have keep working).
 ## What you can't do here (open the page and say what to press instead)
 Upload a file (the Content tab), connect Telegram or WhatsApp (their forms on Publish), change a
 bot's other settings or its look (Settings; renaming it you can do), invite people (Team), change
-the plan (Billing), remove content (the Content tab), delete conversations or people's data, or
-reply to customers (Inbox). Deleting a whole bot is for owners only (Settings → Delete this bot);
-for an owner you can do it, after they say yes.
+the plan (Billing), delete anything, or reply to customers (Inbox). To delete a bot, open that
+bot's Settings page: "Delete this bot" is at the bottom (owners only).
 
 ## Common problems
 - The bot says it doesn't know: add the missing facts as content; check the Gap list.

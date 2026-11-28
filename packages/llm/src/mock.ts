@@ -324,9 +324,8 @@ const PAGE_WORDS: [RegExp, string][] = [
 /**
  * The in-app assistant's stand-in (D-117): enough to drive its loop in tests and keyless demos.
  * "Create a Q&A bot called Bakery Help" asks for create_bot; "put it live" asks for
- * set_bot_status; "rename it to Bakery Desk" asks for rename_bot; "delete this bot" asks for
- * delete_bot; "open insights" (and the other pages) asks for open_page; once tools have answered
- * it says how it went.
+ * set_bot_status; "rename it to Bakery Desk" asks for rename_bot; "open insights" (and the
+ * other pages) asks for open_page; once tools have answered it says how it went.
  */
 function mockAssistant(request: LlmRequest, userAt: number, last: string): Record<string, unknown> {
   const results = request.messages
@@ -356,15 +355,6 @@ function mockAssistant(request: LlmRequest, userAt: number, last: string): Recor
     return {
       toolCalls: [{ name: 'set_bot_status', arguments: { bot_id: botId, status: 'live' } }],
     };
-  }
-  // "Delete this bot": asked about first, like the real thing.
-  if (
-    botId &&
-    /\bdelete\b.*\b(?:it|bot)\b/i.test(last) &&
-    !/\bhow\b/i.test(last) &&
-    offers('delete_bot')
-  ) {
-    return { toolCalls: [{ name: 'delete_bot', arguments: { bot_id: botId } }] };
   }
   // "Rename it to Tea Corner Kolkata".
   const renamed = /\brename\b.*?\bto\s+["“]?([^"”\n]{1,80}?)["”]?\s*$/i.exec(last)?.[1]?.trim();
