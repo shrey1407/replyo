@@ -1,7 +1,8 @@
 /**
  * The in-app assistant (D-117), on the mock AI: a new owner asks it for a bot, and the browser
  * makes it through the ordinary API and moves to the bot's page; putting the bot live waits for
- * a yes; the conversation survives closing the panel; and a key typed into it is never sent.
+ * a yes; renaming it shows in the open Settings at once; the conversation survives closing the
+ * panel; and a key typed into it is never sent.
  */
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '@playwright/test';
@@ -49,6 +50,24 @@ test('the assistant makes a bot, puts it live after a yes, and keeps keys out', 
   await panel.getByRole('button', { name: 'Yes, put it live' }).click();
   await expect(panel.getByText('“Tea Corner” is live')).toBeVisible();
   await expect(page.getByText('The bot answers everywhere it is connected.')).toBeVisible();
+
+  // Renamed while its Settings are open, with an edit of the person's own not saved yet: the
+  // form shows the new name at once and keeps their edit, and saving keeps both (the old name
+  // doesn't come back). The handle stays: the bot has been live.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  const nameField = page.getByRole('textbox', { name: /^Name/ });
+  const greeting = page.getByRole('textbox', { name: /^Greeting/ });
+  await expect(nameField).toHaveValue('Tea Corner');
+  await greeting.fill('Namaste! Chai?');
+  await box.fill('Rename it to Tea Corner Kolkata');
+  await box.press('Enter');
+  await expect(panel.getByText('Renamed “Tea Corner” to “Tea Corner Kolkata”')).toBeVisible();
+  await expect(nameField).toHaveValue('Tea Corner Kolkata');
+  await expect(greeting).toHaveValue('Namaste! Chai?');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Saved. The bot uses the new settings')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tea Corner Kolkata' })).toBeVisible();
+  await expect(page.getByTestId('handle-fixed')).toBeVisible();
 
   // Closing keeps the conversation.
   await panel.getByRole('button', { name: 'Close the assistant' }).click();

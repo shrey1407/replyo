@@ -262,6 +262,48 @@ const TOOLS: Record<string, Tool> = {
       };
     },
   },
+  rename_bot: {
+    failure: (a, deps) =>
+      typeof a.name === 'string'
+        ? `rename ${nameOf(deps, a.bot_id)}`
+        : `change the handle of ${nameOf(deps, a.bot_id)}`,
+    async run(a, deps) {
+      const botId = id(a);
+      const before = nameOf(deps, botId);
+      // The bot list the AI sees next already has the new name: the result says what it was.
+      const was = deps.queryClient
+        .getQueryData<{ bots: BotSummary[] }>(['bots'])
+        ?.bots.find((b) => b.id === botId);
+      const newName = typeof a.name === 'string';
+      const newHandle = typeof a.handle === 'string';
+      const bot = await patch<Bot>(`/api/bots/${botId}`, {
+        ...(newName ? { name: a.name } : {}),
+        ...(newHandle ? { handle: a.handle } : {}),
+      });
+      deps.queryClient.setQueryData(['bot', botId], bot);
+      // Its link and QR code carry the handle.
+      void deps.queryClient.invalidateQueries({ queryKey: ['web', botId] });
+      await deps.queryClient.invalidateQueries({ queryKey: ['bots'] });
+      deps.go(`/bots/${botId}/settings`, 'bot-basics');
+      return {
+        result: {
+          ok: true,
+          ...(newName && was ? { renamed_from: was.name } : {}),
+          name: bot.name,
+          ...(newHandle && was ? { handle_was: was.handle } : {}),
+          handle: bot.handle,
+          handle_fixed: bot.handleLocked === true,
+        },
+        done: {
+          ok: true,
+          text: newName
+            ? `Renamed ${before} to “${bot.name}”${newHandle ? `, handle ${bot.handle}` : ''}`
+            : `Changed the handle of “${bot.name}” to ${bot.handle}`,
+          to: `/bots/${botId}/settings`,
+        },
+      };
+    },
+  },
   set_bot_status: {
     failure: (a, deps) =>
       a.status === 'live'

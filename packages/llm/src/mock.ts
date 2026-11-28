@@ -324,8 +324,8 @@ const PAGE_WORDS: [RegExp, string][] = [
 /**
  * The in-app assistant's stand-in (D-117): enough to drive its loop in tests and keyless demos.
  * "Create a Q&A bot called Bakery Help" asks for create_bot; "put it live" asks for
- * set_bot_status; "open insights" (and the other pages) asks for open_page; once tools have
- * answered it says how it went.
+ * set_bot_status; "rename it to Bakery Desk" asks for rename_bot; "open insights" (and the
+ * other pages) asks for open_page; once tools have answered it says how it went.
  */
 function mockAssistant(request: LlmRequest, userAt: number, last: string): Record<string, unknown> {
   const results = request.messages
@@ -342,15 +342,24 @@ function mockAssistant(request: LlmRequest, userAt: number, last: string): Recor
   }
   const offers = (name: string) =>
     request.toolChoice !== 'none' && (request.tools ?? []).some((t) => t.name === name);
-  // "Put it live": the bot on the page, else the first one listed.
-  if (/\blive\b/i.test(last) && /\b(?:go|put|make|set)\b/i.test(last) && offers('set_bot_status')) {
-    const onPage = /They are on the page: \/bots\/([0-9a-f-]{36})/.exec(request.system)?.[1];
-    const botId = onPage ?? /\(bot_id ([0-9a-f-]{36});/.exec(request.system)?.[1];
-    if (botId) {
-      return {
-        toolCalls: [{ name: 'set_bot_status', arguments: { bot_id: botId, status: 'live' } }],
-      };
-    }
+  // "It": the bot on the page, else the first one listed.
+  const botId =
+    /They are on the page: \/bots\/([0-9a-f-]{36})/.exec(request.system)?.[1] ??
+    /\(bot_id ([0-9a-f-]{36});/.exec(request.system)?.[1];
+  if (
+    botId &&
+    /\blive\b/i.test(last) &&
+    /\b(?:go|put|make|set)\b/i.test(last) &&
+    offers('set_bot_status')
+  ) {
+    return {
+      toolCalls: [{ name: 'set_bot_status', arguments: { bot_id: botId, status: 'live' } }],
+    };
+  }
+  // "Rename it to Tea Corner Kolkata".
+  const renamed = /\brename\b.*?\bto\s+["“]?([^"”\n]{1,80}?)["”]?\s*$/i.exec(last)?.[1]?.trim();
+  if (botId && renamed && offers('rename_bot')) {
+    return { toolCalls: [{ name: 'rename_bot', arguments: { bot_id: botId, name: renamed } }] };
   }
   if (/\b(?:create|make|new|build)\b.*\bbot\b/i.test(last) && offers('create_bot')) {
     const named = /\b(?:called|named)\s+["“]?([^"”\n]{1,80}?)["”]?\s*$/i.exec(last)?.[1]?.trim();
@@ -369,7 +378,7 @@ function mockAssistant(request: LlmRequest, userAt: number, last: string): Recor
   }
   return {
     reply:
-      '(mock AI) I can make a bot, add content, put it live or open a page. Real answers arrive once an LLM key is set.',
+      '(mock AI) I can make a bot, add content, rename it, put it live or open a page. Real answers arrive once an LLM key is set.',
   };
 }
 

@@ -199,8 +199,8 @@ also shows its next step at the top (add content → try it and go live → shar
 answering people somewhere.
 
 Or just ask. **Ask Replyo** at the top of the sidebar (⌘K / Ctrl K) opens an assistant: type
-"make a Q&A bot called Bakery Help", "add our opening hours: 9 to 6, closed Sunday", "put it on
-myshop.com" or "how do hand-overs work?". It does each step with the same API the buttons use,
+"make a Q&A bot called Bakery Help", "add our opening hours: 9 to 6, closed Sunday", "rename it
+to Bakery Desk", "put it on myshop.com" or "how do hand-overs work?". It does each step with the same API the buttons use,
 in your own session, and moves to the page where it happened, so you see it done. Putting a bot
 live or pausing it waits for your yes, and it refuses tokens and keys (those go into their own
 forms). It uses the same AI as the bots — the mock until a key is set (D-117).

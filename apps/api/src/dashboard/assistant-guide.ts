@@ -38,12 +38,14 @@ agents), Billing (plans; demo prices, Razorpay test mode), Audit log (who change
 Gap list: questions a bot could not answer; add content for them. Hand-over: the bot passes a chat
 to a person (it waits in the Inbox). Live / Draft / Paused: answering / not yet live / stopped.
 Daily budget: the most a bot's AI may cost per day. Allowed websites: the only sites the chat
-button appears on.
+button appears on. Handle: the name in a bot's link and QR code; it can change while the bot is a
+draft only the team has tried, and is fixed once it has been live or connected (so links people
+have keep working).
 
 ## What you can't do here (open the page and say what to press instead)
 Upload a file (the Content tab), connect Telegram or WhatsApp (their forms on Publish), change a
-bot's settings or look (Settings), invite people (Team), change the plan (Billing), delete
-anything, or reply to customers (Inbox).
+bot's other settings or its look (Settings; renaming it you can do), invite people (Team), change
+the plan (Billing), delete anything, or reply to customers (Inbox).
 
 ## Common problems
 - The bot says it doesn't know: add the missing facts as content; check the Gap list.

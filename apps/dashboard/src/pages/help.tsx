@@ -185,6 +185,11 @@ const WORDS: { word: string; meaning: string }[] = [
       'Live answers everyone. Draft is not live yet. Paused stops answering but keeps every chat.',
   },
   {
+    word: 'Handle',
+    meaning:
+      'The name in the bot’s link and QR code. It can change while the bot is a draft only your team has tried; once it has been live or connected it stays, so links people have keep working.',
+  },
+  {
     word: 'Hand-over',
     meaning:
       'The bot passes a chat to a person; it then waits in the Inbox until someone takes it.',
@@ -261,9 +266,9 @@ export function Help() {
           <p>
             Press <strong>Ask Replyo</strong> at the top of the sidebar ({ASSISTANT_SHORTCUT}) and
             type what you want: “make a Q&amp;A bot called Bakery Help”, “add our opening hours”,
-            “put it on my website”, or “how do hand-overs work?”. It does each step for you and
-            takes you to where it happened. It asks before putting a bot live, and never needs a
-            password, token or key.
+            “rename it to Bakery Desk”, “put it on my website”, or “how do hand-overs work?”. It
+            does each step for you and takes you to where it happened. It asks before putting a bot
+            live, and never needs a password, token or key.
           </p>
         </div>
       </section>

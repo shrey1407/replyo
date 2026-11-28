@@ -102,10 +102,23 @@ const formOf = (bot: Bot): Form => ({
 const sameSkills = (a: Skills, b: Skills) =>
   SKILL_KEYS.every((key) => (a[key] === true) === (b[key] === true));
 
+const sameField = (key: keyof Form, a: Form, b: Form) =>
+  key === 'skills' ? sameSkills(a.skills, b.skills) : a[key] === b[key];
+
 const sameForm = (a: Form, b: Form) =>
-  (Object.keys(a) as (keyof Form)[]).every((key) =>
-    key === 'skills' ? sameSkills(a.skills, b.skills) : a[key] === b[key],
-  );
+  (Object.keys(a) as (keyof Form)[]).every((key) => sameField(key, a, b));
+
+/** The form once the saved bot went from `before` to `after`: fields not edited here follow it. */
+function follow(form: Form, before: Form, after: Form): Form {
+  const next = { ...form };
+  const take = <K extends keyof Form>(key: K) => {
+    next[key] = after[key];
+  };
+  for (const key of Object.keys(after) as (keyof Form)[]) {
+    if (sameField(key, form, before)) take(key);
+  }
+  return next;
+}
 
 /**
  * What the server starts from for a type: the bot's saved skills while the type stays, else the
@@ -139,12 +152,21 @@ function SettingsTab(props: { botId: string }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [form, setForm] = useState<Form | null>(null);
+  /** The saved bot the form was last lined up with: what the person changed is measured from it. */
+  const [base, setBase] = useState<Bot | null>(null);
   const [saved, setSaved] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // A change made elsewhere (the assistant, another tab, a teammate) shows here at once: fields
+  // the person hasn't touched take the new values; their own unsaved edits stay.
   useEffect(() => {
-    if (bot.data && !form) setForm(formOf(bot.data));
-  }, [bot.data, form]);
+    const latest = bot.data;
+    if (!latest || latest === base) return;
+    setForm((current) =>
+      current && base ? follow(current, formOf(base), formOf(latest)) : formOf(latest),
+    );
+    setBase(latest);
+  }, [bot.data, base]);
 
   const save = useMutation({
     mutationFn: (f: Form) => {
@@ -234,7 +256,7 @@ function SettingsTab(props: { botId: string }) {
   return (
     <div className="stack builder-settings">
       <form onSubmit={submit} className="stack">
-        <section className="card">
+        <section className="card" data-testid="bot-basics">
           <CardHead
             icon={BotIcon}
             title="Basics"

@@ -2437,8 +2437,8 @@ D-030.*
   (d) the same tools, but the server only *proposes* the calls and the browser runs them.
 - **Decision:** (d). `POST /api/assistant/turn` (any member; 60 turns per 10 minutes) sends the
   conversation to the AI with only the tools the person's role allows — an agent gets "look up
-  a bot" and "open a page", an owner also gets make a bot, add text / Q&A / a web page, live or
-  pause, allow a website and get the website code. The route never runs a tool: it checks each
+  a bot" and "open a page", an owner also gets make a bot, add text / Q&A / a web page, rename
+  it, live or pause, allow a website and get the website code. The route never runs a tool: it checks each
   proposed call against its schema and returns it. The browser (`assistant.tsx`) runs each one
   through the ordinary API in the person's own session, moves to the page where it happened and
   outlines it, and sends the results back for the next round: at most six rounds per message,
@@ -2459,6 +2459,14 @@ D-030.*
   too, and production refuses the mock there, as the worker does. Each message is two or three AI
   calls of about 5,000 tokens (the guide and the tools are most of it): measured with Haiku 5.5,
   about US$0.0014 a message. Logged per turn, not counted in any bot's daily budget (it's the team's own use, not a customer's).
+- **Renaming, added the same day:** `rename_bot` changes the name, and the handle only when the
+  person asks (the server refuses a fixed one, D-119, and the AI explains why). Two things it
+  showed. The Settings page built its form once, so a rename made while it was open left the old
+  name there, and Save would have put it back; the form now takes in changes made elsewhere (the
+  assistant, another tab): fields the person hasn't touched follow, their own unsaved edits stay.
+  And the bot list in the AI's context is sent fresh with each round, so after the rename it
+  already showed the new name, and Haiku said the bot "was already named" that; the tool's
+  result now says what the name was.
 - **Say it like this:** "The assistant plans with the LLM but acts through the same API as the
   buttons, in the user's own session — so it can never do more than the user could, and every
   action is audited like a click."

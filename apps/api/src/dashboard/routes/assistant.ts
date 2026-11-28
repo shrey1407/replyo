@@ -1,4 +1,4 @@
-import { redactSensitive, type Role } from '@replyo/core';
+import { HANDLE_PATTERN, redactSensitive, type Role } from '@replyo/core';
 import { LlmError, type LlmMessage, type ToolDefinition } from '@replyo/llm';
 import { z } from 'zod';
 import { can, member, type Permission } from '../access.js';
@@ -99,6 +99,26 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     permission: 'content:write',
     description: "Have a bot read a public web page (and the site's pages under it) as content.",
     input: z.object({ bot_id: BotId, url: z.url() }),
+  },
+  {
+    name: 'rename_bot',
+    permission: 'bots:write',
+    description:
+      'Rename a bot. name: what customers see in its chats. handle: the name in its link and QR code (3–40 lowercase letters, digits and hyphens). Change the handle only when the person asks: it can change only while the bot is a draft nobody outside the team has used, and is fixed after that so links people have keep working.',
+    input: z
+      .object({
+        bot_id: BotId,
+        name: z.string().trim().min(1).max(80).optional(),
+        handle: z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(HANDLE_PATTERN, 'must be 3–40 lowercase letters, digits and hyphens')
+          .optional(),
+      })
+      .refine((input) => input.name !== undefined || input.handle !== undefined, {
+        message: 'needs a new name or handle',
+      }),
   },
   {
     name: 'set_bot_status',

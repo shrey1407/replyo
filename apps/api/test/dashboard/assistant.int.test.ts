@@ -60,6 +60,7 @@ describe('the in-app assistant (D-117)', () => {
       'create_bot',
       'get_website_code',
       'open_page',
+      'rename_bot',
       'set_bot_status',
     ]);
     expect(lastRequest().system).toContain('Their role in this account: owner');
@@ -70,6 +71,7 @@ describe('the in-app assistant (D-117)', () => {
     expect(toolNames()).not.toContain('add_allowed_website');
     expect(toolNames()).not.toContain('get_website_code');
     expect(toolNames()).toContain('create_bot');
+    expect(toolNames()).toContain('rename_bot');
     await agent.client.post('/api/assistant/turn', turn('hi'));
     expect(toolNames()).toEqual(['bot_status', 'open_page']);
   });
@@ -126,6 +128,33 @@ describe('the in-app assistant (D-117)', () => {
     expect(fromAgent.body.toolCalls).toMatchObject([
       { name: 'create_bot', error: 'That action is not available to you here.' },
     ]);
+  });
+
+  it('checks a rename: a new name or a well-formed handle, and nothing risky to confirm', async () => {
+    const botId = '0b9a4c56-8a3e-4a55-9b1e-1f0c2a3d4e5f';
+    script = () => ({
+      toolCalls: [
+        { name: 'rename_bot', arguments: { bot_id: botId, name: '  Amazon Bot ' } },
+        { name: 'rename_bot', arguments: { bot_id: botId, handle: 'Amazon-Bot' } },
+        { name: 'rename_bot', arguments: { bot_id: botId, handle: 'amazon bot' } },
+        { name: 'rename_bot', arguments: { bot_id: botId } },
+      ],
+    });
+    const answer = await owner.client.post<{ toolCalls: Proposed[] }>(
+      '/api/assistant/turn',
+      turn('rename it to Amazon Bot'),
+    );
+    expect(answer.body.toolCalls).toMatchObject([
+      { name: 'rename_bot', args: { bot_id: botId, name: 'Amazon Bot' } },
+      { name: 'rename_bot', args: { bot_id: botId, handle: 'amazon-bot' } },
+      { name: 'rename_bot', error: expect.stringMatching(/^Invalid arguments: handle/) as unknown },
+      { name: 'rename_bot', error: 'Invalid arguments: input needs a new name or handle.' },
+    ]);
+    expect(answer.body.toolCalls[0]).not.toHaveProperty('confirm');
+    // The AI is told what a handle is, and when it can't change.
+    const rename = lastRequest().tools?.find((t) => t.name === 'rename_bot');
+    expect(rename?.description).toContain('Change the handle only when the person asks');
+    expect(lastRequest().system).toContain('Handle: the name in a bot');
   });
 
   it('keeps tokens and keys away from the AI', async () => {
