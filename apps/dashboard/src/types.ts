@@ -60,6 +60,8 @@ export interface Bot {
   dailyBudgetMicroUsd: number;
   status: 'draft' | 'live' | 'paused';
   privacyUrl: string;
+  /** One bot's own replies say whether people may have its link, so its handle is fixed (D-119). */
+  handleLocked?: boolean;
 }
 
 export interface BotSummary extends Bot {

@@ -300,6 +300,13 @@ code.builder-url {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Why a field can't change, with a small lock in front (the handle, D-119). */
+.builder-fixed-hint svg {
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
 
 .builder-form-actions {
   display: flex;

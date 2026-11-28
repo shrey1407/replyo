@@ -52,6 +52,7 @@ test('an invited owner builds a bot from a PDF, tests it, and puts it on its lin
   await page.getByRole('textbox', { name: /^Name/ }).fill('Clinic Helper');
   await page.getByRole('button', { name: 'Create bot' }).click();
   await expect(page.getByRole('heading', { name: 'Clinic Helper' })).toBeVisible();
+  const botPath = /^\/bots\/[^/]+/.exec(new URL(page.url()).pathname)![0];
 
   // Add a PDF and watch it being read — the status updates live, without reloading.
   await page.locator('input[type="file"]').setInputFiles(pdf);
@@ -70,6 +71,14 @@ test('an invited owner builds a bot from a PDF, tests it, and puts it on its lin
   await testChat.getByLabel('Your message').press('Enter');
   await expect(testChat.getByText('You: Do you open on Sundays?')).toBeVisible();
   await expect(testChat.getByText(/\(mock AI\)/).last()).toBeVisible({ timeout: 30_000 });
+  // Only its team has tried it, and it's still a draft: its handle can change (D-119).
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  const handleField = page.getByRole('textbox', { name: /^Handle/ });
+  await expect(handleField).toBeEditable();
+  await handleField.fill(`clinic-helper-${randomBytes(3).toString('hex')}`);
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Saved. The bot uses the new settings')).toBeVisible();
+  await page.getByRole('link', { name: 'Publish', exact: true }).click();
   // Telegram connects with the token.
   const tokenField = page.getByLabel('Bot token');
   await expect(tokenField).toHaveAttribute('type', 'password');
@@ -135,4 +144,14 @@ test('an invited owner builds a bot from a PDF, tests it, and puts it on its lin
   await page.getByRole('link', { name: 'Audit log' }).click();
   await expect(page.getByText("deleted a person's data")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('connected a channel')).toBeVisible();
+
+  // Live and connected, people may have its link: the handle is shown as fixed, and a new
+  // name still saves (D-119).
+  await page.goto(`${botPath}/settings`);
+  await expect(page.getByTestId('handle-fixed')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /^Handle/ })).not.toBeEditable();
+  await page.getByRole('textbox', { name: /^Name/ }).fill('Clinic Desk');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Saved. The bot uses the new settings')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Clinic Desk' })).toBeVisible();
 });

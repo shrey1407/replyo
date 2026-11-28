@@ -158,7 +158,10 @@ function SettingsTab(props: { botId: string }) {
       );
       return patch<Bot>(`/api/bots/${botId}`, {
         name: f.name,
-        handle: f.handle,
+        // Only a changed handle is sent, so a fixed one (D-119) never stops the rest saving.
+        ...(bot.data && !bot.data.handleLocked && f.handle !== bot.data.handle
+          ? { handle: f.handle }
+          : {}),
         template: f.template,
         description: f.description,
         instructions: f.instructions,
@@ -189,6 +192,8 @@ function SettingsTab(props: { botId: string }) {
       setSaved(true);
       queryClient.setQueryData(['bot', botId], next);
       void queryClient.invalidateQueries({ queryKey: ['bots'] });
+      // The Publish tab's link and QR code carry the handle: never show the old one.
+      void queryClient.invalidateQueries({ queryKey: ['web', botId] });
     },
   });
   const remove = useMutation({
@@ -220,7 +225,11 @@ function SettingsTab(props: { botId: string }) {
     e.preventDefault();
     save.mutate(form);
   };
-  const dirty = bot.data ? !sameForm(form, formOf(bot.data)) : false;
+  // Fixed once people may have its link (D-119): shown, but not for changing.
+  const handleLocked = bot.data?.handleLocked === true;
+  const dirty = bot.data
+    ? !sameForm(handleLocked ? { ...form, handle: bot.data.handle } : form, formOf(bot.data))
+    : false;
 
   return (
     <div className="stack builder-settings">
@@ -243,12 +252,23 @@ function SettingsTab(props: { botId: string }) {
             </Field>
             <Field
               label="Handle"
-              hint="Its public name in links: lowercase letters, digits and hyphens."
+              hint={
+                handleLocked ? (
+                  <span className="builder-fixed-hint" data-testid="handle-fixed">
+                    <Lock aria-hidden="true" />
+                    Fixed: it has been live or connected, so people may already have its link. Its
+                    name can still change.
+                  </span>
+                ) : (
+                  'Its public name in links: lowercase letters, digits and hyphens. Changing it changes its link and QR code.'
+                )
+              }
             >
               <input
                 type="text"
                 required
-                value={form.handle}
+                readOnly={handleLocked}
+                value={handleLocked ? (bot.data?.handle ?? form.handle) : form.handle}
                 onChange={(e) => set('handle', e.target.value)}
               />
             </Field>

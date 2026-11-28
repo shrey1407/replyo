@@ -40,7 +40,7 @@ import { isWebCommand, runWebCommand, WEB_COMMANDS } from './web.js';
  *
  *   bots [--account <id>]                         the demo accounts' bots, or one account's
  *   bot:create --name <n> [--type qa|support|leads|custom] [--handle <h>] [--account <id>]
- *   bot:set <handle> [--name] [--type] [--language auto|en|hi] [--status draft|live|paused]
+ *   bot:set <handle> [--name] [--type] [--language auto|en|hi] [--status live|paused]
  *           [--contact] [--description] [--instructions] [--tone] [--greeting]
  *           [--grounded true|false] [--budget <US$ a day>]
  *   content:list <handle>

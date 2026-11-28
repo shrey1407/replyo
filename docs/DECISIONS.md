@@ -119,6 +119,7 @@
 | [D-116](#d-116--sign-up-without-a-confirmation-email-behind-a-switch) | Sign-up without a confirmation email, behind a switch | Review |
 | [D-117](#d-117--an-in-app-assistant-that-plans-with-the-ai-and-acts-in-the-browser) | An in-app assistant that plans with the AI and acts in the browser | Extra |
 | [D-118](#d-118--with-tools-on-offer-the-answer-is-a-tool-too) | With tools on offer, the answer is a tool too | Extra |
+| [D-119](#d-119--a-drafts-handle-stays-free-until-people-can-have-its-link) | A draft's handle stays free until people can have its link | Extra |
 
 ---
 
@@ -1709,8 +1710,8 @@ D-030.*
   - **Handles are never reused.** A handle is in every link a bot has sent: its privacy page
     and, later, its shareable link. If another account could take a deleted or renamed bot's
     handle, old links would show that account's notice and contact. So the deleted bot's row
-    stays for good, hidden, keeping its handle; and once a bot has been connected anywhere,
-    its handle can't change (found in the review of 25 Nov).
+    stays for good, hidden, keeping its handle; and once people may have a bot's link, its
+    handle can't change (found in the review of 25 Nov; when exactly, D-119).
 - **Why:** deleting a bot shouldn't silently delete customers' history ahead of the retention
   the business promised them.
 - **Trade-off:** a deleted bot's row lingers, hidden, until its last conversation expires.
@@ -2503,3 +2504,32 @@ D-030.*
   so when tools are available the final answer becomes a tool itself — one call, still schema-
   checked, provider-neutral."
 
+### D-119 · A draft's handle stays free until people can have its link
+**Extra · Accepted** · *28 Nov 2026. T-78.*
+
+- **Problem:** D-074 fixed a bot's handle once it had any channel. But the web channel appears
+  with a bot's first chat, and the team's own test chat on the Publish tab is one. So a new
+  draft that only its owner had tried refused a new handle, saying its links "have already
+  reached people", and the settings page sent the handle with every save, so the name change
+  that came with it was lost too.
+- **Options:** (a) keep "any channel" and only explain it better; (b) fix the handle when people
+  can really have the link; (c) let handles always change, keeping each old one as a
+  forwarding address no one else can take.
+- **Decision:** (b). A draft answers no one outside its team: its link page says it isn't
+  available, its QR code doesn't load, and web chats need a live bot. So the handle is fixed
+  once the bot has been live, once it has been connected to Telegram or WhatsApp, or once
+  anyone outside its team has talked to it. For "has been live" to stay a fact, a bot can't
+  become a draft again (pausing stops it). The check runs inside the update's row lock, so a
+  handle can't move while the bot is going live. Each bot's own reply says `handleLocked`: the
+  settings page shows a fixed handle as read-only, with the reason, and sends the handle only
+  when it changed. A change to a bot also refreshes the Publish tab's link and QR code: they
+  kept showing the old handle until a reload (the end-to-end test caught it).
+- **Why:** the lock exists so no other bot ever answers at a link someone has. Before anyone
+  can have the link, there is nothing to protect, and a new bot's handle (made from its first
+  name) is exactly what people want to change.
+- **Trade-off:** a link copied from the Publish tab before going live breaks if the handle then
+  changes; the settings page says that changing the handle changes the link and QR code.
+  (c) would keep even those working, at the cost of a table of old handles and a lookup in
+  every public page.
+- **Say it like this:** "A handle is frozen when someone outside the team could have the link,
+  not when a row appears in a table: the owner's test chat doesn't count, going live does."

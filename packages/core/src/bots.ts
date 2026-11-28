@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { isUniqueViolation, schema, withTenant, type Db, type TenantTx } from '@replyo/db';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, inArray, ne, notLike } from 'drizzle-orm';
 import type pg from 'pg';
 import { z } from 'zod';
 import type { BotProfile } from './ai/prompt.js';
+import { WEB_TEST_PREFIX } from './identity.js';
 
-const { bots, channels } = schema;
+const { bots, channels, contacts } = schema;
 
 /**
  * Bots (D-050, D-051): an account has many; each has a type, settings and channels. A type is
@@ -21,6 +22,7 @@ export const TEMPLATE_PRESETS = schema.TEMPLATE_PRESETS;
 export type BotErrorCode =
   | 'invalid_input'
   | 'handle_taken'
+  | 'handle_locked'
   | 'not_found'
   | 'whatsapp_not_allowed'
   | 'general_knowledge_not_allowed';
@@ -167,10 +169,46 @@ export async function getBot(tx: TenantTx, botId: string): Promise<Bot | undefin
 }
 
 /**
+ * Whether a bot's handle is fixed for good (D-074, D-119). The handle is in every link the bot
+ * gives out (its chat link and QR code, its privacy page), and no other bot may ever answer at
+ * a link someone already has. A draft answers no one but its team's test chat, so nobody else
+ * can have its link yet: its handle stays free. It is fixed once the bot has been live (a bot
+ * never becomes a draft again), once it has been connected to Telegram or WhatsApp, or once
+ * anyone outside its team has talked to it.
+ */
+export async function handleLockedIn(
+  tx: TenantTx,
+  bot: Pick<Bot, 'id' | 'status'>,
+): Promise<boolean> {
+  if (bot.status !== 'draft') return true;
+  const [connected] = await tx
+    .select({ id: channels.id })
+    .from(channels)
+    .where(and(eq(channels.botId, bot.id), ne(channels.type, 'web')))
+    .limit(1);
+  if (connected) return true;
+  const [outsider] = await tx
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(
+      and(
+        inArray(
+          contacts.channelId,
+          tx.select({ id: channels.id }).from(channels).where(eq(channels.botId, bot.id)),
+        ),
+        notLike(contacts.externalId, `${WEB_TEST_PREFIX}%`),
+      ),
+    )
+    .limit(1);
+  return outsider !== undefined;
+}
+
+/**
  * Changing a bot's type re-applies that type's preset (skills and grounding) unless the update
  * says otherwise. Content, channels and history stay (EC-Q01). A deleted bot can't be changed —
  * least of all made live again: the row is locked like deleteBot locks it, so an update racing a
- * delete waits for it and then finds the bot gone.
+ * delete waits for it and then finds the bot gone. The same lock keeps a handle change and going
+ * live in order, so a handle can't move under a link that has just gone out (D-119).
  */
 export async function updateBot(
   db: Db,
@@ -183,6 +221,23 @@ export async function updateBot(
     return await withTenant(db, tenantId, async (tx) => {
       const [current] = await tx.select().from(bots).where(eq(bots.id, botId)).for('update');
       if (!current || current.deletedAt) throw new BotError('not_found', 'No such bot.');
+      // "Has been live" must stay a fact, or a bot could step back to free its handle.
+      if (data.status === 'draft' && current.status !== 'draft') {
+        throw new BotError(
+          'invalid_input',
+          "A bot that has been live can't become a draft again. Pause it instead.",
+        );
+      }
+      if (
+        data.handle !== undefined &&
+        data.handle !== current.handle &&
+        (await handleLockedIn(tx, current))
+      ) {
+        throw new BotError(
+          'handle_locked',
+          "This bot has been live or connected, so people may already have its link: its handle can't change now. Its name still can.",
+        );
+      }
       const template = data.template ?? current.template;
       const typeChanged = template !== current.template;
       const preset = TEMPLATE_PRESETS[template];

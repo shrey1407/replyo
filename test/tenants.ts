@@ -11,6 +11,8 @@ export interface TestBotOptions {
   description?: string;
   fallbackContact?: string;
   healthTopics?: boolean;
+  /** Live unless said (a bot can't become a draft again later, D-119). */
+  status?: 'draft' | 'live' | 'paused';
 }
 
 /** A unique public handle for a test bot. */
@@ -37,6 +39,7 @@ export async function createTestBot(
       description: options.description,
       fallbackContact: options.fallbackContact,
       healthTopics: options.healthTopics ?? false,
+      status: options.status,
     }),
   );
   return id;

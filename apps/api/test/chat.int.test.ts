@@ -917,8 +917,7 @@ describe("the builder's test chat (Phase 4)", () => {
     ).body as { messages: webChat.WebMessage[] };
 
   it('answers a draft bot whose web chat is off, only on the page that started it', async () => {
-    const draft = await w.bot({ name: 'Draft Bakery', allowedOrigins: [SHOP] });
-    await updateBot(w.harness.db, draft.tenantId, draft.botId, { status: 'draft' });
+    const draft = await w.bot({ name: 'Draft Bakery', allowedOrigins: [SHOP], status: 'draft' });
     await webChat.setWebChatEnabled(w.harness.db, draft.tenantId, draft.botId, false);
     // Visitors can't reach it...
     expect((await startSession({}, { key: draft.publishableKey })).status).toBe(403);

@@ -9,7 +9,8 @@ import { io } from 'socket.io-client';
 
 const REFRESH: Record<string, string[]> = {
   'source.updated': ['sources', 'bots', 'faqs'],
-  'bot.updated': ['bots', 'bot', 'channels'],
+  // The website card too: its link and QR code carry the handle, and it says whether it's live.
+  'bot.updated': ['bots', 'bot', 'channels', 'web'],
   'gap.updated': ['gaps'],
   'conversation.updated': ['conversations', 'messages', 'conversation', 'inbox', 'work', 'leads'],
   'message.updated': ['messages', 'conversations', 'inbox', 'work'],

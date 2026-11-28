@@ -2,7 +2,7 @@ import type { ChannelType } from '@replyo/channels';
 import { schema, withTenant, type Db } from '@replyo/db';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { BotError, getBot, type Bot } from '../bots.js';
+import { BotError, getBot, handleLockedIn, type Bot } from '../bots.js';
 import { disconnectChannelsIn, finishCleanup, type CleanupDependencies } from './channels.js';
 
 const { apiKeys, blobs, bots, channels, identitySecrets, kbSources, knowledgeGaps, webSessions } =
@@ -111,15 +111,15 @@ export async function getLiveBot(db: Db, tenantId: string, botId: string): Promi
 }
 
 /**
- * A bot's handle is in every link it has sent (its privacy page, its shareable link): once it
- * has been connected anywhere, the handle can't change, and it is never given to another bot —
- * not even after the bot is deleted (D-074).
+ * Whether a bot's handle is fixed for good: once people may have its link (handleLockedIn,
+ * D-119). It is never given to another bot either, not even after the bot is deleted (D-074).
+ * The settings page shows the handle as fixed, so nobody types a change that can't be saved.
  */
 export async function handleIsLocked(db: Db, tenantId: string, botId: string): Promise<boolean> {
-  const [row] = await withTenant(db, tenantId, (tx) =>
-    tx.select({ id: channels.id }).from(channels).where(eq(channels.botId, botId)).limit(1),
-  );
-  return row !== undefined;
+  return withTenant(db, tenantId, async (tx) => {
+    const bot = await getBot(tx, botId);
+    return bot ? handleLockedIn(tx, bot) : true;
+  });
 }
 
 /**

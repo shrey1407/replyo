@@ -88,6 +88,43 @@ describe('bots', () => {
     expect(locked.body.error).toBe('handle_locked');
   });
 
+  it('lets a draft its team has only tested change its handle, and fixes it once live (D-119)', async () => {
+    const bot = await newBot('qa', 'Ecommerce site bot');
+    // The test chat on the Publish tab: the team's own, so nobody else has the link yet.
+    expect((await owner.client.post(`/api/bots/${bot.id}/test-chat`, {})).status).toBe(201);
+    const read = await owner.client.get<BotReply & { handleLocked: boolean }>(
+      `/api/bots/${bot.id}`,
+    );
+    expect(read.body.handleLocked).toBe(false);
+    const renamed = await owner.client.patch<BotReply & { handleLocked: boolean }>(
+      `/api/bots/${bot.id}`,
+      { name: 'Amazon Bot', handle: `amazon-${h.unique()}` },
+    );
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ name: 'Amazon Bot', handleLocked: false });
+    // Live: its link and QR code work now, so people may have them.
+    const live = await owner.client.patch<{ handleLocked: boolean }>(`/api/bots/${bot.id}`, {
+      status: 'live',
+    });
+    expect(live.body.handleLocked).toBe(true);
+    const moved = await owner.client.patch(`/api/bots/${bot.id}`, {
+      name: 'Amazon Help',
+      handle: `later-${h.unique()}`,
+    });
+    expect(moved.status).toBe(409);
+    expect(moved.body.error).toBe('handle_locked');
+    // The name alone still changes (the settings page leaves a fixed handle out).
+    const named = await owner.client.patch<BotReply>(`/api/bots/${bot.id}`, {
+      name: 'Amazon Help',
+    });
+    expect(named.body).toMatchObject({ name: 'Amazon Help', handle: renamed.body.handle });
+    // Pausing doesn't free it, and it can't step back to a draft to free it either.
+    await owner.client.patch(`/api/bots/${bot.id}`, { status: 'paused' });
+    const draft = await owner.client.patch(`/api/bots/${bot.id}`, { status: 'draft' });
+    expect(draft.status).toBe(400);
+    expect(draft.body.error).toBe('invalid_input');
+  });
+
   it('changes settings and looks, and refuses bad values with a clear message', async () => {
     const bot = await newBot();
     const updated = await owner.client.patch<BotReply & { greeting: string; tone: string }>(

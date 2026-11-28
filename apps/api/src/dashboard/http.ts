@@ -41,6 +41,7 @@ function statusOf(code: string): number {
   if (
     [
       'handle_taken',
+      'handle_locked',
       'already_member',
       'already_connected',
       'last_owner',

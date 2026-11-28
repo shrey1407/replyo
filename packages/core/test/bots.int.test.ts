@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { createPool, schema, withTenant } from '@replyo/db';
 import { randomToken } from '@replyo/crypto';
+import { uuidv7 } from '@replyo/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newPhoneNumberId } from '../../../test/fake-telegram.js';
@@ -16,10 +17,14 @@ import type { BotError, WhatsAppConnectError } from '../src/index.js';
 import {
   connectWhatsAppNumber,
   createBot,
+  handleIsLocked,
   resolveBotHandle,
   texts,
   updateBot,
+  webChat,
 } from '../src/index.js';
+
+const hex = () => randomBytes(4).toString('hex');
 
 let h: Harness;
 let personCounter = 860_000_000;
@@ -130,6 +135,55 @@ describe('creating and changing bots', () => {
       tx.select().from(schema.bots).where(eq(schema.bots.id, bot.id)),
     );
     expect(row?.status).toBe('paused');
+  });
+
+  it("keeps a draft's handle free until anyone outside its team can have its link (D-119)", async () => {
+    const tenantId = await createTestTenant(h.db);
+    const bot = await createBot(h.db, tenantId, { name: 'Tea', template: 'qa', status: 'draft' });
+    // The team's test chat makes the web channel, but nobody else can reach a draft.
+    await webChat.startTestChat(h.db, {
+      tenantId,
+      botId: bot.id,
+      userId: uuidv7(),
+      name: 'Asha',
+      origin: 'https://dashboard.replyo.test',
+    });
+    await expect(handleIsLocked(h.db, tenantId, bot.id)).resolves.toBe(false);
+    const moved = await updateBot(h.db, tenantId, bot.id, { handle: `tea-${hex()}` });
+    // A visitor on its web channel (a bot made a draft again before D-119) fixes it.
+    await withTenant(h.db, tenantId, async (tx) => {
+      const [web] = await tx
+        .select({ id: schema.channels.id })
+        .from(schema.channels)
+        .where(eq(schema.channels.botId, bot.id));
+      await tx
+        .insert(schema.contacts)
+        .values({ tenantId, channelId: web!.id, externalId: `visitor:${hex()}` });
+    });
+    await expect(handleIsLocked(h.db, tenantId, bot.id)).resolves.toBe(true);
+    const refused = await failure(updateBot(h.db, tenantId, bot.id, { handle: `tea-${hex()}` }));
+    expect(refused?.code).toBe('handle_locked');
+    // Everything else still changes, with the handle sent as it is.
+    await expect(
+      updateBot(h.db, tenantId, bot.id, { name: 'Tea Help', handle: moved.handle }),
+    ).resolves.toMatchObject({ name: 'Tea Help', handle: moved.handle });
+  });
+
+  it('fixes the handle once a bot has been live, and never lets it become a draft again', async () => {
+    const tenantId = await createTestTenant(h.db);
+    const bot = await createBot(h.db, tenantId, { name: 'Steps', template: 'qa', status: 'draft' });
+    await expect(handleIsLocked(h.db, tenantId, bot.id)).resolves.toBe(false);
+    // Going live with a new handle at once is fine: nobody had the old one.
+    const live = await updateBot(h.db, tenantId, bot.id, {
+      status: 'live',
+      handle: `steps-${hex()}`,
+    });
+    expect(live.status).toBe('live');
+    await expect(handleIsLocked(h.db, tenantId, bot.id)).resolves.toBe(true);
+    await updateBot(h.db, tenantId, bot.id, { status: 'paused' });
+    const back = await failure(updateBot(h.db, tenantId, bot.id, { status: 'draft' }));
+    expect(back?.code).toBe('invalid_input');
+    await expect(handleIsLocked(h.db, tenantId, bot.id)).resolves.toBe(true);
   });
 });
 

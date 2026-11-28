@@ -54,6 +54,11 @@ export function botView(bot: Bot, privacyBaseUrl: string) {
 export function botRoutes(ctx: DashboardContext): RouteSpec[] {
   const { db, config } = ctx;
   const view = (bot: Bot) => botView(bot, config.PRIVACY_POLICY_URL);
+  /** One bot, as its settings page needs it: also whether its handle is fixed now (D-119). */
+  const settingsView = async (tenantId: string, bot: Bot) => ({
+    ...view(bot),
+    handleLocked: await handleIsLocked(db, tenantId, bot.id),
+  });
   const channelDeps = {
     db,
     keyring: ctx.keyring,
@@ -120,8 +125,9 @@ export function botRoutes(ctx: DashboardContext): RouteSpec[] {
       path: '/api/bots/:botId',
       access: 'bots:read',
       async handler(req, res) {
-        const bot = await getLiveBot(db, member(res).tenantId, idParam(req, 'botId', 'That bot'));
-        res.json(view(bot));
+        const { tenantId } = member(res);
+        const bot = await getLiveBot(db, tenantId, idParam(req, 'botId', 'That bot'));
+        res.json(await settingsView(tenantId, bot));
       },
     },
     {
@@ -132,23 +138,13 @@ export function botRoutes(ctx: DashboardContext): RouteSpec[] {
       async handler(req, res) {
         const { tenantId, user } = member(res);
         const botId = idParam(req, 'botId', 'That bot');
-        const current = await getLiveBot(db, tenantId, botId);
+        await getLiveBot(db, tenantId, botId); // an unknown or deleted bot is a 404 first
         const { appearance, ...settings } = (req.body ?? {}) as Record<string, unknown>;
         if (appearance !== undefined && !BotAppearance.safeParse(appearance).success) {
           // Checked first, so a refused change writes nothing at all.
           await updateBotAppearance(db, tenantId, botId, appearance);
         }
-        if (
-          typeof settings.handle === 'string' &&
-          settings.handle !== current.handle &&
-          (await handleIsLocked(db, tenantId, botId))
-        ) {
-          throw new HttpError(
-            409,
-            'handle_locked',
-            "This bot's links have already reached people, so its handle can't change.",
-          );
-        }
+        // A fixed handle (D-119) is refused inside updateBot, before anything is written.
         let bot: Bot | undefined;
         if (Object.keys(settings).length > 0) bot = await updateBot(db, tenantId, botId, settings);
         if (appearance !== undefined) {
@@ -164,7 +160,7 @@ export function botRoutes(ctx: DashboardContext): RouteSpec[] {
           details: { fields: [...Object.keys(settings), ...(appearance ? ['appearance'] : [])] },
         });
         ctx.live.toAccount(tenantId, 'bot.updated', { botId });
-        res.json(view(bot));
+        res.json(await settingsView(tenantId, bot));
       },
     },
     {
