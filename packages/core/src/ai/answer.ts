@@ -10,6 +10,7 @@ import {
 import type { BotSkills } from '../bots.js';
 import type { HandoffReason } from '../skills/handoff.js';
 import { searchConfidence, searchKnowledge, type SearchHit } from '../knowledge/search.js';
+import { clockLine } from '../bookings/time.js';
 import type { ToolChat, TurnEffects } from '../skills/tool.js';
 import type { Toolbox, ToolSession } from '../skills/toolbox.js';
 import * as texts from '../texts.js';
@@ -433,12 +434,17 @@ async function answerWithTools(
 ): Promise<string[]> {
   const definitions = session?.definitions ?? [];
   const messages: LlmMessage[] = conversationTurns(input.history, input.latest);
+  // Bookings need today's date: "kal shaam" is a date only once the AI knows what today is.
+  const clock =
+    session && definitions.some((d) => d.name === 'find_booking_slots')
+      ? clockLine(new Date(), session.timezone)
+      : undefined;
   const system = systemPrompt(
     input.bot,
     input.channel,
     reference,
     definitions.map((d) => d.name),
-    { draft: input.draft === true },
+    { draft: input.draft === true, ...(clock ? { now: clock } : {}) },
   );
   const deadline = Date.now() + ANSWER_BUDGET_MS;
   const toolResults: string[] = [];
@@ -521,13 +527,15 @@ async function answerWithTools(
       return failed(new LlmError('invalid_output', 'the reply had the wrong shape'), call);
     }
     if (!parsed.data.no_reply && !parsed.data.needs_human && !parsed.data.reply.trim()) {
-      // An empty reply is fine when a tool already decided what happens next, or in an
-      // emergency, where code's own 112 line is the message (D-120).
+      // An empty reply is fine when a tool already decided what happens next (code's own text is
+      // the message: a handover, a consent line, a booking summary), or in an emergency, where
+      // code's own 112 line is the message (D-120).
       if (
         !parsed.data.emergency &&
         !session?.effects.handoff &&
         !session?.effects.identityNeeded &&
-        !session?.effects.leadConsent
+        !session?.effects.leadConsent &&
+        !session?.effects.bookings?.length
       ) {
         return failed(new LlmError('invalid_output', 'the reply was empty'), call);
       }

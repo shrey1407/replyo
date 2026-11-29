@@ -80,6 +80,8 @@ export interface ToolSession {
   /** Empty when the bot has no tools: the answer is then a plain answer. */
   definitions: LlmToolDefinition[];
   effects: TurnEffects;
+  /** The bot's time zone (its opening hours', else the account's): the AI is told the time. */
+  timezone: string;
   /**
    * Runs one call the AI asked for, stopping at its time limit or at `deadline` (epoch ms, the
    * answer step's), whichever comes first. Never throws: failures become results for the AI.
@@ -259,6 +261,7 @@ export function createToolbox(options: ToolboxOptions = {}): Toolbox {
           parameters,
         })),
         effects,
+        timezone: settings.timezone,
 
         async run(call, deadline) {
           const started = Date.now();

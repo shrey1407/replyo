@@ -26,12 +26,24 @@ export interface TurnEffects {
    * ask with the message that carries it, in the same transaction — so no line, no ask.
    */
   leadConsent?: { interest?: string };
+  /**
+   * Booking tools held, confirmed or moved bookings (docs/BOOKINGS.md §6): the turn adds code's
+   * own text for each under the AI's words — the summary to say yes to, the confirmation — read
+   * from the booking itself, so the AI can't get a time or a price wrong.
+   */
+  bookings?: BookingNotice[];
   /** Tool calls that failed (an error or the time limit) in this turn. */
   failures: number;
   /** Links tools returned: the reply may share them (ARCHITECTURE §6, step 8). */
   links: string[];
   /** The tools that ran, in order. */
   used: string[];
+}
+
+/** A booking a tool held, confirmed (or sent for approval) or moved in this turn. */
+export interface BookingNotice {
+  kind: 'held' | 'confirmed' | 'moved';
+  bookingId: string;
 }
 
 export const noEffects = (): TurnEffects => ({ failures: 0, links: [], used: [] });

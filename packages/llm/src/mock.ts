@@ -165,6 +165,11 @@ const LEAD_WORDS =
   /\b(?:interested|enrol+|join|admission|call me|call back|callback|sign me up|book a (?:demo|call)|demo class)\b/i;
 /** A phone number (10–14 digits, spaces or dashes between) or an email. */
 const CONTACT_DETAILS = /\+?\d(?:[\s-]?\d){9,13}|[^\s@]+@[^\s@]+\.\w{2,}/;
+/** Bookings (core/bookings/chat.ts): asking for a time, picking "S3", saying yes, cancelling. */
+const BOOKING_WORDS = /\b(?:book|booking|slots?|appointment|reserve|reservation|free times?)\b|बुक/i;
+const SLOT_LABEL = /^\s*(S\d{1,3})\s*[.!]?\s*$/i;
+const YES = /^\s*(?:yes|yep|yeah|haan|ha|han|confirm|ok)\b|^\s*हाँ/i;
+const REFERENCE = /\bBK-[2-9A-HJ-NP-Z]{4}\b/i;
 
 /**
  * The mock's idea of which tool helps, by simple word rules: an order number → its status;
@@ -179,6 +184,47 @@ function mockToolCalls(request: LlmRequest): MockToolCall[] | undefined {
   if (CONTACT_CARD.test(text)) text = `${users.at(-2) ?? ''}\n${text}`;
   const call = (name: string, args: Record<string, unknown>) =>
     offered.has(name) ? [{ name, arguments: args }] : undefined;
+
+  // Bookings: the prompt says what today is ("It is now … (2026-11-29) …").
+  const latest = users.at(-1) ?? '';
+  const label = SLOT_LABEL.exec(latest)?.[1];
+  if (label) {
+    const found = call('hold_booking_slot', { slot: label.toUpperCase() });
+    if (found) return found;
+  }
+  if (/\bcancel\b/i.test(latest) && offered.has('cancel_my_booking')) {
+    const reference = REFERENCE.exec(latest)?.[0];
+    return reference
+      ? call('cancel_my_booking', { reference: reference.toUpperCase() })
+      : call('list_my_bookings', {});
+  }
+  if (YES.test(latest)) {
+    const said = request.messages
+      .filter((m) => m.role === 'assistant')
+      .map((m) => m.content)
+      .join('\n');
+    const held = [...said.matchAll(/Ref: (BK-[2-9A-HJ-NP-Z]{4})/g)].at(-1)?.[1];
+    const found = held ? call('confirm_booking', { reference: held }) : undefined;
+    if (found) return found;
+  }
+  const today = /\((\d{4}-\d{2}-\d{2})\)/.exec(request.system)?.[1];
+  if (today && BOOKING_WORDS.test(latest)) {
+    const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000);
+    const part = /\bmorning\b|subah|सुबह/i.test(latest)
+      ? 'morning'
+      : /\bafternoon\b|dopahar|दोपहर/i.test(latest)
+        ? 'afternoon'
+        : /\bevening\b|\btonight\b|shaam|शाम/i.test(latest)
+          ? 'evening'
+          : undefined;
+    const found = call('find_booking_slots', {
+      date_from: /\b(?:tomorrow|kal)\b|कल/i.test(latest)
+        ? tomorrow.toISOString().slice(0, 10)
+        : today,
+      ...(part ? { time_of_day: part } : {}),
+    });
+    if (found) return found;
+  }
 
   const number = ORDER_NUMBER.exec(text)?.[1];
   if (number && /\d{3}/.test(number)) {

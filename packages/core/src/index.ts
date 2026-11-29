@@ -415,6 +415,7 @@ export {
 export {
   defineCoreTool,
   noEffects,
+  type BookingNotice,
   type CoreTool,
   type CoreToolContext,
   type ToolChat,
@@ -541,6 +542,115 @@ export {
   type LeadRow,
 } from './skills/leads.js';
 export type { PromptMessage } from './ai/prompt.js';
+
+// ---- Bookings (docs/BOOKINGS.md, milestone 1) ----
+export {
+  freeSlots,
+  freeSlotsByResource,
+  keepsBusy,
+  partOfDay,
+  withinHours,
+  type AvailabilityInput,
+  type BusyBooking,
+  type ResourceSlot,
+  type Slot,
+  type SlotResource,
+  type SlotService,
+  type TimeOfDay,
+} from './bookings/availability.js';
+export {
+  clockLine,
+  dayLabel,
+  instantOf,
+  localTime,
+  momentText,
+  timeRange,
+  whenText,
+  zonedClock,
+} from './bookings/time.js';
+export {
+  newReference,
+  normalizeReference,
+  REFERENCE_ALPHABET,
+  REFERENCE_PATTERN,
+} from './bookings/references.js';
+export { BOOKING_ERROR_STATUS, BookingError, type BookingErrorCode } from './bookings/errors.js';
+export {
+  bookingView,
+  type BookingView,
+  type ResourceView,
+  type ServiceView,
+} from './bookings/views.js';
+export {
+  archiveResource,
+  archiveService,
+  BOOKING_SETUP_LIMITS,
+  bookingRules,
+  BookingSettingsInput,
+  createResource,
+  createService,
+  DEFAULT_BOOKING_RULES,
+  getBookingSetup,
+  ResourceChange,
+  ResourceInput,
+  saveBookingSettings,
+  ServiceChange,
+  ServiceInput,
+  updateResource,
+  updateService,
+  type BookingRules,
+  type BookingSettingsView,
+} from './bookings/setup.js';
+export {
+  approveBooking,
+  BlockInput,
+  bookingDayRange,
+  bookingToday,
+  cancelByCustomer,
+  cancelByTeam,
+  changeDeadline,
+  clearOldOffers,
+  confirmHold,
+  createBlock,
+  createTeamBooking,
+  declineBooking,
+  declineUnhandled,
+  expireHold,
+  holdSlot,
+  listBookings,
+  markBookingStatus,
+  moveBooking,
+  myBookings,
+  TeamBookingInput,
+  teamSlots,
+  type ConfirmResult,
+  type CustomerCancelResult,
+  type HoldInput,
+  type HoldResult,
+  type MoveResult,
+  type TeamChange,
+} from './bookings/bookings.js';
+export { LABEL_MINUTES, offeredSlot, offerSlots } from './bookings/offers.js';
+export {
+  bookingFacts,
+  bookingTexts,
+  tellCustomer,
+  type CustomerNotice,
+} from './bookings/notices.js';
+export {
+  BOOKING_TOOLS,
+  cancelMyBookingTool,
+  confirmBookingTool,
+  findBookingSlotsTool,
+  holdBookingSlotTool,
+  listMyBookingsTool,
+  moveMyBookingTool,
+} from './bookings/chat.js';
+export {
+  sweepBookings,
+  type BookingSweepDependencies,
+  type BookingSweepResult,
+} from './bookings/sweep.js';
 
 // ---- The team inbox (Phase 5's screens on Phase 4's dashboard) ----
 export {

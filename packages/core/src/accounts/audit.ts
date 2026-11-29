@@ -48,7 +48,21 @@ export type AuditAction =
   // The inbox's saved replies (owners and admins): named by shortcut, never their text.
   | 'saved_reply.created'
   | 'saved_reply.updated'
-  | 'saved_reply.deleted';
+  | 'saved_reply.deleted'
+  // Bookings (docs/BOOKINGS.md §7): named by ID and status, never the customer.
+  | 'booking_settings.updated'
+  | 'booking_resource.created'
+  | 'booking_resource.updated'
+  | 'booking_resource.archived'
+  | 'booking_service.created'
+  | 'booking_service.updated'
+  | 'booking_service.archived'
+  | 'booking.created'
+  | 'booking_block.created'
+  | 'booking.cancelled'
+  | 'booking.approved'
+  | 'booking.declined'
+  | 'booking.marked';
 
 /** Small, flat facts: IDs, field names, counts. */
 export type AuditDetails = Record<string, string | number | boolean | null | string[]>;

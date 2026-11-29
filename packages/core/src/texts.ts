@@ -324,3 +324,124 @@ export const leadAsk: Template = (lang, business) =>
   lang === 'hi'
     ? html`क्या मैं आपका नाम और फ़ोन नंबर ले सकता हूँ, ताकि ${business} आपसे संपर्क कर सके?`
     : html`Could I take your name and phone number, so ${business} can get back to you?`;
+
+// ---- Bookings (docs/BOOKINGS.md §6) ----
+
+/**
+ * What a booking text says about the booking. Times and prices are code's, worked out from the
+ * booking itself (core/bookings): the AI never writes them.
+ */
+export interface BookingFacts {
+  business: string;
+  /** "BK-7KQ2". */
+  reference: string;
+  service: string;
+  /** "Sat 30 Nov, 6–7 pm", already in the person's language (core/bookings/time.ts). */
+  when: string;
+  resource: string;
+  /** "₹1,200"; none for a free service, which then has no price line. */
+  price?: string;
+  /** Who it is for. */
+  name?: string;
+  /** A phone they typed (not one the app vouched for): shown so they can check it. */
+  phone?: string;
+}
+
+/** Under the AI's words once a slot is held: the summary the person says yes to. */
+export function bookingHeld(lang: Lang, f: BookingFacts, minutes: number): string {
+  const who = [f.name, f.phone].filter(Boolean).join(' · ');
+  if (lang === 'hi') {
+    return [
+      html`<b>${f.service}</b>`,
+      html`${f.when} · ${f.resource}`,
+      f.price ? html`${f.price}` : '',
+      who ? html`नाम: ${who}` : '',
+      html`संदर्भ: ${f.reference}`,
+      html`पक्का करने के लिए YES लिखें (यह स्लॉट ${minutes} मिनट तक आपके लिए रुका है)।`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+  return [
+    html`<b>${f.service}</b>`,
+    html`${f.when} · ${f.resource}`,
+    f.price ? html`${f.price}` : '',
+    who ? html`For: ${who}` : '',
+    html`Ref: ${f.reference}`,
+    html`Reply YES to confirm (held for ${minutes} minutes).`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Booked (or moved). `changeUntil`: until when they can cancel or move it here. */
+export function bookingConfirmed(
+  lang: Lang,
+  f: BookingFacts,
+  options: { moved?: boolean; changeUntil?: string } = {},
+): string {
+  if (lang === 'hi') {
+    const done = options.moved ? 'बुकिंग बदल दी गई!' : 'बुकिंग पक्की!';
+    return [
+      html`<b>${done}</b> ${f.service}, ${f.when} · ${f.resource}। संदर्भ: ${f.reference}`,
+      options.changeUntil
+        ? html`${options.changeUntil} तक आप इसे यहीं रद्द कर सकते हैं या बदल सकते हैं।`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+  const done = options.moved ? 'Moved!' : 'Booked!';
+  return [
+    html`<b>${done}</b> ${f.service}, ${f.when} · ${f.resource}. Ref: ${f.reference}`,
+    options.changeUntil ? html`You can cancel or move it here until ${options.changeUntil}.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Confirmed by the customer, now waiting for the business to approve it. */
+export function bookingPending(lang: Lang, f: BookingFacts, options: { moved?: boolean } = {}) {
+  if (lang === 'hi') {
+    const sent = options.moved ? 'बदलाव का अनुरोध भेज दिया गया।' : 'अनुरोध भेज दिया गया।';
+    return html`<b>${sent}</b> ${f.service}, ${f.when} · ${f.resource}। ${f.business} इसे यहीं पक्का करेगा। संदर्भ: ${f.reference}`;
+  }
+  const sent = options.moved ? 'Change requested.' : 'Request sent.';
+  return html`<b>${sent}</b> ${f.service}, ${f.when} · ${f.resource}. ${f.business} will confirm it here. Ref: ${f.reference}`;
+}
+
+/** The business approved a booking that was waiting. */
+export const bookingApproved = (lang: Lang, f: BookingFacts) =>
+  lang === 'hi'
+    ? html`<b>पक्का!</b> ${f.business} ने आपकी बुकिंग ${f.reference} स्वीकार कर ली: ${f.service}, ${f.when} · ${f.resource}।`
+    : html`<b>Confirmed!</b> ${f.business} accepted your booking ${f.reference}: ${f.service}, ${f.when} · ${f.resource}.`;
+
+/** The business turned a waiting booking down (or didn't answer in time). */
+export const bookingDeclined = (lang: Lang, f: BookingFacts) =>
+  lang === 'hi'
+    ? html`माफ़ कीजिए, ${f.business} आपका बुकिंग अनुरोध ${f.reference} (${f.service}, ${f.when}) स्वीकार नहीं कर सका। आप यहीं कोई और समय पूछ सकते हैं।`
+    : html`Sorry, ${f.business} couldn't accept your booking request ${f.reference} (${f.service}, ${f.when}). You can ask for another time here.`;
+
+/** The business cancelled a booking; the team's reason, if they gave one, in one line. */
+export function bookingCancelledByBusiness(lang: Lang, f: BookingFacts, reason?: string): string {
+  const why = reason
+    ?.replace(/\s+/g, ' ')
+    .replace(/[\s.!?।]+$/u, '')
+    .trim();
+  if (lang === 'hi') {
+    return [
+      html`${f.business} को आपकी बुकिंग ${f.reference} (${f.service}, ${f.when}) रद्द करनी पड़ी।`,
+      why ? html`कारण: ${why}।` : '',
+      'असुविधा के लिए माफ़ी। आप यहीं कोई और समय पूछ सकते हैं।',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+  return [
+    html`${f.business} had to cancel your booking ${f.reference} (${f.service}, ${f.when}).`,
+    why ? html`Reason: ${why}.` : '',
+    'Sorry about that. You can ask for another time here.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

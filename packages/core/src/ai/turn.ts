@@ -42,6 +42,7 @@ import {
   type HandoffReason,
 } from '../skills/handoff.js';
 import { recordLeadAsk } from '../skills/leads.js';
+import { bookingTexts } from '../bookings/notices.js';
 import type { ToolChat } from '../skills/tool.js';
 
 export type { AiSettings } from './answer.js';
@@ -722,13 +723,13 @@ export async function runAiTurn(
       );
       await settle(tx, pendingIds, 'answered');
       result = { status: 'replied', reason: 'identity_needed', sends: [id] };
-    } else if (llmDecision.no_reply && !emergency) {
-      // (An emergency is never left unanswered: the reply below is then the 112 line alone.)
+    } else if (llmDecision.no_reply && !emergency && !answer?.effects?.bookings?.length) {
+      // (An emergency is never left unanswered: the reply below is then the 112 line alone. Nor
+      // is a booking a tool just made: its summary or confirmation goes out below.)
       await record(tx, 'no_reply');
       await settle(tx, pendingIds, 'skipped');
       result = { status: 'no_reply', sends: [] };
     } else {
-      await record(tx, 'replied');
       // Every reply is stored as Telegram HTML and rendered per app when sent (ARCHITECTURE
       // §18.1): the model's text is escaped, so "<WELCOME10>" is a code, not a tag, everywhere.
       let text = telegram.escapeHtml(answer!.reply);
@@ -742,30 +743,47 @@ export async function runAiTurn(
           replyKeyboard = { requestPhone: texts.sharePhoneButton(lang) };
         }
       }
-      const id = await reply(urgent(text), 'ai', 'conversation', {
-        sources: answer!.sources,
-        notSure: llmDecision.not_sure,
-        ...(replyKeyboard ? { replyKeyboard } : {}),
-      });
-      const lead = answer!.effects?.leadConsent;
-      if (lead) {
-        // The ask exists only with the message that shows the consent line (D-087).
-        await recordLeadAsk(tx, {
-          tenantId,
-          botId: p.botId,
-          conversationId,
-          contactId: p.chat.contactId,
-          consentMessageId: id,
-          ...(lead.interest ? { interest: lead.interest } : {}),
-        });
+      const bookingNotices = answer!.effects?.bookings ?? [];
+      if (bookingNotices.length > 0) {
+        // What the booking tools did, in code's own words (docs/BOOKINGS.md §6): the summary to
+        // say yes to, the confirmation — read from the bookings themselves, so a time or a
+        // price is never the AI's.
+        const fixed = await bookingTexts(tx, bookingNotices, lang);
+        text = [text.trim() ? text : '', ...fixed].filter(Boolean).join('\n\n');
       }
-      if (llmDecision.not_sure) await gap();
-      await settle(tx, pendingIds, 'answered');
-      result = {
-        status: 'replied',
-        ...(llmDecision.not_sure ? { reason: 'not_sure' } : {}),
-        sends: [id],
-      };
+      if (!text.trim() && !emergency) {
+        // Nothing to send after all: the booking a tool made changed before its text could go
+        // (a newer hold replaced it). The next message gets a fresh answer.
+        await record(tx, 'no_reply');
+        await settle(tx, pendingIds, 'skipped');
+        result = { status: 'no_reply', sends: [] };
+      } else {
+        await record(tx, 'replied');
+        const id = await reply(urgent(text), 'ai', 'conversation', {
+          sources: answer!.sources,
+          notSure: llmDecision.not_sure,
+          ...(replyKeyboard ? { replyKeyboard } : {}),
+        });
+        const lead = answer!.effects?.leadConsent;
+        if (lead) {
+          // The ask exists only with the message that shows the consent line (D-087).
+          await recordLeadAsk(tx, {
+            tenantId,
+            botId: p.botId,
+            conversationId,
+            contactId: p.chat.contactId,
+            consentMessageId: id,
+            ...(lead.interest ? { interest: lead.interest } : {}),
+          });
+        }
+        if (llmDecision.not_sure) await gap();
+        await settle(tx, pendingIds, 'answered');
+        result = {
+          status: 'replied',
+          ...(llmDecision.not_sure ? { reason: 'not_sure' } : {}),
+          sends: [id],
+        };
+      }
     }
     if (emergency) result.emergency = true;
     await releaseLease(tx, conversationId, owner);

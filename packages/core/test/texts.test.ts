@@ -6,6 +6,22 @@ import * as texts from '../src/texts.js';
 const business = 'Asha & Sons <Clinic> "24x7"';
 const url = 'https://replyo.example/privacy?a=1&b=2';
 
+/** A booking's facts (docs/BOOKINGS.md §6), with owner- and customer-written values to escape. */
+const booking = (lang: texts.Lang): texts.BookingFacts => ({
+  business,
+  reference: 'BK-7KQ2',
+  service: '5-a-side <match> & "fun"',
+  when: lang === 'hi' ? 'शनि 28 नवंबर, शाम 6–7 बजे' : 'Sat 28 Nov, 6–7 pm',
+  resource: 'Turf <A> & B',
+  price: '₹1,200',
+  name: 'Ravi <Kumar> & co',
+  phone: '+919876543210',
+});
+const freeBooking = (lang: texts.Lang): texts.BookingFacts => {
+  const { price: _price, phone: _phone, name: _name, ...rest } = booking(lang);
+  return rest;
+};
+
 const rendered = (lang: texts.Lang): [string, string][] => [
   [
     'consentNotice',
@@ -36,6 +52,25 @@ const rendered = (lang: texts.Lang): [string, string][] => [
     'emergencyFirst before a handover',
     texts.emergencyFirst(lang, texts.handoffText(lang, business)),
   ],
+  ['bookingHeld', texts.bookingHeld(lang, booking(lang), 10)],
+  ['bookingHeld, free, nobody named', texts.bookingHeld(lang, freeBooking(lang), 10)],
+  [
+    'bookingConfirmed',
+    texts.bookingConfirmed(lang, booking(lang), { changeUntil: 'Sat 28 Nov, 4 pm <ish>' }),
+  ],
+  [
+    'bookingConfirmed, moved, past the deadline',
+    texts.bookingConfirmed(lang, booking(lang), { moved: true }),
+  ],
+  ['bookingPending', texts.bookingPending(lang, booking(lang))],
+  ['bookingPending, moved', texts.bookingPending(lang, booking(lang), { moved: true })],
+  ['bookingApproved', texts.bookingApproved(lang, booking(lang))],
+  ['bookingDeclined', texts.bookingDeclined(lang, booking(lang))],
+  [
+    'bookingCancelledByBusiness with a reason',
+    texts.bookingCancelledByBusiness(lang, booking(lang), 'Rain <again>\n\n\n& flooding.  '),
+  ],
+  ['bookingCancelledByBusiness', texts.bookingCancelledByBusiness(lang, booking(lang))],
 ];
 
 describe.each(['en', 'hi'] as const)('fixed customer texts (%s)', (lang) => {
@@ -59,6 +94,40 @@ describe.each(['en', 'hi'] as const)('fixed customer texts (%s)', (lang) => {
 
   it.each(rendered(lang))('%s fits in one Telegram message', (_name, text) => {
     expect(text.length).toBeLessThanOrEqual(telegram.TELEGRAM_LIMITS.maxTextLength);
+  });
+});
+
+describe('booking texts (docs/BOOKINGS.md §6)', () => {
+  it.each(['en', 'hi'] as const)('(%s) the hold summary has everything to say yes to', (lang) => {
+    const text = texts.bookingHeld(lang, booking(lang), 10);
+    expect(text).toContain('BK-7KQ2');
+    expect(text).toContain('₹1,200');
+    expect(text).toContain(booking(lang).when);
+    expect(text).toContain(telegram.escapeHtml('Turf <A> & B'));
+    expect(text).toContain('YES');
+    expect(text).toContain('10');
+    expect(text.split('\n')[0]).toBe(`<b>${telegram.escapeHtml(booking(lang).service)}</b>`);
+  });
+
+  it.each(['en', 'hi'] as const)('(%s) a free service has no price line', (lang) => {
+    const text = texts.bookingHeld(lang, freeBooking(lang), 10);
+    expect(text).not.toContain('₹');
+    expect(text.split('\n')).toHaveLength(4);
+  });
+
+  it('says the deadline only when there still is one, and "moved" for a move', () => {
+    expect(
+      texts.bookingConfirmed('en', booking('en'), { changeUntil: 'Sat 28 Nov, 4 pm' }),
+    ).toContain('You can cancel or move it here until Sat 28 Nov, 4 pm.');
+    expect(texts.bookingConfirmed('en', booking('en'))).not.toContain('until');
+    expect(texts.bookingConfirmed('en', booking('en'), { moved: true })).toMatch(/^<b>Moved!<\/b>/);
+  });
+
+  it("keeps the team's reason on one line, without doubled full stops", () => {
+    expect(texts.bookingCancelledByBusiness('en', booking('en'), 'Rain\nagain.')).toContain(
+      'Reason: Rain again.',
+    );
+    expect(texts.bookingCancelledByBusiness('en', booking('en'), '   ')).not.toContain('Reason');
   });
 });
 

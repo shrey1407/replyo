@@ -66,6 +66,8 @@ const SkillsInput = z
     tickets: z.boolean(),
     orders: z.boolean(),
     leads: z.boolean(),
+    // Also what the bookings settings' "enabled" sets (core/bookings/setup.ts).
+    bookings: z.boolean(),
   })
   .partial()
   .strict();
@@ -243,8 +245,11 @@ export async function updateBot(
       const preset = TEMPLATE_PRESETS[template];
       const grounded = data.grounded ?? (typeChanged ? preset.grounded : current.grounded);
       checkGrounding(template, grounded);
+      // Bookings are in no type's preset and have their own setup: a new type keeps them.
+      const kept =
+        current.skills.bookings === undefined ? {} : { bookings: current.skills.bookings };
       const skills = typeChanged
-        ? { ...preset.skills, ...data.skills }
+        ? { ...preset.skills, ...kept, ...data.skills }
         : { ...current.skills, ...data.skills };
 
       if (template === 'custom') {

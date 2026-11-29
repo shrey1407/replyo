@@ -150,7 +150,13 @@ export interface BotProfile {
   /** How to reach the owner, shared when the bot can't help. */
   fallbackContact?: string | null;
   /** Every skill switched on (D-050): which tools the bot gets. */
-  skills?: { handoff?: boolean; tickets?: boolean; orders?: boolean; leads?: boolean };
+  skills?: {
+    handoff?: boolean;
+    tickets?: boolean;
+    orders?: boolean;
+    leads?: boolean;
+    bookings?: boolean;
+  };
 }
 
 /** What each tool is for, in the rules: only for the tools the bot actually has. */
@@ -166,6 +172,9 @@ const TOOL_RULES: Record<string, string> = {
     'When they need a person, call handoff_to_human (or set needs_human) and leave reply empty.',
   capture_lead:
     'Leads: only when someone is interested (a call back, joining, buying, a demo), call capture_lead with step "ask" — at most once per chat, never for a plain question. When they answer with their details, call it with step "save"; if they say no, step "declined". Never write their number or email in your reply.',
+  // Bookings (docs/BOOKINGS.md §6): the six tools come together, with the `bookings` skill.
+  find_booking_slots:
+    'Bookings: free times and prices come only from find_booking_slots; never offer, promise or confirm a time it did not return. Show its slots by day and time, with their labels (S1, S2…). When they pick one, call hold_booking_slot with its label before anything else: a summary and "Reply YES to confirm" are added under your reply for you, so don\'t repeat its details. Call confirm_booking only after they said yes to that summary. Cancel or move only their own bookings (list_my_bookings shows them), once they clearly asked; move only to a slot find_booking_slots returned, after they agreed to it. Say every time in the business\'s time zone.',
 };
 
 /** Owner-written text and content are capped and fenced: they add detail, never change the rules. */
@@ -196,8 +205,12 @@ export function systemPrompt(
   channel: ChannelType,
   reference?: ReferencePiece[],
   tools: readonly string[] = [],
-  /** draft: the inbox's AI draft, which a person from the team checks and sends themselves. */
-  options: { draft?: boolean } = {},
+  /**
+   * draft: the inbox's AI draft, which a person from the team checks and sends themselves.
+   * now: today's date and time on the business's clock (bookings/time.ts clockLine), for tools
+   * that take dates.
+   */
+  options: { draft?: boolean; now?: string } = {},
 ): string {
   const name = clip(bot.name, 120);
   const contact = clip(bot.fallbackContact, 300);
@@ -249,6 +262,11 @@ export function systemPrompt(
         .filter(([tool]) => tools.includes(tool))
         .map(([, rule]) => rule),
     );
+    if (options.now) {
+      rules.push(
+        `It is now ${options.now}. Work out the dates people mean ("today", "kal", "parso", "Saturday", "next Monday") from this, and pass them to tools as YYYY-MM-DD.`,
+      );
+    }
   }
   if (bot.healthTopics) {
     rules.push(

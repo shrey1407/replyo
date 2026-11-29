@@ -399,6 +399,85 @@ export function pagesGoneMessage(input: {
   );
 }
 
+/** What an owner's booking email says (core/bookings/emails.ts reads it from the booking). */
+export interface BookingEmailFacts {
+  botName: string;
+  /** Who it is for; null once their data was deleted. */
+  customer: string | null;
+  phone: string | null;
+  phoneVerified: boolean;
+  service: string;
+  /** "Sat 30 Nov, 6–7 pm (Asia/Kolkata)". */
+  when: string;
+  resource: string;
+  reference: string;
+  /** "₹1,200"; none for a free service. */
+  price?: string;
+  /** It waits for the owner's approval. */
+  waiting: boolean;
+  /** It replaced a booking the customer moved: that one's time. */
+  movedFrom?: string;
+}
+
+/**
+ * A booking made in a chat (docs/BOOKINGS.md §8): the account's owners hear, once — one email for
+ * a move too, saying where it moved from. One waiting for approval says so, and what happens if
+ * nobody answers.
+ */
+export function bookingNewMessage(
+  input: BookingEmailFacts & { to: string; name: string; bookingsLink?: string },
+): MailMessage {
+  const who = input.customer ?? 'A customer';
+  const subject = input.waiting
+    ? `${input.botName}: booking ${input.reference} waits for your approval`
+    : input.movedFrom
+      ? `${input.botName}: booking ${input.reference} moved`
+      : `${input.botName}: new booking ${input.reference}`;
+  return notice(
+    input.to,
+    subject,
+    [
+      input.movedFrom
+        ? `Hi ${input.name}, ${who} moved their booking with ${input.botName} in the chat, to ${input.when}.`
+        : `Hi ${input.name}, ${who} booked ${input.service} with ${input.botName} in the chat.`,
+      `When: ${input.when}`,
+      `Service: ${input.service}`,
+      `Resource: ${input.resource}`,
+      ...(input.price ? [`Price: ${input.price}`] : []),
+      ...(input.phone
+        ? [
+            `Phone: ${input.phone}${input.phoneVerified ? '' : ' (typed in the chat, not verified)'}`,
+          ]
+        : []),
+      `Reference: ${input.reference}`,
+      ...(input.movedFrom ? [`It was: ${input.movedFrom}`] : []),
+      ...(input.waiting
+        ? [
+            'It waits for your approval: approve or decline it on the Bookings page. If nobody does before it is too close to the start, it is declined by itself and the customer is told.',
+          ]
+        : []),
+    ],
+    input.bookingsLink ? { label: 'Open bookings', url: input.bookingsLink } : undefined,
+  );
+}
+
+/** A customer cancelled their booking in the chat (§8): the owners hear, once. */
+export function bookingCancelledMessage(
+  input: BookingEmailFacts & { to: string; name: string; bookingsLink?: string },
+): MailMessage {
+  const who = input.customer ?? 'A customer';
+  return notice(
+    input.to,
+    `${input.botName}: booking ${input.reference} cancelled`,
+    [
+      `Hi ${input.name}, ${who} cancelled their booking with ${input.botName} in the chat.`,
+      `It was: ${input.service}, ${input.when}, ${input.resource} (${input.reference}).`,
+      'The slot is free again: the bot can offer it to someone else.',
+    ],
+    input.bookingsLink ? { label: 'Open bookings', url: input.bookingsLink } : undefined,
+  );
+}
+
 /** Links carry their secret after `#`: browsers never send it to a server or a Referer. */
 export const dashboardLinks = (dashboardUrl: string) => {
   const base = dashboardUrl.replace(/\/+$/, '');
@@ -411,5 +490,7 @@ export const dashboardLinks = (dashboardUrl: string) => {
     account: () => `${base}/account`,
     // A bot opens on its Content tab.
     botContent: (botId: string) => `${base}/bots/${botId}`,
+    // The bookings calendar (docs/BOOKINGS.md §7).
+    bookings: () => `${base}/bookings`,
   };
 };
