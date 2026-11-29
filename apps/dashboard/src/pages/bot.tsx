@@ -2,6 +2,7 @@ import '../styles/builder.css';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
+  CalendarDays,
   Check,
   Contact,
   Copy,
@@ -51,6 +52,13 @@ const TABS: { path: string; label: string; icon: LucideIcon; show: (can: Can) =>
     icon: SlidersHorizontal,
     show: (can) => can('bots:write'),
   },
+  // Services, resources and rules; agents see them, owners and admins change them.
+  {
+    path: 'bookings',
+    label: 'Bookings',
+    icon: CalendarDays,
+    show: (can) => can('bookings:read'),
+  },
   { path: 'publish', label: 'Publish', icon: Rocket, show: () => true },
   {
     path: 'gaps',
@@ -65,7 +73,7 @@ const tabUrl = (botId: string, path: string) => `/bots/${botId}${path ? `/${path
 /** Where someone lands on a tab their role can't open: the first tab they can see. */
 export function useFirstTab(botId: string): string {
   const can = useCan();
-  const first = TABS.find((tab) => tab.show(can)) ?? TABS[2]!;
+  const first = TABS.find((tab) => tab.show(can)) ?? TABS.find((tab) => tab.path === 'publish')!;
   return tabUrl(botId, first.path);
 }
 

@@ -6,6 +6,7 @@ import { AccountPage, Audit, Costs, Team } from './pages/account';
 import { ChooseAccount, ForgotPassword, Invite, ResetPassword, SignIn } from './pages/auth';
 import { BillingPage } from './pages/billing';
 import { BotLayout } from './pages/bot';
+import { BookingsTab } from './pages/bot-bookings';
 import { Content } from './pages/bot-content';
 import { Gaps } from './pages/bot-gaps';
 import { Publish } from './pages/bot-publish';
@@ -56,6 +57,7 @@ const router = createBrowserRouter([
         children: [
           { index: true, element: <Content /> },
           { path: 'settings', element: <Settings /> },
+          { path: 'bookings', element: <BookingsTab /> },
           { path: 'publish', element: <Publish /> },
           { path: 'gaps', element: <Gaps /> },
         ],

@@ -1,0 +1,1063 @@
+/*
+ * Bookings (docs/BOOKINGS.md): the bot's Bookings tab (pages/bot-bookings.tsx) and the
+ * Bookings page's day (pages/bookings.tsx). Colours only through the design tokens in
+ * styles.css, so both themes work; every status also has its own word and icon, never colour
+ * alone. This file loads before styles.css, so a rule that changes a global one is written one
+ * step more specific than it.
+ */
+
+/* ───────────────────────── The Bookings tab ───────────────────────── */
+
+.bk-setup {
+  max-width: 860px;
+}
+
+/* The on/off switch: a checkbox drawn as a switch (role="switch"), its label beside it. */
+.bk-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.bk-switch label {
+  font-weight: 600;
+  cursor: pointer;
+}
+.bk-switch input[type='checkbox'] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  margin: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  background: var(--panel-hover);
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.bk-switch input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--control-border);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s;
+}
+.bk-switch input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.bk-switch input[type='checkbox']:checked::before {
+  transform: translateX(18px);
+  border-color: transparent;
+  background: #fff;
+}
+.bk-switch input[type='checkbox']:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+@media (forced-colors: active) {
+  .bk-switch input[type='checkbox'] {
+    border-color: ButtonText;
+  }
+  .bk-switch input[type='checkbox']::before {
+    background: ButtonText;
+  }
+  .bk-switch input[type='checkbox']:checked {
+    background: Highlight;
+  }
+}
+.notice.bk-switch-note {
+  margin: 14px 0 0;
+}
+.bk-switch-link {
+  margin: 12px 0 0;
+}
+.bk-switch-link a,
+.bk-panel-link a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 560;
+}
+.bk-switch-link svg,
+.bk-panel-link svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+/* The rules, read-only (agents). */
+.bk-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+.bk-rules dt {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.bk-rules dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+.builder-options.bk-approval {
+  margin: 2px 0 16px;
+}
+.bk-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.bk-form-foot + .notice {
+  margin: 12px 0 0;
+}
+
+/* Resources and services: one row each, with its buttons on the right. */
+.bk-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.bk-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.bk-item:first-child {
+  border-top: none;
+}
+.bk-item.is-editing {
+  display: block;
+  background: var(--panel-2);
+}
+.bk-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bk-item-text strong {
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.bk-item-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.bk-item-sub {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.bk-item.is-archived strong {
+  color: var(--muted);
+}
+.bk-price {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.bk-archived {
+  margin-top: 12px;
+}
+.bk-archived > summary {
+  font-size: 13px;
+}
+.bk-archived .bk-items {
+  margin-top: 8px;
+}
+
+/* Adding or changing one: the form sits in its own soft box. */
+.bk-form {
+  margin: 0 0 14px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.bk-item.is-editing .bk-form {
+  margin: 0;
+  padding: 2px 0 4px;
+  border: none;
+  background: none;
+}
+fieldset.bk-fieldset {
+  margin: 0 0 14px;
+  padding: 8px 14px 10px;
+  background: var(--panel);
+}
+.bk-fieldset .check:last-of-type {
+  margin-bottom: 0.3rem;
+}
+.bk-choice-note,
+.bk-fieldset-hint {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.bk-fieldset-hint {
+  margin-top: 4px;
+}
+.bk-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+}
+.bk-checks .check {
+  margin-bottom: 4px;
+}
+/* Three numbers side by side (duration, start step, buffer); stacked on phones. */
+.bk-field-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 14px;
+}
+@media (max-width: 640px) {
+  .bk-field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A week of opening hours: each day, open or closed, with its spans. */
+.bk-week {
+  margin: 0 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.bk-week-day {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+}
+.bk-week-day:first-child {
+  border-top: none;
+}
+label.check.bk-week-open {
+  margin: 0;
+  padding-top: 8px;
+  font-weight: 560;
+}
+.bk-week-spans {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 36px;
+}
+.bk-week-span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+/* As wide as the browser needs for its own clock ("09:00 AM" or "09:00"). */
+.bk-week input[type='time'] {
+  width: auto;
+  min-width: 6.5rem;
+  color: var(--text);
+}
+.bk-week-closed {
+  font-size: 13px;
+  color: var(--muted);
+}
+button.link.bk-week-more {
+  gap: 4px;
+}
+button.link.bk-week-more svg {
+  width: 14px;
+  height: 14px;
+}
+.bk-week-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--panel-2);
+}
+@media (max-width: 560px) {
+  .bk-week-day {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  label.check.bk-week-open {
+    padding-top: 0;
+  }
+}
+
+/* Bookings a refusal named (a block over them, a resource being archived). */
+.bk-in-the-way {
+  list-style: none;
+  margin: 8px 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.bk-in-the-way li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  font-size: 13px;
+}
+.bk-in-the-way span {
+  color: var(--muted);
+}
+
+/* ───────────────────────── The Bookings page ───────────────────────── */
+
+/* A day of columns uses the window: wider than reading pages. */
+@media (min-width: 961px) {
+  .page:has(> .bk-page) {
+    max-width: 1560px;
+  }
+}
+.bk-page {
+  container: bk / inline-size;
+}
+
+/* Which bot, which day, and whether cancelled ones show. */
+.bk-daybar {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.bk-daybar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+select.bk-bot-pick {
+  width: auto;
+  min-width: 11rem;
+  max-width: 100%;
+}
+.bk-bot-name {
+  font-weight: 620;
+}
+.bk-daynav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bk-daynav input[type='date'] {
+  width: auto;
+}
+label.check.bk-gone-toggle {
+  align-items: center;
+  margin: 0 0 0 auto;
+}
+label.check.bk-gone-toggle input {
+  margin-top: 0;
+}
+.bk-day-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.bk-day-title h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.bk-day-title h2:focus,
+.bk-panel-head h2:focus {
+  outline: none;
+}
+
+/* What just happened (added, blocked, cancelled), said to screen readers too. */
+.bk-said:empty {
+  display: none;
+}
+.bk-said .notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bk-said .notice > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ok);
+}
+.bk-said .notice > span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Each status's colours, shared by the cards, the phone's rows and the legend. */
+:is(.bk-card, .bk-row, .bk-legend li) {
+  --bk-fill: var(--panel);
+  --bk-edge: var(--line-strong);
+  --bk-strong: var(--line-strong);
+  --bk-ink: var(--muted);
+  --bk-line: solid;
+}
+:is(.bk-card, .bk-row, .bk-legend li).is-confirmed {
+  --bk-fill: var(--accent-soft);
+  --bk-edge: var(--accent-line);
+  --bk-strong: var(--accent);
+  --bk-ink: var(--accent-text);
+}
+:is(.bk-card, .bk-row, .bk-legend li).is-held {
+  --bk-fill: var(--warn-soft);
+  --bk-edge: var(--warn);
+  --bk-strong: var(--warn);
+  --bk-ink: var(--warn);
+  --bk-line: dashed;
+}
+:is(.bk-card, .bk-row, .bk-legend li).is-pending {
+  --bk-fill: var(--warn-soft);
+  --bk-edge: var(--warn-line);
+  --bk-strong: var(--warn);
+  --bk-ink: var(--warn);
+}
+:is(.bk-card, .bk-row, .bk-legend li).is-block {
+  --bk-fill: repeating-linear-gradient(135deg, var(--panel-hover) 0 7px, var(--panel-2) 7px 14px);
+  --bk-edge: var(--line-strong);
+  --bk-strong: var(--muted);
+  --bk-ink: var(--muted);
+}
+:is(.bk-card, .bk-row, .bk-legend li).is-completed {
+  --bk-fill: var(--ok-soft);
+  --bk-edge: var(--ok-line);
+  --bk-strong: var(--ok);
+  --bk-ink: var(--ok);
+}
+:is(.bk-card, .bk-row, .bk-legend li).is-no-show {
+  --bk-fill: var(--bad-soft);
+  --bk-edge: var(--bad-line);
+  --bk-strong: var(--bad);
+  --bk-ink: var(--bad);
+}
+:is(.bk-card, .bk-row, .bk-legend li):is(.is-cancelled, .is-expired) {
+  --bk-line: dashed;
+}
+
+.bk-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0 0 12px;
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.bk-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bk-legend-mark {
+  width: 24px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: 1px var(--bk-line) var(--bk-edge);
+  border-left: 3px var(--bk-line) var(--bk-strong);
+  border-radius: 5px;
+  background: var(--bk-fill);
+  color: var(--bk-ink);
+}
+.bk-legend-mark svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* The desk: the day, and a booking's panel beside it (above it when there isn't room). */
+.bk-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.bk-desk-main {
+  min-width: 0;
+}
+.bk-desk.is-narrow.has-panel .bk-desk-main {
+  display: none;
+}
+@container bk (min-width: 1000px) {
+  .bk-desk.has-panel {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+  .bk-panel {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+}
+@container bk (width < 1000px) {
+  .bk-desk.has-panel .bk-panel {
+    order: -1;
+  }
+}
+
+/* The grid: the hours down the left, one column per resource; it scrolls inside its frame,
+   with the hours and the names staying in view. 1 hour = --bk-hour. */
+.bk-board {
+  --bk-hour: 64px;
+  --bk-gutter: 4.5rem;
+  --bk-head: 3.4rem;
+  --bk-col-min: 10rem;
+  position: relative;
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: min(74vh, 68rem);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.bk-grid {
+  display: grid;
+  grid-template-columns: var(--bk-gutter) repeat(var(--bk-cols), minmax(var(--bk-col-min), 1fr));
+  min-width: calc(var(--bk-gutter) + var(--bk-cols) * var(--bk-col-min));
+}
+.bk-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.bk-corner {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--bk-head);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.bk-gutter-body {
+  position: relative;
+  height: calc(var(--bk-hours) * var(--bk-hour));
+}
+.bk-hour {
+  position: absolute;
+  right: 8px;
+  top: calc(var(--bk-at) / 60 * var(--bk-hour));
+  transform: translateY(-50%);
+  font-size: 11.5px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bk-hour.is-first {
+  transform: translateY(3px);
+}
+.bk-hour.is-last {
+  transform: translateY(calc(-100% - 3px));
+}
+.bk-col {
+  min-width: 0;
+  border-right: 1px solid var(--line);
+}
+.bk-col:last-child {
+  border-right: none;
+}
+.bk-col-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: var(--bk-head);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.bk-col-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk-col-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk-col-body {
+  position: relative;
+  height: calc(var(--bk-hours) * var(--bk-hour));
+  background:
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px) 0 0 / 100% var(--bk-hour),
+    linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--line) 45%, transparent) 1px,
+        transparent 1px
+      )
+      0 calc(var(--bk-hour) / 2) / 100% var(--bk-hour);
+}
+/* Closed time (when the resource's hours are known): hatched, words on longer stretches. */
+.bk-closed {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--bk-top) / 60 * var(--bk-hour));
+  height: calc(var(--bk-len) / 60 * var(--bk-hour));
+  background:
+    repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--line-strong) 55%, transparent) 0 1px,
+      transparent 1px 9px
+    ),
+    color-mix(in srgb, var(--panel-hover) 75%, transparent);
+  pointer-events: none;
+}
+.bk-closed span {
+  position: absolute;
+  top: 6px;
+  left: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bk-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  top: calc(var(--bk-top) / 60 * var(--bk-hour));
+  border-top: 2px solid var(--bad);
+  pointer-events: none;
+}
+.bk-now::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bad);
+}
+
+/* A free half hour: invisible until pointed at or focused, then "+ 6:30 pm". */
+.bk-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  top: calc(var(--bk-top) / 60 * var(--bk-hour));
+  height: calc(var(--bk-hour) / 2);
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  min-height: 0;
+  margin: 0;
+  padding: 5px 9px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent-text);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.bk-slot:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.bk-slot:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.bk-slot-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+}
+.bk-slot:hover .bk-slot-hint,
+.bk-slot:focus-visible .bk-slot-hint {
+  opacity: 1;
+}
+.bk-slot svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* A booking: its status in words and an icon, who, when; side by side where they overlap. */
+.bk-cards {
+  list-style: none;
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+.bk-card {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--bk-top) / 60 * var(--bk-hour) + 1px);
+  height: calc(var(--bk-len) / 60 * var(--bk-hour) - 2px);
+  left: calc(var(--bk-lane) / var(--bk-lanes) * (100% - 8px) + 3px);
+  width: calc((100% - 8px) / var(--bk-lanes) - 3px);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 8px 4px 8px;
+  border: 1px var(--bk-line) var(--bk-edge);
+  border-left: 3px var(--bk-line) var(--bk-strong);
+  border-radius: 7px;
+  background: var(--bk-fill);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+  overflow: hidden;
+}
+.bk-card:hover {
+  background: var(--bk-fill);
+  box-shadow:
+    0 0 0 1px var(--bk-strong),
+    var(--shadow);
+}
+.bk-card.is-open {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    var(--shadow);
+}
+.bk-card.cut-start {
+  border-top-style: dashed;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.bk-card.cut-end {
+  border-bottom-style: dashed;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.bk-card-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--bk-ink);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.bk-card svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.bk-card-label,
+.bk-card-who,
+.bk-card-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk-card-who {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.bk-card-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.bk-card-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 650;
+}
+:is(.bk-card, .bk-row):is(.is-cancelled, .is-expired) {
+  color: var(--muted);
+  box-shadow: none;
+}
+:is(.bk-card, .bk-row):is(.is-cancelled, .is-expired) :is(.bk-card-who, strong) {
+  text-decoration: line-through;
+  text-decoration-color: var(--subtle);
+}
+/* Short ones: one line, the status as its icon (its word is in the name and on hover). */
+.bk-card.is-short {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.bk-card.is-short .bk-card-label,
+.bk-card.is-short .bk-card-flag {
+  display: none;
+}
+.bk-card.is-short .bk-card-who {
+  flex: 0 1 auto;
+}
+.bk-card.is-short .bk-card-time {
+  flex: 1 1 0;
+}
+
+/* On a phone: the day as a list, in time order. */
+.bk-list {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+.bk-row {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  grid-template-areas:
+    'time main'
+    'status main';
+  align-items: start;
+  justify-content: stretch;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 0;
+  padding: 10px 12px;
+  border: 1px var(--bk-line) var(--bk-edge);
+  border-left: 4px var(--bk-line) var(--bk-strong);
+  border-radius: var(--radius);
+  background: var(--bk-fill);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  font-weight: 500;
+  text-align: left;
+  white-space: normal;
+}
+.bk-row:hover {
+  background: var(--bk-fill);
+  box-shadow:
+    0 0 0 1px var(--bk-strong),
+    var(--shadow);
+}
+.bk-row.is-open {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.bk-row-time {
+  grid-area: time;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.bk-row-status {
+  grid-area: status;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--bk-ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+.bk-row-status svg,
+.bk-row .bk-card-flag svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.bk-row-main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.bk-row-main strong {
+  overflow-wrap: anywhere;
+}
+.bk-row-main > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* A booking's panel: what it is, and what can be done with it. */
+.bk-panel {
+  min-width: 0;
+}
+.bk-panel-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bk-panel-head h2 {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin: 0;
+  padding-top: 5px;
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+.bk-panel-head button.icon {
+  margin: -2px -8px 0 0;
+}
+.bk-panel-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.bk-ref {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.notice.bk-call {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.notice.bk-call > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+.bk-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.bk-facts > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 10px;
+}
+.bk-facts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.bk-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bk-phone {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bk-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.bk-panel-link {
+  margin: 0 0 4px;
+}
+
+/* "Add booking" and "Block time". */
+.segmented.bk-modes {
+  margin: 0 0 16px;
+}
+.segmented.bk-modes button {
+  gap: 6px;
+}
+.bk-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+@media (max-width: 560px) {
+  .bk-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.bk-free {
+  margin: -2px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.bk-free-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bk-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 8.6rem;
+  overflow-y: auto;
+  padding: 2px;
+}
+.bk-time {
+  min-height: 28px;
+  padding: 2px 11px;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+.bk-time:hover {
+  background: var(--panel-hover);
+}
+.bk-time[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.bk-time[aria-pressed='true']:hover {
+  background: var(--accent-hover);
+}
+.notice.bk-problem p {
+  margin: 0 0 8px;
+}
+.notice.bk-problem > :last-child {
+  margin-bottom: 0;
+}
+.bk-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
