@@ -589,6 +589,29 @@ a small catalog; see `pnpm replyo products demo-store`.
 [plugins/README.md](plugins/README.md) and the sample, `plugins/delivery-pincode`, which
 answers "do you deliver to 560001?".
 
+## Bookings
+
+Any bot can take bookings in the chat: a turf, a court, a salon chair, a doctor, a tutor
+([docs/BOOKINGS.md](docs/BOOKINGS.md), D-125 to D-130). On a bot's **Bookings** tab, switch
+bookings on, set the rules (how far ahead, minimum notice, how long a picked slot is held, the
+cancellation deadline, bookings per customer, owner approval), add **resources** (what gets busy:
+Turf A, Dr. Rao) and **services** (what people book: length, start times, buffer, price).
+
+A customer writes "kal shaam 6 baje turf free hai?"; the bot shows the free slots it was given by
+code (S1, S2…), the person picks one, and it is held for them while they confirm. The summary
+and the confirmation with its reference (`BK-7Q4M`) are Replyo's own words, never the AI's.
+Customers can see, move and cancel their own bookings in the same chat. Two people can't get the
+same slot: the database refuses overlapping bookings (D-126), and an abandoned pick frees itself.
+
+The **Bookings** page shows each day by resource: add phone bookings, block time (rain,
+maintenance — with an offer to cancel the bookings under it and tell those customers), approve
+or decline requests, cancel, and mark completed or no-show. Owners get an email for each new
+booking and each cancellation (Mailpit locally). The mock AI can book too, so you can try it
+without a key: "book a slot tomorrow evening", then "S1", then "yes".
+
+Coming next: an advance payment the owner chooses per service (milestone 2), then reminders and
+reports (milestone 3).
+
 ## Developing with hot reload
 
 You need Node.js 24 and pnpm 10 (`corepack enable` sets up the pinned pnpm version).

@@ -125,6 +125,12 @@
 | [D-122](#d-122--websites-are-read-again-every-week-paying-only-for-changed-text) | Websites are read again every week, paying only for changed text | Extra |
 | [D-123](#d-123--saved-replies-one-list-per-account-edited-by-owners-and-admins) | Saved replies: one list per account, edited by owners and admins | Extra |
 | [D-124](#d-124--an-ai-draft-is-measured-never-kept) | An AI draft is measured, never kept | Extra |
+| [D-125](#d-125--one-booking-model-for-every-business) | One booking model for every business | Bookings |
+| [D-126](#d-126--no-double-booking-the-database-refuses-overlaps) | No double booking: the database refuses overlaps | Bookings |
+| [D-127](#d-127--a-hold-is-a-booking-that-expires) | A hold is a booking that expires | Bookings |
+| [D-128](#d-128--slot-labels-live-in-postgres-per-chat) | Slot labels live in Postgres, per chat | Bookings |
+| [D-129](#d-129--the-booking-summary-and-confirmation-are-codes-words) | The booking summary and confirmation are code's words | Bookings |
+| [D-130](#d-130--a-request-nobody-answers-is-declined-in-time) | A request nobody answers is declined in time | Bookings |
 
 ---
 
@@ -2692,3 +2698,104 @@ D-030.*
   correct draft counts as changing it.
 - **Say it like this:** "We never keep the AI's draft: the server compares it with what was
   sent and keeps one number — how much the person changed."
+
+### D-125 · One booking model for every business
+**Bookings · Accepted** · *29 Nov 2026. docs/BOOKINGS.md.*
+
+- **Problem:** the user wanted bookings for turfs, but the same need comes from courts, salons,
+  clinics, tutors and studios. A turf-shaped model would need rebuilding for each.
+- **Options:** (a) a model per kind of business; (b) one generic model with a few words that
+  fit them all; (c) plug into an outside calendar (Google Calendar, Cal.com).
+- **Decision:** (b). A *resource* is what gets busy (Turf A, Dr. Rao, Chair 1); a *service* is
+  what people book (length, start step, buffer after, price, which resources can do it); a
+  *booking* is one resource, one time range, one customer and a status; a *block* is the owner
+  closing a resource, stored as a booking so the same rule keeps others off it. The owner's
+  rules (how far ahead, minimum notice, hold time, cancellation deadline, bookings per customer,
+  approval) live per bot, and "bookings on" is the bot's `bookings` skill, so it can't drift
+  from what the bot offers. Bookings the team makes by phone skip the rules meant for strangers
+  (notice, window, per-customer limit) but never the overlap rule.
+- **Why:** four words cover every case the user named, and the chat tools, dashboard and rules
+  are written once. (c) would hand the core of the feature to someone else's API and account.
+- **Trade-off:** group sessions with seats (a yoga batch of 20) don't fit "one booking per
+  resource at a time": they need a seat counter, left for later.
+- **Say it like this:** "Resources get busy, services are what people book, a booking joins
+  them in time — that covers a turf, a doctor and a haircut."
+
+### D-126 · No double booking: the database refuses overlaps
+**Bookings · Accepted** · *29 Nov 2026.*
+
+- **Problem:** two people can look at the same free slot at the same moment and both book it.
+  Any "check it's free, then save" in code has a gap between the check and the save.
+- **Options:** (a) lock rows while checking; (b) a unique index on (resource, start time);
+  (c) a Postgres exclusion constraint on the booking's time range.
+- **Decision:** (c): `EXCLUDE USING gist (tenant_id WITH =, resource_id WITH =,
+  tstzrange(starts_at, busy_until) WITH &&)` for bookings that keep a slot busy (held, waiting
+  for approval, confirmed) and blocks. `busy_until` includes the service's buffer. When two
+  inserts race, one waits for the other and then fails with SQLSTATE 23P01; the engine tries the
+  next free resource of the service, and only when none is left says `slot_taken`, with other
+  slots. It needs the `btree_gist` extension (created by the bootstrap, as `vector` is).
+- **Why:** (b) only catches the same start time: a 90-minute booking at 6:00 and a 60-minute one
+  at 6:30 would both pass. (a) works only if every writer remembers to lock. The constraint
+  covers any length, buffers and blocks, for every writer, at the last possible moment.
+- **Trade-off:** a constraint can't call `now()`, so a passed hold still counts until something
+  marks it expired (D-127).
+- **Say it like this:** "Two people can see a free slot; the database lets exactly one of them
+  have it."
+
+### D-127 · A hold is a booking that expires
+**Bookings · Accepted** · *29 Nov 2026.*
+
+- **Problem:** between picking a slot and saying "yes" someone else could take it; but a person
+  who walks away mustn't block it for ever.
+- **Options:** keep holds in Redis; or make a hold an ordinary booking row with a status and an
+  expiry.
+- **Decision:** a booking row with status `held` and `hold_expires_at` (the owner's hold time,
+  10 minutes by default), so the same constraint guards it. Every insert first marks passed holds
+  that overlap it as `expired`, in the same transaction; a worker sweeps the rest every minute.
+  One hold per chat: a new pick releases the old one (and gets it back if the new one fails).
+  `confirm_booking` works only after the person has written something since the hold, so the
+  model can't hold and confirm in one breath.
+- **Why:** one rule for held and booked slots, and an abandoned chat frees its slot by itself.
+- **Trade-off:** a prankster can keep a slot for the hold time; the per-customer limit, approval
+  and (milestone 2) an advance payment answer that.
+- **Say it like this:** "Picking a slot reserves it for ten minutes; walking away gives it back."
+
+### D-128 · Slot labels live in Postgres, per chat
+**Bookings · Accepted** · *29 Nov 2026.*
+
+- **Problem:** the bot offers "S1 Sat 6–7 pm, S2 7–8 pm…" and the person answers "S2". That
+  label must mean the same slot when they answer, and only in their chat.
+- **Options:** Redis; encode the slot in the label itself; a small table.
+- **Decision:** a table, `booking_slot_offers`, per chat, kept for 15 minutes, labels reused.
+- **Why:** it is written in the same transaction as the tools' other work, sits behind RLS like
+  everything an account owns, and goes with the chat when it is erased. A label encoding the
+  slot would let the model invent a valid-looking one.
+- **Trade-off:** one small write per search.
+- **Say it like this:** "S3 means one slot, in one chat, for fifteen minutes."
+
+### D-129 · The booking summary and confirmation are code's words
+**Bookings · Accepted** · *29 Nov 2026.*
+
+- **Problem:** a model can misread "kal" or round a price. A booking confirmed on wrong words is
+  worse than no booking.
+- **Options:** let the model write the summary; or have the tools record what they did and code
+  add its own text.
+- **Decision:** the tools record what they did (held, confirmed, waiting for approval); the AI
+  turn then reads each booking from the database and adds code's fixed text under the AI's words:
+  "Turf A · Sat 30 Nov, 6–7 pm · ₹1,200 — held for 10 minutes. Reply YES to confirm." and the
+  confirmation with its reference. English and Hindi, like the consent line (D-087).
+- **Why:** dates, times and prices shown to a customer are never the model's; what they say yes
+  to is exactly what is booked.
+- **Trade-off:** fixed wording reads a little stiffer than the model's own.
+- **Say it like this:** "The AI chats; the summary and the confirmation are code's words."
+
+### D-130 · A request nobody answers is declined in time
+**Bookings · Accepted** · *29 Nov 2026.*
+
+- **Problem:** with approval on, a booking waits for the owner. If nobody answers, the customer
+  turns up not knowing.
+- **Decision:** a request still waiting at its start time minus the minimum notice is declined
+  by the system (`cancelled_by: system`), and the customer is told in their chat when the app
+  allows it; otherwise the dashboard says to call them.
+- **Trade-off:** no reminder to the owner before that yet (milestone 3).
+- **Say it like this:** "A request nobody answers ends in a polite no while there's still time."

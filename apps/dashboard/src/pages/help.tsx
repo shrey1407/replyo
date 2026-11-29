@@ -142,6 +142,11 @@ const PAGES: { to: string; name: string; text: string }[] = [
     text: 'People who left their name and number. Download them as a spreadsheet.',
   },
   {
+    to: '/bookings',
+    name: 'Bookings',
+    text: 'Each day’s bookings by resource. Add phone bookings, block time, approve, cancel or mark a no-show.',
+  },
+  {
     to: '/insights',
     name: 'Insights',
     text: 'How the bots are doing: chats, answers, hand-overs, top questions.',
@@ -244,6 +249,10 @@ const PROBLEMS: { q: string; a: ReactNode }[] = [
   {
     q: 'A customer wants to talk to a person',
     a: 'Customer care bots hand the chat over. It appears in the Inbox under Waiting: press Take, reply, then Resolve it or hand it back to the AI.',
+  },
+  {
+    q: 'Letting customers book a time (a court, a chair, an appointment)',
+    a: 'Open the bot → Bookings tab and switch bookings on. Set the rules, add resources (what gets busy, like Turf A) and services (what people book: length, start times, buffer, price). Customers then ask in the chat; the bot offers free slots, holds the one they pick while they confirm, and gives them a reference. Two people can never get the same slot. The Bookings page shows each day: add phone bookings, block time, approve or cancel.',
   },
   {
     q: 'Typing the same answers again and again',
