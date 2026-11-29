@@ -44,7 +44,12 @@ export type Permission =
   | 'inbox:assign'
   | 'leads:read'
   // Writing the inbox's saved replies (everyone who works the inbox uses them).
-  | 'replies:manage';
+  | 'replies:manage'
+  // Bookings (docs/BOOKINGS.md §7): see the calendar; take, block, approve, cancel and mark
+  // bookings; and set up what can be booked (owners and admins).
+  | 'bookings:read'
+  | 'bookings:work'
+  | 'bookings:setup';
 
 /**
  * The role matrix (ARCHITECTURE §11). Owners do everything; admins everything except
@@ -73,6 +78,9 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'inbox:assign',
     'leads:read',
     'replies:manage',
+    'bookings:read',
+    'bookings:work',
+    'bookings:setup',
   ],
   admin: [
     'bots:read',
@@ -92,10 +100,22 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'inbox:assign',
     'leads:read',
     'replies:manage',
+    'bookings:read',
+    'bookings:work',
+    'bookings:setup',
   ],
   // Agents work the inbox: claim, reply (saved replies and AI drafts too), note, hand back,
-  // resolve. Leads, and writing the saved replies, are for owners and admins.
-  agent: ['bots:read', 'conversations:read', 'account:read', 'inbox:work'],
+  // resolve. Leads, and writing the saved replies, are for owners and admins. They work the
+  // bookings too (a booking taken by phone, approving, cancelling); setting bookings up is not
+  // theirs.
+  agent: [
+    'bots:read',
+    'conversations:read',
+    'account:read',
+    'inbox:work',
+    'bookings:read',
+    'bookings:work',
+  ],
 };
 
 export const can = (role: Role, permission: Permission) =>

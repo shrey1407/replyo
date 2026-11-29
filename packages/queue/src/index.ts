@@ -36,7 +36,9 @@ export type MaintenanceJobName =
   // Phase 6 (D-113): emails at 80 % and 100 % of a bot's daily budget or the plan's replies.
   | 'usage-alerts'
   // Every week: websites read again, a few at a time (apps/worker/src/weekly-reads.ts).
-  | 'recrawl-sources';
+  | 'recrawl-sources'
+  // Every minute: holds that ran out, approvals nobody handled, old slot labels (bookings).
+  | 'bookings-sweep';
 
 export interface SendMessageJob {
   tenantId: string;

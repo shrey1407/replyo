@@ -119,6 +119,19 @@ const ACTION_WORDS: Record<string, string> = {
   'saved_reply.created': 'added a saved reply',
   'saved_reply.updated': 'changed a saved reply',
   'saved_reply.deleted': 'deleted a saved reply',
+  'booking_settings.updated': 'changed the booking settings',
+  'booking_resource.created': 'added something to book',
+  'booking_resource.updated': 'changed something to book',
+  'booking_resource.archived': 'removed something to book',
+  'booking_service.created': 'added a booking service',
+  'booking_service.updated': 'changed a booking service',
+  'booking_service.archived': 'removed a booking service',
+  'booking.created': 'added a booking',
+  'booking_block.created': 'blocked off time',
+  'booking.cancelled': 'cancelled a booking',
+  'booking.approved': 'approved a booking',
+  'booking.declined': 'declined a booking',
+  'booking.marked': 'marked how a booking went',
 };
 export const actionWords = (action: string) => ACTION_WORDS[action] ?? action;
 

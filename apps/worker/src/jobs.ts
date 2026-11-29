@@ -11,6 +11,7 @@ import {
   runUsageAlerts,
   sendOutboundMessage,
   SendPacedError,
+  sweepBookings,
   WEEKLY_READS,
   type AiTurnDependencies,
   type IngestDependencies,
@@ -72,6 +73,12 @@ export async function scheduleMaintenance(queues: Pick<Queues, 'maintenance'>): 
   await maintenance.upsertJobScheduler('recrawl-sources', WEEKLY_READS_SCHEDULE, {
     name: 'recrawl-sources',
   });
+  // Bookings (docs/BOOKINGS.md §3, §5): holds that ran out, approvals nobody handled in time.
+  await maintenance.upsertJobScheduler(
+    'bookings-sweep',
+    { every: 60_000 },
+    { name: 'bookings-sweep' },
+  );
 }
 
 /**
@@ -243,6 +250,18 @@ export function startJobWorkers(options: {
           // Phase 5: handoff summaries, 15-minute alerts and owner emails.
           if (job.name === 'skills-housekeeping') {
             return runSkillsHousekeeping(deps, { onlyTenants: options.maintenance!.onlyTenants });
+          }
+          // Bookings: expired holds, approvals declined (their customers told), old labels.
+          if (job.name === 'bookings-sweep') {
+            const swept = await sweepBookings(deps, {
+              onlyTenants: options.maintenance!.onlyTenants,
+            });
+            for (const send of swept.sends) await enqueueSend(queues, send);
+            return {
+              expired: swept.expired,
+              declined: swept.declined,
+              offersCleared: swept.offersCleared,
+            };
           }
           // Phase 6: usage emails at 80 % and 100 % (D-113).
           if (job.name === 'usage-alerts') {

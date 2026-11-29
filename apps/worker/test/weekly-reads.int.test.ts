@@ -136,6 +136,7 @@ describe('the weekly re-read', () => {
       expect(next).toBe('Sunday 04:00');
       const all = await scheduled.maintenance.getJobSchedulers();
       expect(all.map((s) => s.key).sort()).toEqual([
+        'bookings-sweep',
         'reconcile',
         'recrawl-sources',
         'skills-housekeeping',

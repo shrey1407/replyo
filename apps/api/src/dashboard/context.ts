@@ -34,7 +34,9 @@ export type LiveEventName =
   | 'message.updated'
   | 'gap.updated'
   // The inbox's saved replies: added, changed or deleted.
-  | 'saved-reply.updated';
+  | 'saved-reply.updated'
+  // A bot's bookings or their setup changed (docs/BOOKINGS.md §7).
+  | 'booking.updated';
 
 export interface DashboardContext {
   db: Db;
@@ -66,7 +68,7 @@ export interface DashboardContext {
 }
 
 export interface RouteSpec {
-  method: 'get' | 'post' | 'patch' | 'delete';
+  method: 'get' | 'post' | 'put' | 'patch' | 'delete';
   path: string;
   /**
    * public: nobody is signed in yet (sign-in, invitations, privacy pages).

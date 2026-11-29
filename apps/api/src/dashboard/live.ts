@@ -41,14 +41,15 @@ interface SocketData {
 /** Which worker queues mean what on screen. The job's data says which account. */
 const QUEUE_EVENTS: {
   queue: 'ingest' | 'events' | 'ai' | 'outbound' | 'privacy';
-  event: LiveEventName;
+  events: LiveEventName[];
 }[] = [
-  { queue: 'ingest', event: 'source.updated' },
-  { queue: 'events', event: 'conversation.updated' },
-  { queue: 'ai', event: 'conversation.updated' },
-  { queue: 'outbound', event: 'message.updated' },
-  // An erasure removes a conversation from every list.
-  { queue: 'privacy', event: 'conversation.updated' },
+  { queue: 'ingest', events: ['source.updated'] },
+  { queue: 'events', events: ['conversation.updated'] },
+  // An AI turn may also have held, booked, moved or cancelled a booking (docs/BOOKINGS.md §6).
+  { queue: 'ai', events: ['conversation.updated', 'booking.updated'] },
+  { queue: 'outbound', events: ['message.updated'] },
+  // An erasure removes a conversation from every list, and a person's name from their bookings.
+  { queue: 'privacy', events: ['conversation.updated', 'booking.updated'] },
 ];
 
 export interface LiveOptions {
@@ -107,7 +108,7 @@ export function createLive(options: LiveOptions) {
   }
 
   function bridgeQueues(server: Server) {
-    for (const { queue: name, event } of QUEUE_EVENTS) {
+    for (const { queue: name, events: hints } of QUEUE_EVENTS) {
       const queue = options.queues[name] as Queue<{ tenantId?: string }>;
       // QueueEvents blocks on Redis, so it gets its own connection.
       const connection = options.redis.duplicate({
@@ -123,9 +124,11 @@ export function createLive(options: LiveOptions) {
             const tenantId = job?.data.tenantId;
             if (typeof tenantId !== 'string') return;
             // IDs only: the job's own ID names the source, message or conversation.
-            server.local
-              .to(ROOMS.account(tenantId))
-              .emit(event, { job: jobId, at: new Date().toISOString() });
+            for (const event of hints) {
+              server.local
+                .to(ROOMS.account(tenantId))
+                .emit(event, { job: jobId, at: new Date().toISOString() });
+            }
           })
           .catch((err: unknown) =>
             logger.debug({ err, queue: name }, 'could not relay a queue event'),

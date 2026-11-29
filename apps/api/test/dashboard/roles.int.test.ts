@@ -48,6 +48,23 @@ describe('role × route matrix (EC-I12, T-14)', () => {
         'patch /api/saved-replies/:savedReplyId replies:manage',
         'delete /api/saved-replies/:savedReplyId replies:manage',
         'post /api/conversations/:conversationId/ai-draft inbox:work',
+        // Bookings (docs/BOOKINGS.md §7): setup for owners and admins, the work for everyone.
+        'get /api/bots/:botId/booking-setup bookings:read',
+        'put /api/bots/:botId/booking-setup/settings bookings:setup',
+        'post /api/bots/:botId/booking-resources bookings:setup',
+        'patch /api/bots/:botId/booking-resources/:resourceId bookings:setup',
+        'delete /api/bots/:botId/booking-resources/:resourceId bookings:setup',
+        'post /api/bots/:botId/booking-services bookings:setup',
+        'patch /api/bots/:botId/booking-services/:serviceId bookings:setup',
+        'delete /api/bots/:botId/booking-services/:serviceId bookings:setup',
+        'get /api/bots/:botId/bookings bookings:read',
+        'get /api/bots/:botId/booking-slots bookings:read',
+        'post /api/bots/:botId/bookings bookings:work',
+        'post /api/bots/:botId/booking-blocks bookings:work',
+        'post /api/bots/:botId/bookings/:bookingId/cancel bookings:work',
+        'post /api/bots/:botId/bookings/:bookingId/approve bookings:work',
+        'post /api/bots/:botId/bookings/:bookingId/decline bookings:work',
+        'post /api/bots/:botId/bookings/:bookingId/status bookings:work',
       ]),
     );
     const mismatches: string[] = [];

@@ -109,6 +109,8 @@ export class Client {
   ) => this.send<T>('POST', path, body ?? {}, headers);
   patch = <T = Record<string, unknown>>(path: string, body?: unknown) =>
     this.send<T>('PATCH', path, body ?? {});
+  put = <T = Record<string, unknown>>(path: string, body?: unknown) =>
+    this.send<T>('PUT', path, body ?? {});
   delete = <T = Record<string, unknown>>(path: string) => this.send<T>('DELETE', path);
 
   /** Signs in and picks up the CSRF token. */

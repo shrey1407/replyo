@@ -1,6 +1,8 @@
 import {
   AccountError,
   BillingError,
+  BOOKING_ERROR_STATUS,
+  BookingError,
   BotError,
   InboxError,
   MediaError,
@@ -24,8 +26,11 @@ export class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly retryAfterSeconds?: number,
-    /** A few more facts for the page (e.g. the bot check's site key). Never anything secret. */
-    readonly extra?: Record<string, string>,
+    /**
+     * A few more facts for the page (the bot check's site key; the bookings in the way of a
+     * block). Never anything secret.
+     */
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'HttpError';
@@ -88,6 +93,15 @@ export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, ne
     err instanceof MediaError
   ) {
     mapped = new HttpError(statusOf(err.code), err.code, err.message);
+  } else if (err instanceof BookingError) {
+    // Bookings (docs/BOOKINGS.md §7): has_bookings carries the bookings in the way.
+    mapped = new HttpError(
+      BOOKING_ERROR_STATUS[err.code],
+      err.code,
+      err.message,
+      undefined,
+      err.bookings ? { bookings: err.bookings } : undefined,
+    );
   } else if (err instanceof BillingError) {
     // Plans and billing (D-110, D-111): 402 is "pay for more".
     const status = {
