@@ -1,0 +1,152 @@
+/**
+ * Typed view of the bookings' tables (migration 0029, docs/BOOKINGS.md), kept apart from
+ * schema.ts like the skills' tables. schema.ts re-exports everything here. The SQL in
+ * ../migrations is the source of truth (D-010); a test fails if the two ever disagree.
+ */
+import { uuidv7 } from '@replyo/shared';
+import {
+  bigint,
+  boolean,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+const id = () =>
+  uuid('id')
+    .primaryKey()
+    .$defaultFn(() => uuidv7());
+
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+};
+
+/** How a bot takes bookings (§2); missing means the defaults. On or off is the bot's skill. */
+export const bookingSettings = pgTable('booking_settings', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  windowDays: integer('window_days').notNull().default(14),
+  minNoticeMinutes: integer('min_notice_minutes').notNull().default(60),
+  holdMinutes: integer('hold_minutes').notNull().default(10),
+  cancelDeadlineMinutes: integer('cancel_deadline_minutes').notNull().default(120),
+  maxActivePerCustomer: integer('max_active_per_customer').notNull().default(2),
+  approvalRequired: boolean('approval_required').notNull().default(false),
+  ...timestamps,
+});
+
+/** What gets busy: a turf, a court, a doctor. `hours` null: the bot's own opening hours. */
+export const bookingResources = pgTable('booking_resources', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  name: text('name').notNull(),
+  /** Checked by the app (core/skills/hours.ts), read in the bot's time zone. */
+  hours: jsonb('hours').$type<Record<string, unknown>>(),
+  active: boolean('active').notNull().default(true),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/** What a customer books: a duration, a start step, a buffer after it, a price in paise. */
+export const bookingServices = pgTable('booking_services', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  name: text('name').notNull(),
+  description: text('description'),
+  durationMinutes: integer('duration_minutes').notNull(),
+  stepMinutes: integer('step_minutes').notNull(),
+  bufferMinutes: integer('buffer_minutes').notNull().default(0),
+  pricePaise: bigint('price_paise', { mode: 'number' }).notNull().default(0),
+  active: boolean('active').notNull().default(true),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/** Which resources can do a service (both of the same bot). */
+export const bookingServiceResources = pgTable('booking_service_resources', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  serviceId: uuid('service_id').notNull(),
+  resourceId: uuid('resource_id').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const BOOKING_KINDS = ['booking', 'block'] as const;
+export const BOOKING_STATUSES = [
+  'held',
+  'pending_approval',
+  'confirmed',
+  'completed',
+  'no_show',
+  'cancelled',
+  'expired',
+] as const;
+export type BookingStatus = (typeof BOOKING_STATUSES)[number];
+/** The statuses that keep a slot busy (a held one only until its hold runs out). */
+export const BUSY_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
+export const BOOKING_SOURCES = ['chat', 'dashboard'] as const;
+export const CANCELLED_BY = ['customer', 'team', 'system'] as const;
+
+/** A booking or a block (kind 'block': the owner closed the resource, no customer). */
+export const bookings = pgTable('bookings', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  kind: text('kind', { enum: BOOKING_KINDS }).notNull(),
+  status: text('status', { enum: BOOKING_STATUSES }).notNull(),
+  /** BK- and 4 characters without 0, O, 1 or I; bookings only. */
+  reference: text('reference'),
+  serviceId: uuid('service_id'),
+  serviceName: text('service_name'),
+  resourceId: uuid('resource_id').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  /** The end plus the service's buffer. */
+  busyUntil: timestamp('busy_until', { withTimezone: true }).notNull(),
+  holdExpiresAt: timestamp('hold_expires_at', { withTimezone: true }),
+  pricePaise: bigint('price_paise', { mode: 'number' }),
+  conversationId: uuid('conversation_id'),
+  contactId: uuid('contact_id'),
+  customerName: text('customer_name'),
+  customerPhone: text('customer_phone'),
+  phoneVerified: boolean('phone_verified').notNull().default(false),
+  note: text('note'),
+  blockReason: text('block_reason'),
+  source: text('source', { enum: BOOKING_SOURCES }).notNull(),
+  createdBy: uuid('created_by'),
+  movedFrom: uuid('moved_from'),
+  customerNotified: boolean('customer_notified'),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  cancelReason: text('cancel_reason'),
+  cancelledBy: text('cancelled_by', { enum: CANCELLED_BY }),
+  ...timestamps,
+});
+
+/** One offered slot, as a chat's label (S1…) points at it. */
+export interface OfferedSlot {
+  label: string;
+  serviceId: string;
+  /** ISO 8601. */
+  startsAt: string;
+  /** The resources free for it when offered, best first. */
+  resourceIds: string[];
+  /** ISO 8601: 15 minutes after it was offered. */
+  expiresAt: string;
+}
+
+/** The slots a chat was just shown, by label, for 15 minutes. */
+export const bookingSlotOffers = pgTable('booking_slot_offers', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  conversationId: uuid('conversation_id').notNull(),
+  slots: jsonb('slots').$type<OfferedSlot[]>().notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  ...timestamps,
+});

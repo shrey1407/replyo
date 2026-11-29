@@ -22,7 +22,7 @@ import type { z } from 'zod';
 export const PLUGIN_API_VERSION = 1 as const;
 
 /** What a bot can do beyond answering (D-050). A tool names the skills that switch it on. */
-export type Skill = 'handoff' | 'tickets' | 'orders' | 'leads';
+export type Skill = 'handoff' | 'tickets' | 'orders' | 'leads' | 'bookings';
 
 export type Channel = 'telegram' | 'whatsapp' | 'web';
 

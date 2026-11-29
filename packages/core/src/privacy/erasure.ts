@@ -7,6 +7,7 @@ import { verifiedIdentityOf } from '../identity.js';
 import { emailHash, phoneHash } from '../skills/orders/model.js';
 
 const {
+  bookings,
   channels,
   contacts,
   conversations,
@@ -37,6 +38,10 @@ const {
  * (Phase 5) keep only keyed hashes of the customer's phone and email, so the rows matching the
  * person's verified phone or email go. Knowledge gaps need none: they hold questions with phone
  * numbers, emails and card numbers already masked, and no link to anyone.
+ *
+ * Bookings (docs/BOOKINGS.md §9) do hang off the contact, but stay: the slot is the business's
+ * record (a court was busy at 6 pm). Their link to the person clears with the contact (SET NULL),
+ * and the name and phone on them are cleared here first.
  */
 
 /** Unsent messages to a person are given this long to go out before their data is deleted. */
@@ -163,6 +168,8 @@ export interface ErasureCounts {
   events: number;
   /** Imported orders (Phase 5), matched by the person's verified phone or email. */
   orders: number;
+  /** Bookings kept for the owner's records, with the person's name and phone cleared. */
+  bookings: number;
 }
 
 /**
@@ -195,6 +202,7 @@ export async function processErasure(
       messages: 0,
       events: 0,
       orders: 0,
+      bookings: 0,
     };
 
     if (ids.length > 0) {
@@ -281,6 +289,14 @@ export async function processErasure(
           counts.orders = removed.length;
         }
       }
+
+      // Their bookings stay as they were, for the owner's records — without who they were for.
+      const cleared = await tx
+        .update(bookings)
+        .set({ customerName: null, customerPhone: null, phoneVerified: false })
+        .where(inArray(bookings.contactId, ids))
+        .returning({ id: bookings.id });
+      counts.bookings = cleared.length;
 
       // The contact, and by cascade everything that hangs off it (see the comment above).
       const deleted = await tx

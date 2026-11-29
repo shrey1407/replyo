@@ -32,6 +32,14 @@ import {
   toolCalls,
 } from './skills-schema.js';
 import { subscriptions } from './billing-schema.js';
+import {
+  bookingResources,
+  bookings,
+  bookingServiceResources,
+  bookingServices,
+  bookingSettings,
+  bookingSlotOffers,
+} from './bookings-schema.js';
 import { conversationFacts, dailyCosts, messageFeedback, usageAlerts } from './insights-schema.js';
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
@@ -91,6 +99,11 @@ export interface BotSkills {
   tickets?: boolean;
   orders?: boolean;
   leads?: boolean;
+  /**
+   * Takes bookings (docs/BOOKINGS.md): set by the bookings settings' "enabled". In no type's
+   * preset, and kept when the type changes: it has its own setup.
+   */
+  bookings?: boolean;
 }
 
 /**
@@ -522,6 +535,12 @@ export const tenantTables = {
   conversationFacts,
   dailyCosts,
   usageAlerts,
+  bookingSettings,
+  bookingResources,
+  bookingServices,
+  bookingServiceResources,
+  bookings,
+  bookingSlotOffers,
 };
 
 // ---- Phase 4: the dashboard (sign-in, roles, audit log) ----
@@ -672,7 +691,8 @@ export const erasureRequests = pgTable('erasure_requests', {
 /** The dashboard's tenant tables (checked column for column like `tenantTables`). */
 export const dashboardTables = { memberships, invitations, auditLogs, erasureRequests };
 
-// The skills' tables (Phase 5) and billing's (Phase 6) live in their own files.
+// The skills' tables (Phase 5), billing's (Phase 6) and the bookings' live in their own files.
 export * from './skills-schema.js';
 export * from './billing-schema.js';
 export * from './insights-schema.js';
+export * from './bookings-schema.js';

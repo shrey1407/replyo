@@ -197,15 +197,24 @@ export const leads = pgTable('leads', {
   ...timestamps,
 });
 
+export const NOTIFICATION_KINDS = [
+  'lead',
+  'handoff_waiting',
+  'page_gone',
+  'booking_new',
+  'booking_cancelled',
+] as const;
+
 /**
  * Emails to owners, saved before they're sent (the outbox). page_gone (migration 0027): a page
- * of a website source disappeared; its subject is the page (kb_pages).
+ * of a website source disappeared; its subject is the page (kb_pages). booking_new and
+ * booking_cancelled (0029): a chat booking, a customer's cancellation; the subject is the booking.
  */
 export const notifications = pgTable('notifications', {
   id: id(),
   tenantId: uuid('tenant_id').notNull(),
   botId: uuid('bot_id').notNull(),
-  kind: text('kind', { enum: ['lead', 'handoff_waiting', 'page_gone'] }).notNull(),
+  kind: text('kind', { enum: NOTIFICATION_KINDS }).notNull(),
   subjectId: uuid('subject_id').notNull(),
   status: text('status', { enum: ['pending', 'sent', 'failed'] })
     .notNull()

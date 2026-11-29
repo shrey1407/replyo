@@ -100,6 +100,9 @@ export async function bootstrap({
   try {
     await inDb.query('CREATE EXTENSION IF NOT EXISTS vector');
     await inDb.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
+    // Bookings (migration 0029): "no two bookings of one resource overlap" is an exclusion
+    // constraint, which compares the account and resource IDs with = inside a GiST index.
+    await inDb.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
     // PostgreSQL 15+ already denies CREATE on public to everyone but the owner; be explicit.
     await inDb.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
     await inDb.query(

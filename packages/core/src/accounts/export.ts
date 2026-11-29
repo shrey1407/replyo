@@ -359,6 +359,90 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
     skipped: { tenant_id: ACCOUNT_ID, search: 'a search index' },
   },
   {
+    file: 'bookings/settings.jsonl',
+    table: 'booking_settings',
+    columns: [
+      'id',
+      'bot_id',
+      'window_days',
+      'min_notice_minutes',
+      'hold_minutes',
+      'cancel_deadline_minutes',
+      'max_active_per_customer',
+      'approval_required',
+      'created_at',
+      'updated_at',
+    ],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
+    file: 'bookings/resources.jsonl',
+    table: 'booking_resources',
+    columns: ['id', 'bot_id', 'name', 'hours', 'active', 'archived_at', 'created_at', 'updated_at'],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
+    file: 'bookings/services.jsonl',
+    table: 'booking_services',
+    columns: [
+      'id',
+      'bot_id',
+      'name',
+      'description',
+      'duration_minutes',
+      'step_minutes',
+      'buffer_minutes',
+      'price_paise',
+      'active',
+      'archived_at',
+      'created_at',
+      'updated_at',
+    ],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
+    file: 'bookings/service-resources.jsonl',
+    table: 'booking_service_resources',
+    columns: ['id', 'bot_id', 'service_id', 'resource_id', 'created_at'],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
+    file: 'bookings/bookings.jsonl',
+    table: 'bookings',
+    columns: [
+      'id',
+      'bot_id',
+      'kind',
+      'status',
+      'reference',
+      'service_id',
+      'service_name',
+      'resource_id',
+      'starts_at',
+      'ends_at',
+      'busy_until',
+      'hold_expires_at',
+      'price_paise',
+      'conversation_id',
+      'contact_id',
+      'customer_name',
+      'customer_phone',
+      'phone_verified',
+      'note',
+      'block_reason',
+      'source',
+      'created_by',
+      'moved_from',
+      'customer_notified',
+      'cancelled_at',
+      'cancel_reason',
+      'cancelled_by',
+      'created_at',
+      'updated_at',
+    ],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
     file: 'usage/ai-replies.jsonl',
     table: 'llm_runs',
     columns: [
@@ -453,13 +537,15 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   conversation_facts: 'numbers worked out from the chats, which are exported',
   daily_costs: 'sums worked out from the AI records and messages, which are exported',
   usage_alerts: 'a note of which usage emails were sent',
+  booking_slot_offers: 'the slots a chat was just shown, kept 15 minutes',
 };
 
 const README = `Everything in a Replyo account
 
 Made by "Export everything" on the Account page. Each .jsonl file has one JSON object per
 line; times are UTC (ISO 8601); money is in millionths of a US dollar (AI) or in paise
-(products). IDs link the files together: a message's conversation_id is a conversation's id.
+(products, bookings). IDs link the files together: a message's conversation_id is a
+conversation's id.
 
   account.json                 the account, its settings and the team
   bots.jsonl, channels.jsonl   the bots and where they live (never their tokens)
@@ -470,6 +556,8 @@ line; times are UTC (ISO 8601); money is in millionths of a US dollar (AI) or in
                                ratings of answers, handoffs, team notes, saved replies
   leads.jsonl, tickets.jsonl   what the bots collected
   orders/                      imported orders and products
+  bookings/                    what can be booked (resources, services, settings) and the
+                               bookings and blocks, with customers' names and phones
   usage/                       AI replies (tokens and cost, never text) and tool calls
   billing/                     the account's subscriptions on Razorpay (never card details)
   audit-log.jsonl              who on the team did what
