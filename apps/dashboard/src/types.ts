@@ -34,6 +34,8 @@ export interface Skills {
   tickets?: boolean;
   orders?: boolean;
   leads?: boolean;
+  /** Takes bookings in the chat: set by the Bookings tab's switch (docs/BOOKINGS.md §7). */
+  bookings?: boolean;
 }
 
 export interface Appearance {
@@ -353,3 +355,125 @@ export interface Lead {
   consentVersion: number;
   consentedAt: string;
 }
+
+/* ─────────── Bookings (docs/BOOKINGS.md §7): times are ISO instants, money is in paise ─────────── */
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+/** A start and an end, "HH:MM" on the business's clock. An end before its start runs past midnight. */
+export type HoursInterval = [string, string];
+
+/** Opening hours as packages/core keeps them (skills/hours.ts): a week, holidays, special days. */
+export interface OpeningHours {
+  timezone?: string;
+  /** A missing day is closed; up to 4 intervals a day. */
+  weekly: Partial<Record<Weekday, HoursInterval[]>>;
+  holidays?: { date: string; name?: string }[];
+  /** Different hours on one date (an empty list: closed). Wins over holidays. */
+  special?: { date: string; hours: HoursInterval[]; name?: string }[];
+}
+
+/** A bot's booking rules (§2), and the time zone its times are in. */
+export interface BookingSettings {
+  enabled: boolean;
+  windowDays: number;
+  minNoticeMinutes: number;
+  holdMinutes: number;
+  cancelDeadlineMinutes: number;
+  maxActivePerCustomer: number;
+  approvalRequired: boolean;
+  /** Read-only: the bot's hours' time zone (Asia/Kolkata unless set). */
+  timezone: string;
+}
+
+/** What gets busy: Turf A, Court 2, Dr. Rao. */
+export interface BookingResource {
+  id: string;
+  name: string;
+  /** Its own hours; null when it uses the bot's. */
+  hours: OpeningHours | null;
+  /** false once archived. */
+  active: boolean;
+  createdAt: string;
+}
+
+/** What a customer books: "5-a-side match · 60 min · ₹1,200". */
+export interface BookingService {
+  id: string;
+  name: string;
+  description: string | null;
+  durationMinutes: number;
+  /** A new start every this many minutes. */
+  stepMinutes: number;
+  /** Free time after each booking (cleaning, changeover). */
+  bufferMinutes: number;
+  pricePaise: number;
+  resourceIds: string[];
+  active: boolean;
+}
+
+export interface BookingSetup {
+  settings: BookingSettings;
+  resources: BookingResource[];
+  services: BookingService[];
+  /**
+   * Not in §7's contract yet: the bot's own opening hours. When the API sends them, the day
+   * grid fits its rows to them and shades closed time for resources that use them.
+   */
+  botHours?: OpeningHours | null;
+}
+
+/** held → confirmed (or pending_approval → confirmed) → completed | no_show; or cancelled, expired. */
+export type BookingStatus =
+  'held' | 'pending_approval' | 'confirmed' | 'completed' | 'no_show' | 'cancelled' | 'expired';
+
+/** One resource, one time range, one customer and a status; or a block (no customer). */
+export interface Booking {
+  id: string;
+  /** "BK-7QX2" */
+  reference: string;
+  kind: 'booking' | 'block';
+  status: BookingStatus;
+  serviceId: string | null;
+  /** Copied in when it was made: later edits to the service don't change it. */
+  serviceName: string | null;
+  resourceId: string;
+  resourceName: string;
+  startsAt: string;
+  endsAt: string;
+  holdExpiresAt: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  /** WhatsApp's sender number or a phone shared in Telegram; a typed one isn't. */
+  phoneVerified: boolean;
+  note: string | null;
+  blockReason: string | null;
+  source: 'chat' | 'dashboard';
+  conversationId: string | null;
+  pricePaise: number | null;
+  createdAt: string;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  cancelledBy: 'customer' | 'team' | 'system' | null;
+  /** false: the team approved, declined or cancelled, and the app didn't allow telling them. */
+  customerNotified?: boolean;
+}
+
+/** A free start for "Add booking" (GET /booking-slots). */
+export interface BookingSlot {
+  resourceId: string;
+  startsAt: string;
+  endsAt: string;
+}
+
+/** The API's refusals (`{ error: code, message }`), §7. */
+export type BookingErrorCode =
+  | 'slot_taken'
+  | 'outside_hours'
+  | 'too_soon'
+  | 'too_far'
+  | 'too_many_bookings'
+  | 'past_deadline'
+  | 'has_bookings'
+  | 'not_found'
+  | 'invalid_input';

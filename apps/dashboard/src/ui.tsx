@@ -6,6 +6,7 @@ import {
   Globe,
   MessageCircle,
   Send,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -166,6 +167,8 @@ export function ConfirmDialog(props: {
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  /** The button that changes nothing ("Keep it" beside "Cancel booking"). */
+  cancelLabel?: string;
   typeToConfirm?: string;
   danger?: boolean;
   busy?: boolean;
@@ -206,7 +209,7 @@ export function ConfirmDialog(props: {
       {props.open ? <ErrorNotice error={props.error} /> : null}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
         <button type="button" className="secondary" onClick={props.onCancel}>
-          Cancel
+          {props.cancelLabel ?? 'Cancel'}
         </button>
         <button
           type="button"
@@ -217,6 +220,50 @@ export function ConfirmDialog(props: {
           {props.confirmLabel}
         </button>
       </div>
+    </dialog>,
+    document.body,
+  );
+}
+
+/**
+ * A modal with a form inside (add a booking, block time). Drawn into <body> like ConfirmDialog,
+ * so Enter in it never submits a form behind it; titled by its own heading; Escape or the ×
+ * closes it. What's inside is made afresh each time it opens.
+ */
+export function Dialog(props: {
+  open: boolean;
+  title: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  testId?: string;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (props.open && !dialog.open) dialog.showModal();
+    if (!props.open && dialog.open) dialog.close();
+  }, [props.open]);
+  return createPortal(
+    <dialog
+      ref={ref}
+      className={props.wide ? 'dialog-wide' : undefined}
+      aria-labelledby={titleId}
+      data-testid={props.testId}
+      // Escape closes it in the browser; the page then catches up.
+      onClose={() => {
+        if (props.open) props.onClose();
+      }}
+    >
+      <div className="dialog-head">
+        <h2 id={titleId}>{props.title}</h2>
+        <button type="button" className="ghost icon" aria-label="Close" onClick={props.onClose}>
+          <X aria-hidden="true" />
+        </button>
+      </div>
+      {props.open ? props.children : null}
     </dialog>,
     document.body,
   );

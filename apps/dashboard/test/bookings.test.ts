@@ -1,0 +1,278 @@
+/**
+ * The dashboard's bookings sums (docs/BOOKINGS.md): rupees from paise, times on the bot's clock
+ * ("Sat 28 Nov, 6–7 pm"), opening hours read like packages/core reads them, and where each
+ * booking sits on the day grid. Kolkata is UTC+5:30 all year; 28 Nov 2026 is a Saturday.
+ */
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../src/api';
+import {
+  bookingsIn,
+  closedSpans,
+  FALLBACK_HOURS,
+  gridRange,
+  lookOf,
+  onDay,
+  openSpans,
+  placeBookings,
+  problemText,
+  weeklySummary,
+} from '../src/bookings';
+import {
+  clockLabel,
+  dayLabel,
+  instantAt,
+  isDate,
+  longDayLabel,
+  minutesInWords,
+  minutesIntoDay,
+  paiseOf,
+  rupees,
+  slotLabel,
+  timeRangeLabel,
+  todayIn,
+  wallClock,
+} from '../src/format';
+import type { Booking, OpeningHours } from '../src/types';
+
+const IST = 'Asia/Kolkata';
+/** "2026-11-28T18:00" on Kolkata's clock, as an ISO instant. */
+const ist = (local: string) => new Date(`${local}:00+05:30`).toISOString();
+
+let next = 0;
+function booking(change: Partial<Booking>): Booking {
+  next += 1;
+  return {
+    id: `b${next}`,
+    reference: `BK-${next}`,
+    kind: 'booking',
+    status: 'confirmed',
+    serviceId: 's1',
+    serviceName: '5-a-side match',
+    resourceId: 'r1',
+    resourceName: 'Turf A',
+    startsAt: ist('2026-11-28T18:00'),
+    endsAt: ist('2026-11-28T19:00'),
+    holdExpiresAt: null,
+    customerName: 'Asha',
+    customerPhone: null,
+    phoneVerified: false,
+    note: null,
+    blockReason: null,
+    source: 'dashboard',
+    conversationId: null,
+    pricePaise: 120_000,
+    createdAt: ist('2026-11-27T10:00'),
+    cancelledAt: null,
+    cancelReason: null,
+    cancelledBy: null,
+    ...change,
+  };
+}
+
+describe('money', () => {
+  it('writes paise as rupees, with Indian grouping', () => {
+    expect(rupees(120_000)).toBe('₹1,200');
+    expect(rupees(12_000_000)).toBe('₹1,20,000');
+    expect(rupees(9_950)).toBe('₹99.50');
+    expect(rupees(0)).toBe('₹0');
+  });
+
+  it('reads a typed price as paise, or says it is not one', () => {
+    expect(paiseOf('1200')).toBe(120_000);
+    expect(paiseOf('₹1,200')).toBe(120_000);
+    expect(paiseOf(' Rs. 500 ')).toBe(50_000);
+    expect(paiseOf('99.5')).toBe(9_950);
+    expect(paiseOf('0')).toBe(0);
+    expect(paiseOf('')).toBeNull();
+    expect(paiseOf('12.345')).toBeNull();
+    expect(paiseOf('twelve')).toBeNull();
+    expect(paiseOf('-5')).toBeNull();
+  });
+});
+
+describe('the bot’s clock', () => {
+  it('says minutes in words', () => {
+    expect(minutesInWords(90)).toBe('1 hour 30 minutes');
+    expect(minutesInWords(60)).toBe('1 hour');
+    expect(minutesInWords(2_880)).toBe('2 days');
+    expect(minutesInWords(10_080)).toBe('7 days');
+    expect(minutesInWords(0)).toBe('no time');
+  });
+
+  it('says times and ranges the way the chat does', () => {
+    expect(clockLabel(1_110)).toBe('6:30 pm');
+    expect(clockLabel(720)).toBe('12 pm');
+    expect(clockLabel(0)).toBe('12 am');
+    expect(timeRangeLabel(1_080, 1_140)).toBe('6–7 pm');
+    expect(timeRangeLabel(1_110, 1_170)).toBe('6:30–7:30 pm');
+    expect(timeRangeLabel(660, 780)).toBe('11 am–1 pm');
+    expect(timeRangeLabel(720, 780)).toBe('12–1 pm');
+    expect(timeRangeLabel(1_380, 1_500)).toBe('11 pm–1 am');
+  });
+
+  it('labels a booking on the bot’s clock, whatever the computer’s', () => {
+    expect(slotLabel(ist('2026-11-28T18:00'), ist('2026-11-28T19:00'), IST)).toBe(
+      'Sat 28 Nov, 6–7 pm',
+    );
+    expect(slotLabel(ist('2026-11-28T23:00'), ist('2026-11-29T01:00'), IST)).toBe(
+      'Sat 28 Nov, 11 pm–1 am',
+    );
+    expect(slotLabel(ist('2026-11-28T09:00'), ist('2026-11-30T09:00'), IST)).toBe(
+      'Sat 28 Nov, 9 am – Mon 30 Nov, 9 am',
+    );
+    // The same instant on another bot's clock.
+    expect(slotLabel('2026-11-28T12:30:00Z', '2026-11-28T13:30:00Z', 'Europe/London')).toBe(
+      'Sat 28 Nov, 12:30–1:30 pm',
+    );
+  });
+
+  it('turns a day and a time on a zone’s clock into the instant, clock changes included', () => {
+    expect(instantAt('2026-11-28', 18 * 60, IST).toISOString()).toBe('2026-11-28T12:30:00.000Z');
+    expect(instantAt('2026-07-01', 10 * 60, 'Europe/London').toISOString()).toBe(
+      '2026-07-01T09:00:00.000Z',
+    );
+    expect(instantAt('2026-01-15', 9 * 60, 'America/New_York').toISOString()).toBe(
+      '2026-01-15T14:00:00.000Z',
+    );
+    // London's clocks go forward at 01:00 on 29 March 2026: 02:00 is summer time.
+    expect(instantAt('2026-03-29', 2 * 60, 'Europe/London').toISOString()).toBe(
+      '2026-03-29T01:00:00.000Z',
+    );
+    expect(wallClock('2026-11-28T18:30:00Z', IST)).toEqual({ date: '2026-11-29', minutes: 0 });
+    expect(todayIn(IST, Date.parse('2026-11-28T19:00:00Z'))).toBe('2026-11-29');
+  });
+
+  it('measures from the shown day’s midnight, below 0 for the day before', () => {
+    expect(minutesIntoDay(ist('2026-11-28T18:00'), '2026-11-28', IST)).toBe(1_080);
+    expect(minutesIntoDay(ist('2026-11-27T23:00'), '2026-11-28', IST)).toBe(-60);
+    expect(minutesIntoDay(ist('2026-11-29T01:00'), '2026-11-28', IST)).toBe(1_500);
+  });
+
+  it('names days, and knows a real date', () => {
+    expect(dayLabel('2026-11-28')).toBe('Sat 28 Nov');
+    expect(longDayLabel('2026-11-28', '2026-11-28')).toBe('Saturday 28 November');
+    expect(longDayLabel('2027-01-02', '2026-11-28')).toBe('Saturday 2 January 2027');
+    expect(isDate('2026-11-28')).toBe(true);
+    expect(isDate('2026-02-30')).toBe(false);
+    expect(isDate('28-11-2026')).toBe(false);
+    expect(isDate(null)).toBe(false);
+  });
+});
+
+describe('opening hours', () => {
+  const hours: OpeningHours = {
+    weekly: {
+      mon: [['09:00', '21:00']],
+      tue: [['09:00', '21:00']],
+      wed: [['09:00', '21:00']],
+      thu: [['09:00', '21:00']],
+      fri: [['18:00', '02:00']],
+      sat: [['10:00', '14:00']],
+    },
+    holidays: [{ date: '2026-12-25', name: 'Christmas' }],
+    special: [{ date: '2026-12-31', hours: [['10:00', '24:00']] }],
+  };
+
+  it('opens a day with the night before’s spill, then its own spans', () => {
+    // Friday 27 Nov runs to 2 am on Saturday.
+    expect(openSpans(hours, '2026-11-28')).toEqual([
+      [0, 120],
+      [600, 840],
+    ]);
+    expect(openSpans(hours, '2026-11-27')).toEqual([[1_080, 1_440]]);
+    expect(openSpans(hours, '2026-11-29')).toEqual([]);
+  });
+
+  it('closes on a holiday; a special day wins', () => {
+    expect(openSpans(hours, '2026-12-25')).toEqual([]);
+    expect(openSpans(hours, '2026-12-31')).toEqual([[600, 1_440]]);
+  });
+
+  it('finds the closed time to shade within the grid’s hours', () => {
+    expect(closedSpans([[600, 840]], 360, 1_380)).toEqual([
+      [360, 600],
+      [840, 1_380],
+    ]);
+    expect(closedSpans([], 360, 1_380)).toEqual([[360, 1_380]]);
+    expect(closedSpans([[0, 1_440]], 360, 1_380)).toEqual([]);
+  });
+
+  it('sums up a week in a line', () => {
+    expect(weeklySummary(hours)).toBe(
+      'Mon–Thu 9 am–9 pm · Fri 6 pm–2 am · Sat 10 am–2 pm · Sun closed · 2 special days',
+    );
+    const daily: OpeningHours = {
+      weekly: Object.fromEntries(
+        ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => [d, [['06:00', '23:00']]]),
+      ),
+    };
+    expect(weeklySummary(daily)).toBe('Every day 6 am–11 pm');
+    expect(
+      weeklySummary({ weekly: { mon: [['09:00', '17:00']], tue: [['09:00', '17:00']] } }),
+    ).toBe('Mon, Tue 9 am–5 pm · Wed–Sun closed');
+  });
+});
+
+describe('the day grid', () => {
+  const day = '2026-11-28';
+
+  it('puts overlapping bookings side by side, and the rest full width', () => {
+    const gone = booking({ status: 'cancelled' });
+    const taken = booking({ customerName: 'Ravi' });
+    const later = booking({ startsAt: ist(`${day}T20:00`), endsAt: ist(`${day}T21:00`) });
+    const placed = placeBookings([later, taken, gone], day, IST);
+    expect(placed.map((p) => [p.booking.id, p.start, p.end, p.lane, p.lanes])).toEqual([
+      [gone.id, 1_080, 1_140, 0, 2],
+      [taken.id, 1_080, 1_140, 1, 2],
+      [later.id, 1_200, 1_260, 0, 1],
+    ]);
+  });
+
+  it('cuts a booking from the night before to the shown day', () => {
+    const late = booking({ startsAt: ist('2026-11-27T23:00'), endsAt: ist(`${day}T01:00`) });
+    const [p] = placeBookings([late], day, IST);
+    expect(p).toMatchObject({ start: 0, end: 60, cutStart: true, cutEnd: false });
+    expect(onDay(late, day, IST)).toBe(true);
+    expect(onDay(late, '2026-11-29', IST)).toBe(false);
+  });
+
+  it('fits its rows to the open hours and the bookings, in whole hours', () => {
+    expect(gridRange([[540, 1_260]], [])).toEqual([540, 1_260]);
+    expect(gridRange([[540, 1_260]], [{ start: 1_290, end: 1_350 }])).toEqual([540, 1_380]);
+    expect(gridRange([], [])).toEqual(FALLBACK_HOURS);
+    // At least four hours, never past midnight.
+    expect(gridRange([[600, 660]], [])).toEqual([600, 840]);
+    expect(gridRange([[1_320, 1_440]], [])).toEqual([1_200, 1_440]);
+  });
+
+  it('shows a block as blocked, and a removed one as removed', () => {
+    expect(lookOf(booking({ kind: 'block' })).label).toBe('Blocked');
+    expect(lookOf(booking({ kind: 'block', status: 'cancelled' })).label).toBe('Block removed');
+    expect(lookOf(booking({ status: 'pending_approval' })).label).toBe('Waiting for approval');
+  });
+});
+
+describe('refusals', () => {
+  it('says a taken slot plainly', () => {
+    const taken = new ApiError(409, 'slot_taken', 'slot_taken');
+    expect(problemText(taken, { resource: 'Turf A' })).toBe(
+      'Turf A is already booked at that time. Pick another time or another resource.',
+    );
+  });
+
+  it('keeps the bookings a has_bookings refusal came with', () => {
+    const inTheWay = [booking({})];
+    const refusal = new ApiError(409, 'has_bookings', 'Bookings in the way', {
+      error: 'has_bookings',
+      bookings: inTheWay,
+    });
+    expect(bookingsIn(refusal)).toEqual(inTheWay);
+    expect(bookingsIn(new ApiError(409, 'slot_taken', 'Taken'))).toEqual([]);
+  });
+
+  it('falls back to the API’s own words for what it doesn’t know', () => {
+    expect(problemText(new ApiError(400, 'invalid_input', 'Name is too long.'))).toBe(
+      'Name is too long.',
+    );
+  });
+});

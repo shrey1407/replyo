@@ -16,6 +16,9 @@ const REFRESH: Record<string, string[]> = {
   'message.updated': ['messages', 'conversations', 'inbox', 'work'],
   // The inbox's saved replies: the reply box's "/" list and the page that edits them.
   'saved-reply.updated': ['saved-replies'],
+  // A booking made, held, approved, cancelled or blocked, or the setup changed: the day grid,
+  // the Bookings tab, and the free times "Add booking" offers.
+  'booking.updated': ['bookings', 'booking-setup', 'booking-slots'],
 };
 
 export function connectLive(
