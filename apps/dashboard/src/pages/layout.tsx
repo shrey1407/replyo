@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
+  CalendarDays,
   ChartColumn,
   Contact,
   CreditCard,
@@ -150,6 +151,8 @@ export function Layout() {
           show: can('inbox:work'),
           count: counts?.waiting,
         },
+        // The day's bookings by resource, for bots that take them.
+        { to: '/bookings', label: 'Bookings', icon: CalendarDays, show: can('bookings:read') },
         {
           to: '/conversations',
           label: 'Conversations',

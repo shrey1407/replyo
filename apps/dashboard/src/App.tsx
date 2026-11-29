@@ -5,6 +5,7 @@ import { ApiError } from './api';
 import { AccountPage, Audit, Costs, Team } from './pages/account';
 import { ChooseAccount, ForgotPassword, Invite, ResetPassword, SignIn } from './pages/auth';
 import { BillingPage } from './pages/billing';
+import { Bookings } from './pages/bookings';
 import { BotLayout } from './pages/bot';
 import { BookingsTab } from './pages/bot-bookings';
 import { Content } from './pages/bot-content';
@@ -67,6 +68,8 @@ const router = createBrowserRouter([
       { path: 'inbox/saved-replies', element: <SavedReplies /> },
       { path: 'inbox/:conversationId', element: <Inbox /> },
       { path: 'leads', element: <Leads /> },
+      // Each bot's bookings for a day, by resource (docs/BOOKINGS.md).
+      { path: 'bookings', element: <Bookings /> },
       { path: 'conversations', element: <Conversations /> },
       { path: 'conversations/:conversationId', element: <Conversations /> },
       { path: 'insights', element: <Insights /> },
