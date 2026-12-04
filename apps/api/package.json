@@ -21,7 +21,7 @@
     "@replyo/queue": "workspace:*",
     "@replyo/shared": "workspace:*",
     "@socket.io/redis-adapter": "^8.3.0",
-    "bullmq": "^6.7.8",
+    "bullmq": "^6.7.10",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
     "ioredis": "^6.1.0",
