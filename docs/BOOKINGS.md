@@ -346,7 +346,9 @@ link, and makes refunds fail.
   timestamp per reminder on the booking, with how it went), never for a booking made less than
   an hour before the window, never after the start. Once the second window has opened, the first
   reminder is no longer sent (a worker back from an outage sends one reminder, the closer one).
-  A booking with no chat (taken by phone) has none.
+  A booking with no chat (taken by phone) has none. Only `confirmed` bookings: one still waiting
+  for its advance (`pending_payment`, milestone 2) isn't reminded; once paid it is, for the windows
+  still ahead.
 - **Channels:** Telegram any time. Web chat: the reminder is saved in the chat and seen when they
   open it (no push; a known limit). WhatsApp: a normal message inside the 24-hour window;
   outside it, a **template message** (`booking_reminder`), the only kind WhatsApp allows. The
@@ -355,7 +357,13 @@ link, and makes refunds fail.
   skipped and the dashboard shows "not reminded". A message queued inside the 24 hours carries the
   template too, and the send queue sends the template if the 24 hours ran out before it went.
 - The same template path (`booking_update`) lets the team's approve / decline / cancel reach a
-  WhatsApp customer outside the 24-hour window, instead of "customer not told — call them".
+  WhatsApp customer outside the 24-hour window, instead of "customer not told — call them". It
+  carries milestone 2's news the same way, through the one helper that messages a booking's chat:
+  an approval whose advance is now due (the amount, the deadline and the payment link), the
+  advance paid, a link that ran out, and refunds (a slot taken meanwhile, a second payment, a
+  booking cancelled meanwhile; the team's decline or cancel says the advance is refunded) — a
+  customer approved a day later pays on Razorpay's page without writing in the chat, so "paid"
+  would otherwise never reach them.
 - **The templates' words** (category Utility; positional blanks, filled in the language the
   template was approved in, one line each, as Meta requires; the dashboard shows these with
   sample values):
@@ -363,9 +371,15 @@ link, and makes refunds fail.
     here." — service, when ("tomorrow, Mon 30 Nov, 6–7 pm"), resource, reference.
   - `booking_update`: "Your booking {{1}} ({{2}}, {{3}}) has been {{4}}. Reply here if you have
     any questions." — reference, service, when, what happened ("confirmed", "declined",
-    "cancelled. Reason: …").
+    "cancelled. Reason: …", "accepted. Pay the advance of ₹500 by … to confirm it: <link>",
+    "confirmed: we received the advance of ₹500", "released: the advance wasn't paid in time",
+    "… is being refunded in full").
 - An owner email when a request has waited 30 minutes for approval (once), counted from when it
   was made (the hold).
+- Meeting milestone 2: recording a reminder updates the booking's row, so for a paid booking
+  milestone 2's half-hour "late payment" check (which looks for rows changed lately) asks Razorpay
+  about its link again for half an hour. Harmless (a payment is believed once), but extra calls:
+  that check could look at when a booking was paid or ended instead of `updated_at`.
 - API: `GET /api/booking-templates` (bookings:read) → `{ reminder, update, guide }` (each
   `{ name, language } | null`; `guide`: the words and samples above); `PUT /api/booking-templates`
   (bookings:setup) `{ reminder?, update? }`, null takes one away. `Booking` gains
@@ -380,12 +394,18 @@ minutes over open minutes), the busiest hours, and advance collected and refunde
 
 - **Made** and **cancelled** count what happened in the period (made: confirmed in a chat, a
   request waiting for approval too, or added by the team; a move is neither a new booking nor a
-  cancellation). **No-shows** and **completed** count bookings starting in the period.
+  cancellation). A booking that takes an advance counts as made once its advance is paid:
+  `pending_payment`, or never paid (a link that ran out, cancelled before paying), it isn't a
+  booking yet, nor is its cancellation counted. **No-shows** and **completed** count bookings
+  starting in the period.
 - **How full:** booked time (confirmed, completed, no-show; not the buffer) inside open time
   (the resource's opening hours in the period, from when it was added until it was removed, less
   blocks), worked out by a pure function on the opening-hours code. **Busiest hours:** the same
   by hour of the day on each bot's clock, with the bookings started in each hour.
 - The period's days are the account's, as for the rest of Insights; the app filter doesn't apply.
+- **Advance** collected and refunded (milestone 2's `booking_payments`): payments Replyo believed
+  in the period, and refunds Razorpay made in it (one still being tried isn't counted yet), by
+  the resource of the booking each pays for now. `advance` is null when no service in view takes
+  an advance and nothing was paid, so a business without advances sees nothing about them.
 - `GET /api/insights/bookings` and `GET /api/insights/bookings.csv` (insights:read; `days`,
-  `botId`): the CSV has a row per resource. Advance collected and refunded: `advance`, null until
-  milestone 2 fills it in.
+  `botId`): the CSV has a row per resource, with the advance collected and refunded in rupees.
