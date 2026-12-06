@@ -1,12 +1,12 @@
 import { schema, withTenant, type Db } from '@replyo/db';
-import { and, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { occupancy, type HourOccupancy } from '../bookings/occupancy.js';
 import { resourceHours } from '../bookings/views.js';
 import { csvCell } from '../skills/leads.js';
 import { getSkillSettings } from '../skills/settings.js';
 import { accountDays, addDays, startOf } from './rollups.js';
 
-const { bookingResources, bookings, bots } = schema;
+const { bookingResources, bookingServices, bookings, bots } = schema;
 
 /**
  * Insights' Bookings section (docs/BOOKINGS.md §16), per bot and period like the rest of the
@@ -16,13 +16,18 @@ const { bookingResources, bookings, bots } = schema;
  * and the per-resource numbers download as a CSV.
  *
  * - Made: bookings made in the period (created): confirmed in a chat — a request waiting for
- *   approval too — or added by the team. A move isn't a new booking; a hold nobody confirmed
- *   isn't one at all.
+ *   approval too — or added by the team. One with an advance (milestone 2) counts once the
+ *   advance is paid: waiting for the payment, or never paid, it isn't a booking yet. A move isn't
+ *   a new booking; a hold nobody confirmed isn't one at all.
  * - Cancelled: cancelled in the period, by who did it: the customer, the team (a decline too),
- *   or Replyo (a request nobody approved in time). A move isn't a cancellation.
+ *   or Replyo (a request nobody approved in time) — of bookings that counted as made. A move
+ *   isn't a cancellation.
  * - No-shows, completed: bookings in the period (by their start) the team marked so; "not marked"
  *   the ones that started and nobody marked yet.
  * - How full: occupancy.ts, per resource and by hour.
+ * - Advance (milestone 2): the payments Replyo believed in the period, and the refunds Razorpay
+ *   took in it (booking_payments), by the resource of the booking each pays for. Null when no
+ *   service in view takes an advance and nothing was paid.
  */
 
 export interface BookingsReportQuery {
@@ -32,15 +37,17 @@ export interface BookingsReportQuery {
 }
 
 export const BOOKING_INSIGHT_DEFINITIONS = {
-  made: 'Bookings made in the period: confirmed by a customer in a chat (requests waiting for approval too), or added by your team. A move is not a new booking, and a time someone picked but never confirmed is not one at all.',
+  made: 'Bookings made in the period: confirmed by a customer in a chat (requests waiting for approval too), or added by your team. One that takes an advance counts once the advance is paid. A move is not a new booking, and a time someone picked but never confirmed is not one at all.',
   cancelled:
-    'Bookings cancelled in the period, by who cancelled: the customer in the chat, your team (declined requests too), or Replyo (requests nobody approved in time). Moves are not cancellations.',
+    'Bookings cancelled in the period, by who cancelled: the customer in the chat, your team (declined requests too), or Replyo (requests nobody approved in time). Moves are not cancellations, nor is a booking whose advance was never paid.',
   noShows: 'Bookings in the period (by their start) your team marked as a no-show.',
   completed:
     'Bookings in the period (by their start) your team marked as completed. Not marked: confirmed bookings that have started and nobody marked yet.',
   full: "Booked time over open time, for each resource: its opening hours in the period (from when it was added, until it was removed) less the blocks, and the confirmed, completed and no-show bookings inside them. A booking outside the hours doesn't count; the buffer after a booking isn't booked time.",
   busiestHours:
     "The same by the hour of the day, on each bot's clock, across resources; and how many bookings started in each hour.",
+  advance:
+    'Advances paid through your Razorpay in the period, and the refunds Razorpay made in it (a refund still being tried is not counted yet).',
 } as const;
 
 interface Counts {
@@ -52,6 +59,9 @@ interface Counts {
   noShows: number;
   completed: number;
   notMarked: number;
+  /** Milestone 2: advances paid in the period, and refunds made in it, in paise. */
+  advanceCollectedPaise: number;
+  advanceRefundedPaise: number;
 }
 
 export interface ResourceReport extends Counts {
@@ -72,6 +82,8 @@ const ZERO: Counts = {
   noShows: 0,
   completed: 0,
   notMarked: 0,
+  advanceCollectedPaise: 0,
+  advanceRefundedPaise: 0,
 };
 
 const clampDays = (days: number) => (days === 7 || days === 90 ? days : 30);
@@ -126,21 +138,26 @@ export async function bookingsReport(
       ? await tx.execute<CountRow>(sql`
           SELECT b.resource_id,
             count(*) FILTER (WHERE ${inPeriod('b.created_at')} AND b.source = 'chat'
-                               AND b.status NOT IN ('held', 'expired') AND b.moved_from IS NULL)::int AS made_chat,
+                               AND made AND b.moved_from IS NULL)::int AS made_chat,
             count(*) FILTER (WHERE ${inPeriod('b.created_at')} AND b.source = 'dashboard'
-                               AND b.status NOT IN ('held', 'expired') AND b.moved_from IS NULL)::int AS made_team,
+                               AND made AND b.moved_from IS NULL)::int AS made_team,
             count(*) FILTER (WHERE b.status = 'cancelled' AND ${inPeriod('b.cancelled_at')}
-                               AND b.cancelled_by = 'customer' AND NOT moved)::int AS cancelled_customer,
+                               AND made AND b.cancelled_by = 'customer' AND NOT moved)::int AS cancelled_customer,
             count(*) FILTER (WHERE b.status = 'cancelled' AND ${inPeriod('b.cancelled_at')}
-                               AND b.cancelled_by = 'team' AND NOT moved)::int AS cancelled_team,
+                               AND made AND b.cancelled_by = 'team' AND NOT moved)::int AS cancelled_team,
             count(*) FILTER (WHERE b.status = 'cancelled' AND ${inPeriod('b.cancelled_at')}
-                               AND b.cancelled_by = 'system' AND NOT moved)::int AS cancelled_system,
+                               AND made AND b.cancelled_by = 'system' AND NOT moved)::int AS cancelled_system,
             count(*) FILTER (WHERE b.status = 'no_show' AND ${inPeriod('b.starts_at')})::int AS no_shows,
             count(*) FILTER (WHERE b.status = 'completed' AND ${inPeriod('b.starts_at')})::int AS completed,
             count(*) FILTER (WHERE b.status = 'confirmed' AND ${inPeriod('b.starts_at')}
                                AND b.starts_at <= ${now.toISOString()}::timestamptz)::int AS not_marked
           FROM (
-            SELECT b.*, EXISTS (SELECT 1 FROM bookings n WHERE n.moved_from = b.id) AS moved
+            SELECT b.*, EXISTS (SELECT 1 FROM bookings n WHERE n.moved_from = b.id) AS moved,
+                   -- Past the customer's yes (or made by the team), and for one that takes an
+                   -- advance, paid (milestone 2): waiting for the payment, or never paid, it isn't
+                   -- a booking yet.
+                   (b.status NOT IN ('held', 'expired', 'pending_payment')
+                    AND (b.advance_paise = 0 OR b.paid_at IS NOT NULL)) AS made
               FROM bookings b
              WHERE b.kind = 'booking'
                AND b.bot_id = ANY (${`{${botIds.join(',')}}`}::uuid[])
@@ -161,9 +178,42 @@ export async function bookingsReport(
           noShows: r.no_shows,
           completed: r.completed,
           notMarked: r.not_marked,
+          advanceCollectedPaise: 0,
+          advanceRefundedPaise: 0,
         },
       ]),
     );
+
+    // Milestone 2: advances paid in the period, and refunds made in it, by the resource of the
+    // booking each payment is for now (a move takes the payment along).
+    const paid = botIds.length
+      ? await tx.execute<{ resource_id: string; collected: string; refunded: string }>(sql`
+          SELECT b.resource_id,
+                 coalesce(sum(p.amount_paise) FILTER (WHERE ${inPeriod('p.paid_at')}), 0) AS collected,
+                 coalesce(sum(p.refunded_paise) FILTER (WHERE ${inPeriod('p.refunded_at')}), 0) AS refunded
+            FROM booking_payments p
+            JOIN bookings b ON b.id = p.booking_id
+           WHERE p.bot_id = ANY (${`{${botIds.join(',')}}`}::uuid[])
+             AND ((${inPeriod('p.paid_at')}) OR (${inPeriod('p.refunded_at')}))
+           GROUP BY b.resource_id`)
+      : { rows: [] as { resource_id: string; collected: string; refunded: string }[] };
+    for (const row of paid.rows) {
+      const entry = counts.get(row.resource_id) ?? { ...ZERO };
+      entry.advanceCollectedPaise = Number(row.collected);
+      entry.advanceRefundedPaise = Number(row.refunded);
+      counts.set(row.resource_id, entry);
+    }
+    // Whether advances are in use here at all: a service that takes one, or a payment.
+    const [advanceService] = botIds.length
+      ? await tx
+          .select({ id: bookingServices.id })
+          .from(bookingServices)
+          .where(
+            and(inArray(bookingServices.botId, botIds), ne(bookingServices.advanceKind, 'none')),
+          )
+          .limit(1)
+      : [];
+    const advanceInUse = advanceService !== undefined || paid.rows.length > 0;
 
     // What kept each resource busy, or closed, in the period.
     const ids = resources.map((r) => r.id);
@@ -274,15 +324,23 @@ export async function bookingsReport(
       bookedMinutes: reports.reduce((n, r) => n + r.bookedMinutes, 0),
       resources: reports,
       byHour,
-      // Milestone 2 (advance payments, docs/BOOKINGS.md §11–§14) fills this in: the advances
-      // collected and refunded in the period, in paise. Null until then: nothing to show.
-      advance: null as { collectedPaise: number; refundedPaise: number } | null,
+      // Milestone 2 (docs/BOOKINGS.md §11–§14): the advances collected and refunded in the
+      // period, in paise. Null when no service in view takes an advance and nothing was paid.
+      advance: advanceInUse
+        ? {
+            collectedPaise: sum('advanceCollectedPaise'),
+            refundedPaise: sum('advanceRefundedPaise'),
+          }
+        : null,
       definitions: BOOKING_INSIGHT_DEFINITIONS,
     };
   });
 }
 
 export type BookingsReport = Awaited<ReturnType<typeof bookingsReport>>;
+
+/** Rupees with paise, as a spreadsheet reads a number: 50000 paise is 500.00. */
+const rupees = (paise: number) => (paise / 100).toFixed(2);
 
 /** Hours with one decimal: 90 minutes is 1.5. */
 const hours = (minutes: number) => (Math.round((minutes / 60) * 10) / 10).toFixed(1);
@@ -304,7 +362,8 @@ export function bookingsCsv(data: BookingsReport, botName: (id: string | null) =
     'no-shows',
     'completed',
     'not marked',
-    // Milestone 2: 'advance collected (₹)', 'advance refunded (₹)' go here.
+    'advance collected (₹)',
+    'advance refunded (₹)',
   ];
   const rows = data.resources.map((r) => [
     botName(r.botId),
@@ -321,6 +380,8 @@ export function bookingsCsv(data: BookingsReport, botName: (id: string | null) =
     r.noShows,
     r.completed,
     r.notMarked,
+    rupees(r.advanceCollectedPaise),
+    rupees(r.advanceRefundedPaise),
   ]);
   const lines = rows.map((r) => r.map(csvCell).join(','));
   return `\uFEFF${[header.map(csvCell).join(','), ...lines].join('\r\n')}\r\n`;

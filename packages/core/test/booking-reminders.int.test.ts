@@ -34,6 +34,8 @@ import {
   saveBookingTemplates,
   sendOutboundMessage,
   setOpeningHours,
+  tellAboutPayment,
+  tellCustomer,
   type AlertMailer,
 } from '../src/index.js';
 
@@ -326,11 +328,28 @@ describe('reminders before a booking', () => {
     const started = await booking(shop, chat.conversationId, -0.25);
     // Taken by phone: no chat to remind in.
     const byPhone = await booking(shop, null, 1.5);
+    // Still waiting for its advance (milestone 2): not a booking until it is paid.
+    const unpaid = await booking(shop, chat.conversationId, 1.5, 72, {
+      status: 'pending_payment',
+      advancePaise: 50_000,
+      paymentStatus: 'awaiting',
+      holdExpiresAt: new Date(Date.now() + 30 * 60_000),
+      paymentLinkId: `plink_R${Date.now()}`,
+      paymentLinkUrl: 'https://rzp.example/i/remind',
+    });
 
     const done = await remind(shop);
     expect(done.reminded).toBe(1);
     expect((await bookingOf(shop, moved.id)).dayReminder).toBe('sent');
-    for (const id of [cancelled.id, old.id, recent.id, late.id, started.id, byPhone.id]) {
+    for (const id of [
+      cancelled.id,
+      old.id,
+      recent.id,
+      late.id,
+      started.id,
+      byPhone.id,
+      unpaid.id,
+    ]) {
       const row = await bookingOf(shop, id);
       expect([row.dayReminderAt, row.hoursReminderAt], id).toEqual([null, null]);
     }
@@ -561,6 +580,55 @@ describe('the team’s notices through a template (§15)', () => {
     expect(await deliver(shop, queued.id)).toEqual({ status: 'sent' });
     expect(templatesSent(wa)).toHaveLength(0);
     expect(wa.sent().at(-1)!.text).toContain('accepted your booking');
+  });
+
+  it('carries the advance’s news too (milestone 2): the link to pay, paid, refunded', async () => {
+    const wa = await h.whatsappBusiness('Update Advance Turf');
+    const shop = await takesBookings(wa);
+    await saveBookingTemplates(h.db, shop.tenantId, {
+      update: { name: 'booking_update', language: 'en' },
+    });
+    const quiet = await whatsAppChat(wa, 48);
+    // Approved a day after the request, its advance now due: the link goes in the template.
+    const due = await booking(shop, quiet.conversationId, 48, 30, {
+      status: 'pending_payment',
+      advancePaise: 50_000,
+      paymentStatus: 'awaiting',
+      holdExpiresAt: new Date(Date.now() + 3 * HOUR),
+      paymentLinkId: `plink_A${Date.now()}`,
+      paymentLinkUrl: 'https://rzp.example/i/pay',
+    });
+    const approved = await shop.query((tx) => tellCustomer(tx, due, { kind: 'approved' }));
+    expect(approved.booking.customerNotified).toBe(true);
+    const link = (await messageOf(shop, approved.messageId!)).payload.template as {
+      parameters: string[];
+    };
+    expect(link.parameters[3]).toMatch(
+      /^accepted\. Pay the advance of ₹500 by .+ to confirm it: https:\/\/rzp\.example\/i\/pay$/,
+    );
+    // Paid on Razorpay's page, without a word in the chat: "paid" goes as the template.
+    const paidId = await shop.query((tx) =>
+      tellAboutPayment(tx, { ...due, status: 'confirmed' }, { kind: 'paid', amountPaise: 50_000 }),
+    );
+    expect((await messageOf(shop, paidId!)).text).toMatch(
+      /has been confirmed: we received the advance of ₹500\. Reply here if you have any questions\.$/,
+    );
+    expect(await deliver(shop, paidId!)).toEqual({ status: 'sent' });
+    expect(templatesSent(wa).at(-1)!.params).toMatchObject({
+      template: { name: 'booking_update' },
+    });
+    const doubleId = await shop.query((tx) =>
+      tellAboutPayment(tx, due, { kind: 'refunded_double', amountPaise: 50_000 }),
+    );
+    const refund = (await messageOf(shop, doubleId!)).payload.template as { parameters: string[] };
+    expect(refund.parameters[3]).toBe(
+      'paid already: your second payment of ₹500 is being refunded in full',
+    );
+    // Without the template, as before: nothing can reach them now.
+    await saveBookingTemplates(h.db, shop.tenantId, { update: null });
+    expect(
+      await shop.query((tx) => tellAboutPayment(tx, due, { kind: 'payment_expired' })),
+    ).toBeUndefined();
   });
 });
 

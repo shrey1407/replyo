@@ -583,9 +583,12 @@ export interface BookingsReport {
     noShows: number;
     completed: number;
     notMarked: number;
+    /** Advances paid in the period, and refunds made in it (paise). */
+    advanceCollectedPaise: number;
+    advanceRefundedPaise: number;
   }[];
   byHour: { hour: number; openMinutes: number; bookedMinutes: number; bookings: number }[];
-  /** Milestone 2 (advance payments) fills this in; null until then. */
+  /** Advances paid and refunded in the period; null when no service in view takes one. */
   advance: { collectedPaise: number; refundedPaise: number } | null;
   definitions: Record<string, string>;
 }

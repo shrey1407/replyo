@@ -9,11 +9,12 @@ import {
   Gauge,
   Info,
   UserX,
+  Wallet,
 } from 'lucide-react';
 import { useId } from 'react';
 import { get } from '../api';
 import type { Point } from '../charts';
-import { clockLabel, timeRangeLabel } from '../format';
+import { clockLabel, rupees, timeRangeLabel } from '../format';
 import type { BookingsReport, BotSummary } from '../types';
 import { ErrorNotice } from '../ui';
 import { BotLabel, DayChartCard, dayLabel, StatTile } from './insights';
@@ -127,8 +128,16 @@ export function BookingsInsights(props: {
           detail={`${hoursOf(d.bookedMinutes)} booked of ${hoursOf(d.openMinutes)} open`}
           testId="kpi-bookings-full"
         />
-        {/* Milestone 2 (advance payments, docs/BOOKINGS.md §11–§14): advance collected and
-            refunded go here, once the report has them (`advance` is null until then). */}
+        {/* Milestone 2's advances (docs/BOOKINGS.md §11–§14), where a service takes one. */}
+        {d.advance ? (
+          <StatTile
+            icon={Wallet}
+            label="Advances"
+            value={rupees(d.advance.collectedPaise)}
+            detail={`collected · ${rupees(d.advance.refundedPaise)} refunded`}
+            testId="kpi-bookings-advance"
+          />
+        ) : null}
       </div>
 
       <section className="card">
@@ -147,6 +156,7 @@ export function BookingsInsights(props: {
                 <th className="num">Made</th>
                 <th className="num">Cancelled</th>
                 <th className="num">No-shows</th>
+                {d.advance ? <th className="num">Advances</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -175,6 +185,17 @@ export function BookingsInsights(props: {
                     {r.cancelledByCustomer + r.cancelledByTeam + r.cancelledBySystem}
                   </td>
                   <td className="num">{r.noShows}</td>
+                  {d.advance ? (
+                    <td className="num">
+                      {rupees(r.advanceCollectedPaise)}
+                      {r.advanceRefundedPaise > 0 ? (
+                        <span className="muted small">
+                          {' '}
+                          ({rupees(r.advanceRefundedPaise)} back)
+                        </span>
+                      ) : null}
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
@@ -233,6 +254,7 @@ export function BookingsInsights(props: {
             Completed: d.definitions.completed,
             'How full': d.definitions.full,
             'Busiest hours': d.definitions.busiestHours,
+            ...(d.advance && d.definitions.advance ? { Advances: d.definitions.advance } : {}),
           }).map(([term, meaning]) => (
             <div key={term}>
               <dt>{term}</dt>

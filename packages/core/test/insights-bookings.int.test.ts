@@ -20,7 +20,7 @@ import {
   setOpeningHours,
 } from '../src/index.js';
 
-const { bookingResources, bookings } = schema;
+const { bookingPayments, bookingResources, bookings } = schema;
 const TZ = 'Asia/Kolkata';
 const daily = (from: string, to: string) => ({
   timezone: TZ,
@@ -279,13 +279,13 @@ describe('the Bookings section of Insights (§16)', () => {
       .split('\r\n');
     expect(lines).toHaveLength(3);
     expect(lines[0]).toBe(
-      '"bot","resource","open (hours)","booked (hours)","blocked (hours)","how full (%)","made in a chat","made by the team","cancelled by the customer","cancelled by the team","cancelled by Replyo","no-shows","completed","not marked"',
+      '"bot","resource","open (hours)","booked (hours)","blocked (hours)","how full (%)","made in a chat","made by the team","cancelled by the customer","cancelled by the team","cancelled by Replyo","no-shows","completed","not marked","advance collected (₹)","advance refunded (₹)"',
     );
     expect(lines[1]).toBe(
-      '"Report Turf","Court 1","110.0","4.5","2.0","4","6","1","1","1","1","1","1","2"',
+      '"Report Turf","Court 1","110.0","4.5","2.0","4","6","1","1","1","1","1","1","2","0.00","0.00"',
     );
     expect(lines[2]).toBe(
-      '"Report Turf","Court 2","28.0","1.0","0.0","4","0","1","0","0","0","0","1","0"',
+      '"Report Turf","Court 2","28.0","1.0","0.0","4","0","1","0","0","0","0","1","0","0.00","0.00"',
     );
 
     // A longer period takes in the older ones too.
@@ -308,6 +308,142 @@ describe('the Bookings section of Insights (§16)', () => {
       tx.select().from(bookings).where(eq(bookings.botId, shop.replyoBotId)),
     );
     expect(unused).toEqual([]);
+  });
+
+  it('counts a booking with an advance once paid, and the advances paid and refunded', async () => {
+    const shop = await h.business('Report Advances');
+    const { tenantId } = shop;
+    const botId = shop.replyoBotId;
+    await setOpeningHours(h.db, tenantId, botId, daily('06:00', '22:00'));
+    const court = await createResource(h.db, tenantId, botId, { name: 'Court A', hours: null });
+    const plain = await createService(h.db, tenantId, botId, {
+      name: 'Practice',
+      durationMinutes: 60,
+      stepMinutes: 60,
+      bufferMinutes: 0,
+      pricePaise: 50_000,
+      resourceIds: [court.id],
+    });
+    // No service takes an advance yet, and nothing was paid: nothing to say about advances.
+    expect((await bookingsReport(h.db, tenantId, { days: 7, botId })).advance).toBeNull();
+    await createService(h.db, tenantId, botId, {
+      name: 'Match',
+      durationMinutes: 60,
+      stepMinutes: 60,
+      bufferMinutes: 0,
+      pricePaise: 120_000,
+      resourceIds: [court.id],
+      advance: { kind: 'fixed', value: 50_000 },
+    });
+    expect((await bookingsReport(h.db, tenantId, { days: 7, botId })).advance).toEqual({
+      collectedPaise: 0,
+      refundedPaise: 0,
+    });
+
+    let link = 0;
+    const add = (fields: Partial<typeof bookings.$inferInsert> & { startsAt: Date }) =>
+      shop.query(async (tx) => {
+        const [row] = await tx
+          .insert(bookings)
+          .values({
+            tenantId,
+            botId,
+            kind: 'booking',
+            status: 'confirmed',
+            reference: newReference(),
+            serviceId: plain.id,
+            serviceName: 'Match',
+            pricePaise: 120_000,
+            advancePaise: 50_000,
+            resourceId: court.id,
+            endsAt: new Date(fields.startsAt.getTime() + 3_600_000),
+            busyUntil: new Date(fields.startsAt.getTime() + 3_600_000),
+            source: 'chat',
+            createdAt: on(-2, '10:00'),
+            ...fields,
+          })
+          .returning();
+        return row!;
+      });
+    const pay = (
+      booking: { id: string },
+      fields: Partial<typeof bookingPayments.$inferInsert> = {},
+    ) =>
+      shop.query((tx) =>
+        tx.insert(bookingPayments).values({
+          tenantId,
+          botId,
+          bookingId: booking.id,
+          providerPaymentId: `pay_T${(link += 1)}${Date.now()}`,
+          amountPaise: 50_000,
+          status: 'captured',
+          paidAt: on(-2, '10:05'),
+          ...fields,
+        }),
+      );
+    // Paid: a booking. Waiting for its payment, or cancelled before paying: not one yet.
+    const paid = await add({
+      startsAt: on(-1, '10:00'),
+      status: 'completed',
+      paymentStatus: 'paid',
+      paidAt: on(-2, '10:05'),
+    });
+    await pay(paid);
+    await add({
+      startsAt: on(3, '10:00'),
+      status: 'pending_payment',
+      paymentStatus: 'awaiting',
+      holdExpiresAt: new Date(Date.now() + 600_000),
+      paymentLinkId: `plink_Wait${Date.now()}`,
+      paymentLinkUrl: 'https://rzp.example/i/wait',
+      createdAt: new Date(Date.now() - 60_000),
+    });
+    await add({
+      startsAt: on(4, '10:00'),
+      status: 'cancelled',
+      cancelledAt: on(-1, '12:00'),
+      cancelledBy: 'customer',
+      paymentStatus: 'none',
+    });
+    // Paid, then cancelled by the team and refunded: made, cancelled, and its advance back.
+    const refunded = await add({
+      startsAt: on(5, '10:00'),
+      status: 'cancelled',
+      cancelledAt: on(-1, '13:00'),
+      cancelledBy: 'team',
+      paymentStatus: 'refunded',
+      paidAt: on(-2, '10:05'),
+    });
+    await pay(refunded, {
+      status: 'refunded',
+      refundReason: 'team_cancelled',
+      refundId: `rfnd_T${Date.now()}`,
+      refundedPaise: 50_000,
+      refundedAt: on(-1, '13:01'),
+    });
+    // A team booking needs no advance.
+    await add({
+      startsAt: on(-1, '12:00'),
+      source: 'dashboard',
+      advancePaise: 0,
+      status: 'completed',
+      createdAt: on(-1, '09:00'),
+    });
+
+    const report = await bookingsReport(h.db, tenantId, { days: 7, botId });
+    expect(report).toMatchObject({
+      made: { chat: 2, team: 1 },
+      cancelled: { customer: 0, team: 1, system: 0 },
+      completed: 2,
+      advance: { collectedPaise: 100_000, refundedPaise: 50_000 },
+    });
+    expect(report.resources[0]).toMatchObject({
+      name: 'Court A',
+      advanceCollectedPaise: 100_000,
+      advanceRefundedPaise: 50_000,
+    });
+    const csv = bookingsCsv(report, () => 'Report Advances');
+    expect(csv).toContain('"1000.00","500.00"');
   });
 
   it('counts a resource’s open time from when it was added', async () => {
