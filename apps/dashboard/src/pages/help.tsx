@@ -255,6 +255,10 @@ const PROBLEMS: { q: string; a: ReactNode }[] = [
     a: 'Open the bot → Bookings tab and switch bookings on. Set the rules, add resources (what gets busy, like Turf A) and services (what people book: length, start times, buffer, price). Customers then ask in the chat; the bot offers free slots, holds the one they pick while they confirm, and gives them a reference. Two people can never get the same slot. The Bookings page shows each day: add phone bookings, block time, approve or cancel.',
   },
   {
+    q: 'Asking for an advance, and reminding customers',
+    a: 'On the Bookings tab, connect your Razorpay under Payments (test keys), then give a service an advance: the full price, a fixed amount or a percentage. After the customer says YES they get a payment link; paying it books the slot. Cancelling before your refund deadline returns the advance; you can refund any booking from the Bookings page. Under Reminders, choose when customers are reminded (a day before and a few hours before); for WhatsApp customers who wrote more than a day ago, add the template names you got approved in WhatsApp Manager. Insights → Bookings shows how full each resource was and the advances collected.',
+  },
+  {
     q: 'Typing the same answers again and again',
     a: 'Owners and admins can save them: Inbox → Saved replies, each with a shortcut. Then in the reply box type / and the start of it (/ref finds /refund) and press Enter. Or press "Draft with AI": the bot writes a reply from its content for you to check, change and send — it never sends by itself.',
   },

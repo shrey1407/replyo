@@ -609,8 +609,21 @@ or decline requests, cancel, and mark completed or no-show. Owners get an email 
 booking and each cancellation (Mailpit locally). The mock AI can book too, so you can try it
 without a key: "book a slot tomorrow evening", then "S1", then "yes".
 
-Coming next: an advance payment the owner chooses per service (milestone 2), then reminders and
-reports (milestone 3).
+**Advance payments** (D-131 to D-136). A service can ask for an advance — the full price, a
+fixed amount or a percentage — paid to the business's own Razorpay (test mode: connect it under
+Payments on the bot's Bookings tab; live keys are refused). After YES the customer gets a payment
+link, and paying it books the slot; the slot is held while the link lives. A payment that comes
+late gets the slot if it's still free, or is refunded automatically; so is a second payment.
+Cancel before the owner's refund deadline (a day by default) and the advance comes back; the bot
+warns before it is kept. Owners and admins can refund from a booking. Locally the fake Razorpay
+in mock-channels has the payment page: open the link and press "Pay with test card".
+
+**Reminders and reports** (D-137 to D-139). Customers are reminded a day before and N hours
+before (the owner's choice) in their own chat. WhatsApp customers who last wrote more than 24
+hours ago are reached through templates you approve in WhatsApp Manager (Bookings tab →
+Reminders shows the wording to submit). Owners get an email when a request has waited 30 minutes
+for approval. Insights → Bookings shows bookings made, cancellations, no-shows, how full each
+resource was, the busiest hours and the advances collected and refunded, with a CSV.
 
 ## Developing with hot reload
 

@@ -131,6 +131,15 @@
 | [D-128](#d-128--slot-labels-live-in-postgres-per-chat) | Slot labels live in Postgres, per chat | Bookings |
 | [D-129](#d-129--the-booking-summary-and-confirmation-are-codes-words) | The booking summary and confirmation are code's words | Bookings |
 | [D-130](#d-130--a-request-nobody-answers-is-declined-in-time) | A request nobody answers is declined in time | Bookings |
+| [D-131](#d-131--the-advance-goes-to-the-businesss-own-razorpay) | The advance goes to the business's own Razorpay | Bookings |
+| [D-132](#d-132--a-payment-link-in-the-chat-its-expiry-is-the-hold) | A payment link in the chat; its expiry is the hold | Bookings |
+| [D-133](#d-133--a-webhook-is-only-a-doorbell-replyo-asks-razorpay-itself) | A webhook is only a doorbell: Replyo asks Razorpay itself | Bookings |
+| [D-134](#d-134--late-money-gets-the-slot-if-its-free-or-goes-straight-back) | Late money gets the slot if it's free, or goes straight back | Bookings |
+| [D-135](#d-135--refunds-follow-one-rule-the-team-always-refunds) | Refunds follow one rule; the team always refunds | Bookings |
+| [D-136](#d-136--with-approval-on-people-pay-after-the-yes) | With approval on, people pay after the yes | Bookings |
+| [D-137](#d-137--each-reminder-is-a-timestamp-on-the-booking) | Each reminder is a timestamp on the booking | Bookings |
+| [D-138](#d-138--free-text-inside-whatsapps-24-hours-a-template-outside) | Free text inside WhatsApp's 24 hours, a template outside | Bookings |
+| [D-139](#d-139--how-full-means-booked-minutes-over-bookable-minutes) | "How full" means booked minutes over bookable minutes | Bookings |
 
 ---
 
@@ -2799,3 +2808,137 @@ D-030.*
   allows it; otherwise the dashboard says to call them.
 - **Trade-off:** no reminder to the owner before that yet (milestone 3).
 - **Say it like this:** "A request nobody answers ends in a polite no while there's still time."
+
+### D-131 · The advance goes to the business's own Razorpay
+**Bookings · Accepted** · *6 Dec 2026. Milestone 2, docs/BOOKINGS.md §11.*
+
+- **Problem:** an owner can ask for an advance to stop no-shows and pranks (D-127's trade-off).
+  The money must reach the business.
+- **Options:** (a) Replyo's own Razorpay account, paying businesses out (Route/payouts); (b)
+  Razorpay's partner OAuth; (c) each business connects its own keys.
+- **Decision:** (c). An owner or admin types the key id, key secret and webhook secret into
+  password fields once; they are sealed with the keyring, bound to the account's row (like an
+  order connector's secret), never shown again, and checked with one harmless call before they
+  are saved. Test mode only: a `rzp_live_` key is refused, as for billing (D-111). The dashboard
+  shows the webhook address to paste into Razorpay.
+- **Why:** no payouts, KYC or money held by Replyo (a personal project shouldn't touch other
+  people's money), and it works today. (b) needs Razorpay to approve Replyo as a partner.
+- **Trade-off:** owners paste three values and a webhook address instead of one click.
+- **Say it like this:** "The money goes straight to the business, never through Replyo."
+
+### D-132 · A payment link in the chat; its expiry is the hold
+**Bookings · Accepted** · *6 Dec 2026.*
+
+- **Options:** Razorpay Checkout (a script on a page) or Payment Links (a hosted page at a URL).
+- **Decision:** Payment Links. After YES, a service with an advance gets one link for the advance
+  (the booking's reference as `reference_id`; no SMS or email from Razorpay); the booking becomes
+  `pending_payment`, which the overlap rule counts as busy, and the hold is stretched to the
+  link's expiry: at least 16 minutes (Razorpay's 15-minute minimum, plus one for clock drift).
+- **Why:** a plain link works in Telegram, WhatsApp and the web chat alike, Razorpay hosts the
+  page, and the link's expiry *is* the hold, so an unpaid booking frees its slot by itself.
+- **Trade-off:** one link per booking, and a slot is held at least 16 minutes while someone pays.
+- **Say it like this:** "The bot sends a payment link; paying it books the slot."
+
+### D-133 · A webhook is only a doorbell: Replyo asks Razorpay itself
+**Bookings · Accepted** · *6 Dec 2026.*
+
+- **Problem:** Replyo must learn of a payment reliably: on a laptop with no public address too,
+  and without trusting anything a stranger can send.
+- **Decision:** both paths. A webhook (`payment_link.paid`) at an address naming the payment
+  account (not the tenant), its signature checked with that account's secret, repeated events
+  ignored; and the worker checks every waiting link each minute (and for 30 minutes after a
+  booking is paid or ends, to catch late and double payments). Either way the link is fetched
+  from Razorpay before anything is believed. An unknown address and a bad signature get the same
+  401.
+- **Why:** a forged or replayed webhook changes nothing; a lost one costs a minute at most; and
+  local development needs no tunnel.
+- **Trade-off:** one API call per waiting link per minute.
+- **Say it like this:** "A webhook is only a doorbell; Replyo opens the door by asking Razorpay."
+
+### D-134 · Late money gets the slot if it's free, or goes straight back
+**Bookings · Accepted** · *6 Dec 2026.*
+
+- **Problem:** someone pays after their hold ran out, or pays twice.
+- **Decision:** a payment for a booking still waiting → confirmed, and the customer is told. For
+  an expired booking whose slot is still free and ahead → booked again, confirmed. Slot taken
+  meanwhile, booking cancelled (by the customer or the team), or already paid → refunded in full
+  automatically, with other free times. (Re-booking a *cancelled* booking would undo a decision
+  someone made, so it is refunded instead.)
+- **Say it like this:** "Late money gets the slot if it's still free, or goes straight back."
+
+### D-135 · Refunds follow one rule; the team always refunds
+**Bookings · Accepted** · *6 Dec 2026.*
+
+- **Decision:** the owner sets a refund deadline (24 hours by default). A customer who cancels
+  before it gets the whole advance back; after it the advance is kept, and the bot warns first
+  (the cancel goes through only if they answer within 30 minutes). The team cancelling or
+  declining, a block cancelling a booking, and system cancellations are always refunded in full;
+  a no-show keeps the advance; owners and admins can refund any booking. Refunds are durable and
+  idempotent: each is recorded before it is asked for, retried after 1, 5, 15 and 60 minutes, and
+  if it still fails the owners get an email and the booking says "refund failed".
+- **Trade-off:** whole refunds only; no partial or fee-keeping refunds.
+- **Say it like this:** "Cancel a day ahead and the advance comes back; if we cancel, it always
+  does."
+
+### D-136 · With approval on, people pay after the yes
+**Bookings · Accepted** · *6 Dec 2026.*
+
+- **Options:** pay first, then wait for approval (refund if declined); or approval first, then the
+  link.
+- **Decision:** approval first. The link goes when the team approves, and lives until the start
+  minus the minimum notice (at most 24 hours). Approving needs a connected payment account.
+- **Why:** no money moves for a request the owner declines.
+- **Trade-off:** two waits for the customer instead of one.
+- **Say it like this:** "With approval on, you pay after they say yes."
+
+### D-137 · Each reminder is a timestamp on the booking
+**Bookings · Accepted** · *6 Dec 2026. Milestone 3, docs/BOOKINGS.md §15.*
+
+- **Problem:** remind people 24 hours and N hours before (2 by default, the owner's choice) —
+  exactly once each, never late, never seconds after they booked, and never for a booking that
+  was cancelled, moved or isn't paid yet.
+- **Options:** (a) a delayed queue job per booking and reminder; (b) a sweep every five minutes
+  and a timestamp per reminder on the booking.
+- **Decision:** (b). The same window rule lives in SQL and in a pure function (unit-tested on its
+  own); the booking row is locked while its reminder is recorded; only `confirmed` bookings are
+  reminded (not one waiting for its payment); not one made less than an hour before the window,
+  nor after the start; a moved booking is reminded for its new time; after an outage only the
+  closer reminder goes, not both. Bookings the team made by phone (no chat) get none.
+- **Why:** a timestamp survives restarts, moves and cancellations without jobs to find and
+  remove; (a) leaves stale jobs behind every time a booking changes.
+- **Trade-off:** a reminder can be up to five minutes late.
+- **Say it like this:** "Each reminder is a timestamp on the booking, not a job that can be lost."
+
+### D-138 · Free text inside WhatsApp's 24 hours, a template outside
+**Bookings · Accepted** · *6 Dec 2026.*
+
+- **Problem:** WhatsApp lets a business send free text only within 24 hours of the customer's last
+  message; after that, only a template Meta has approved. A reminder a day before, or "your
+  booking is approved" a day later, usually falls outside.
+- **Options:** always send templates; or text when allowed and a template when not.
+- **Decision:** text inside the window, the account's template outside it (`booking_reminder`,
+  `booking_update`; names and language set on the Bookings tab, with the wording to submit to
+  Meta). The template rides along with the text message, so if the 24 hours run out before the
+  send worker gets to it, the template goes instead. With no template set, the dashboard says
+  "not reminded" or "not told — call them". Telegram can be messaged any time; the web chat keeps
+  the reminder for when the customer opens it (no push — a known limit). The team's approve,
+  decline and cancel, and milestone 2's payment news, use the same path.
+- **Why:** messages inside the window are free and read naturally; the decision is made when the
+  message actually goes.
+- **Trade-off:** the chat shows Replyo's wording of the template, which may differ from Meta's if
+  the owner edited it there.
+- **Say it like this:** "Free text when WhatsApp allows it, the approved template when it
+  doesn't — decided when the message goes."
+
+### D-139 · "How full" means booked minutes over bookable minutes
+**Bookings · Accepted** · *6 Dec 2026.*
+
+- **Decision:** Insights' Bookings section (per bot and period): bookings made (chat and team),
+  cancellations by who cancelled, no-shows, completed, the busiest hours, advances collected and
+  refunded, and how full each resource was = booked minutes over the minutes it could have been
+  booked (its opening hours, minus blocks, from when the resource was added), with a CSV. A
+  booking that takes an advance counts as made once it is paid.
+- **Why:** it can never pass 100%, and an owner reads it as "how much of my open time sold".
+- **Trade-off:** buffer and changeover time don't show as busy.
+- **Say it like this:** "How full means booked minutes over the minutes it could have been
+  booked."
