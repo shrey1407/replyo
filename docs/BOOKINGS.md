@@ -215,18 +215,27 @@ the AI inventing a slot or a price · "delete my data".
 
 - **Per service**, `advance`: `{ kind: 'none' | 'full' | 'fixed' | 'percent', value }` (`fixed`
   in paise, at least ₹1 and at most the price; `percent` 1–100). Default `none`. The advance is
-  worked out when the slot is held and kept on the booking (`advancePaise`), like the price.
+  worked out when the slot is held and kept on the booking (`advancePaise`), like the price. A
+  percentage is rounded up to whole rupees (30% of ₹1,199 asks ₹360), never past the price.
+  Razorpay takes nothing under ₹1, so a free service takes no advance and any advance needs a
+  price of at least ₹1 (a price lowered below a fixed advance is refused).
 - **Per bot**, `refundDeadlineMinutes` (0–10,080, default 1,440): a customer who cancels at least
   this long before the start gets the whole advance back; later, the advance is kept, and the
-  bot says so *before* they confirm the cancellation. The team cancelling or declining, a block
-  cancelling a booking, and a payment that arrived for a slot already gone are always refunded
-  in full. A no-show keeps the advance.
+  bot says so *before* they confirm the cancellation: the first `cancel_my_booking` only warns
+  (code's text, "Reply YES to cancel anyway"), and the cancellation goes ahead only once they
+  wrote something after that warning, within 30 minutes. The team cancelling or declining, a
+  block cancelling a booking, and a payment that arrived for a slot already gone are always
+  refunded in full. A no-show keeps the advance. The team can refund what is left of an advance
+  at any time (a goodwill refund, or a failed one tried again).
 - **Per account**, the business's own Razorpay (the money goes to them, never to Replyo):
   key id, key secret and webhook secret, typed by an owner or admin into password fields, sealed
   with the keyring (like an order connector's secret, `skills/orders/connector.ts`), never shown
   again. Test mode only: a `rzp_live_` key is refused (D-111). The keys are checked with one
   harmless call before they are saved. The dashboard shows the webhook address to paste into
-  Razorpay.
+  Razorpay (it stays the same when the keys are replaced). If Razorpay later refuses the keys
+  (revoked, regenerated), the account is marked failing and advances stop until an owner
+  connects again; a waiting link that can't be asked about lets its slot go an hour after its
+  hold. Disconnecting is refused while a link waits to be paid or a refund is on its way.
 - A service that needs an advance can't be booked in the chat while no payment account is
   connected (the tool says so and gives the business's contact); the dashboard warns on the
   service and the Bookings tab.
@@ -243,25 +252,44 @@ pending_payment ──link expires unpaid──▶ expired           (slot free 
   link** for `advancePaise` (`reference_id` = the booking reference; notes carry the booking and
   account IDs; no SMS or email from Razorpay: the link goes in the chat), sets the booking to
   `pending_payment` (busy: added to the overlap rule's statuses), and extends the hold to the
-  link's expiry. Razorpay wants a link to live a minimum time (check its documentation and make
-  the fake enforce the same); the payment hold is the longer of that and `holdMinutes`.
+  link's expiry. Razorpay wants a link to live at least 15 minutes ("timestamp must be atleast
+  15 minutes in future"), at most six months, and an amount of at least ₹1, with one link per
+  `reference_id` (docs read 6 Dec 2026; the fake enforces the same); the payment hold is the
+  longer of 16 minutes (15, and one for a Razorpay clock behind ours) and `holdMinutes`. The link
+  is made outside any transaction; asked again after a lost answer, the link Razorpay already
+  made for that reference is used.
 - With approval on, the link is sent when the team approves, and lives until the start minus
-  `minNoticeMinutes` (at most 24 hours).
+  `minNoticeMinutes` (at most 24 hours, at least the 16 minutes). Approving one with an advance
+  while no Razorpay is connected is refused (`payments_unavailable`).
+- A booking waiting for its payment can be cancelled (its link is closed) but not moved; a paid
+  one moves with its advance (the payment belongs to the new booking: nothing is paid twice).
 - **How Replyo learns of a payment, twice over:** a webhook (`payment_link.paid`) at
   `POST /webhooks/razorpay/bookings/:publicId` (`publicId` names the payment account, not the
   tenant), its `x-razorpay-signature` checked with that account's webhook secret, repeated
-  events ignored; and the worker checks every waiting link every minute. Either way the link is
+  events ignored; and the worker checks every waiting link every minute — and, for half an hour
+  more, the links of bookings that were paid or ended since (a payment on its way when a link
+  ran out, or a second one, still counts; later ones arrive by webhook). Either way the link is
   **fetched from Razorpay** before anything is believed (webhook-then-fetch, as billing does).
-  Locally the minute check is enough: no public address is needed.
+  Locally the minute check is enough: no public address is needed. A link whose time is up but
+  that Razorpay still shows open is cancelled before its slot goes, so nothing can be paid after.
 - **When a payment is believed:**
   - booking still `pending_payment` → `confirmed`, and the customer is told in the chat
-    ("Paid ₹500. Booked! …");
-  - booking expired or cancelled meanwhile, slot still free → booked again as `confirmed`;
-  - slot taken meanwhile → refunded in full automatically, customer told with other times;
+    ("Paid ₹500. Booked! …"); the owners' "new booking" email goes now, not at the yes;
+  - booking expired meanwhile (its link ran out), slot still free and still ahead → booked again
+    as `confirmed`;
+  - slot taken meanwhile (or its time has passed) → refunded in full automatically, customer told
+    with up to three other free times;
+  - booking **cancelled** meanwhile (by the customer or the team) → refunded in full, never booked
+    again: a cancellation stands. (This corrects the first draft, which booked it again: that would
+    undo a team's cancellation, or hold a customer who had just said "cancel" to a booking they
+    could then lose the advance on.)
   - a second payment for a booking already paid → refunded in full.
-- **Refunds** go through Razorpay (`POST /v1/payments/:id/refund`); each is recorded. One that
-  fails is retried by the worker and, if it keeps failing, the owners get an email and the
-  dashboard shows "refund failed".
+- The link expiring unpaid lets the slot go (`expired`), and the customer is told.
+- **Refunds** go through Razorpay (`POST /v1/payments/:id/refund`); each is recorded. A refund
+  owed is written down in the same transaction as the change that owes it, tried at once, and
+  retried by the worker (after 1, 5, 15 and 60 minutes); the payment's own ID is the `receipt`
+  and the `X-Refund-Idempotency` key, so a retry after a lost answer never refunds twice. After
+  the fifth failure the owners get one email and the dashboard shows "refund failed".
 - Bookings made by the team need no advance (the team takes money its own way).
 
 ## 13. Data (migration 0030)
@@ -273,25 +301,37 @@ pending_payment ──link expires unpaid──▶ expired           (slot free 
   `refund_deadline_minutes`.
 - `bookings`: status `pending_payment` (in the overlap rule), `advance_paise`, `payment_status`
   (`none` | `awaiting` | `paid` | `refund_pending` | `refunded` | `refund_failed` | `kept`),
-  `payment_link_id`, `paid_at`.
-- `booking_payments`: one row per payment Replyo believed: provider payment id (unique), link
-  id, amount, refund id, refunded amount, status, times.
-- Seen webhook event ids, for ignoring repeats.
+  `payment_link_id`, `paid_at` — and `payment_link_url` (the chat and `list_my_bookings` show
+  the link again from it) and `cancel_warned_at` (the warning before a cancellation that keeps
+  the advance). `payment_status` sums up the payments: a failed refund first, then a payment
+  kept (`paid`, or `kept` once the booking is cancelled or a no-show), then refunds.
+- `booking_payments`: one row per payment Replyo believed: provider payment id (unique per
+  account), link id, amount, status (`captured` | `refund_pending` | `refunded` |
+  `refund_failed`), refund reason, refund id, refunded amount, tries, times.
+- `booking_payment_events`: seen webhook event ids, per account, for ignoring repeats (forgotten
+  after 90 days). Per account, not billing's global table: two Replyo accounts may share one
+  Razorpay account, and each must act on the same event.
+- `notifications.kind` gains `booking_refund_failed`.
 
 ## 14. API (milestone 2)
 
 | Route | Access | Body / answer |
 |---|---|---|
-| `GET /api/booking-payments` | bookings:read | `{ connected, provider, keyId (masked), mode, status, lastError, webhookUrl }` |
-| `PUT /api/booking-payments` | bookings:setup | `{ keyId, keySecret, webhookSecret }` → checked with Razorpay; `422 live_keys` / `422 keys_rejected` |
-| `DELETE /api/booking-payments` | bookings:setup | disconnects (services with an advance stop taking chat bookings) |
-| services, settings | as §7 | gain `advance` and `refundDeadlineMinutes` |
-| `POST /api/bots/:botId/bookings/:id/refund` | bookings:setup | refunds what is left of its advance |
-| `POST /webhooks/razorpay/bookings/:publicId` | Razorpay | raw body, signature checked |
+| `GET /api/booking-payments` | bookings:read | `{ connected, provider, keyId (masked), mode, status, lastError, webhookUrl, connectedAt }` |
+| `PUT /api/booking-payments` | bookings:setup | `{ keyId, keySecret, webhookSecret }` → checked with Razorpay; `422 live_keys` / `422 keys_rejected`, `400 invalid_input`, `502 razorpay_unreachable` |
+| `DELETE /api/booking-payments` | bookings:setup | disconnects (services with an advance stop taking chat bookings); `409 payments_pending` while a link waits or a refund is on its way |
+| services, settings | as §7 | gain `advance` and `refundDeadlineMinutes` (optional in the PUT: left out, it stays); a service also answers `advancePaise` (read-only, from today's price) |
+| `POST /api/bots/:botId/bookings/:id/refund` | bookings:setup | `{}` → the booking; refunds what is left of its advance; `409 nothing_to_refund` |
+| `POST .../bookings/:id/approve` | as §7 | with an advance not yet paid → `pending_payment` and the link to the customer; `409 payments_unavailable`, `502 razorpay_failed` |
+| `POST /webhooks/razorpay/bookings/:publicId` | Razorpay | raw body, signature checked with that account's webhook secret (`401` for a bad signature or an unknown address, alike); `x-razorpay-event-id` required |
 
-`Booking` gains `advancePaise`, `paymentStatus`, `paidAt`. The fake Razorpay (apps/mock-channels)
-gains payment links (create, fetch, cancel; a hosted page with "Pay with test card"), refunds,
-and webhook delivery to an address set through its control API.
+`Booking` gains `advancePaise`, `paymentStatus`, `paidAt`. Audit: `booking_payments.connected` and
+`.disconnected` (the masked key id only), `booking.refunded`. The fake Razorpay
+(apps/mock-channels) gains businesses' own accounts (a new test key opens one on first use; then
+only its own secret works), payment links (create, fetch, find by reference, cancel, expiry; a
+hosted page with "Pay with test card"), refunds (with the idempotency key), and webhook delivery
+to an address set per account through its control API, which also pays late or twice, expires a
+link, and makes refunds fail.
 
 # Milestone 3 — reminders and reports
 
