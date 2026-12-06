@@ -206,3 +206,114 @@ pranks (per-chat limit, holds, approval) · booking for someone else · someone 
 Hindi and Hinglish · a service that isn't offered · owner cancels or blocks over bookings · hours
 changed or a resource removed with bookings ahead · no-shows · approvals not handled in time ·
 the AI inventing a slot or a price · "delete my data".
+
+---
+
+# Milestone 2 — an advance payment, the owner's choice
+
+## 11. What the owner chooses
+
+- **Per service**, `advance`: `{ kind: 'none' | 'full' | 'fixed' | 'percent', value }` (`fixed`
+  in paise, at least ₹1 and at most the price; `percent` 1–100). Default `none`. The advance is
+  worked out when the slot is held and kept on the booking (`advancePaise`), like the price.
+- **Per bot**, `refundDeadlineMinutes` (0–10,080, default 1,440): a customer who cancels at least
+  this long before the start gets the whole advance back; later, the advance is kept, and the
+  bot says so *before* they confirm the cancellation. The team cancelling or declining, a block
+  cancelling a booking, and a payment that arrived for a slot already gone are always refunded
+  in full. A no-show keeps the advance.
+- **Per account**, the business's own Razorpay (the money goes to them, never to Replyo):
+  key id, key secret and webhook secret, typed by an owner or admin into password fields, sealed
+  with the keyring (like an order connector's secret, `skills/orders/connector.ts`), never shown
+  again. Test mode only: a `rzp_live_` key is refused (D-111). The keys are checked with one
+  harmless call before they are saved. The dashboard shows the webhook address to paste into
+  Razorpay.
+- A service that needs an advance can't be booked in the chat while no payment account is
+  connected (the tool says so and gives the business's contact); the dashboard warns on the
+  service and the Bookings tab.
+
+## 12. The flow
+
+```
+held ──YES──▶ pending_payment ──paid──▶ confirmed          (advance > 0)
+held ──YES──▶ pending_approval ──approve──▶ pending_payment ──paid──▶ confirmed   (approval on)
+pending_payment ──link expires unpaid──▶ expired           (slot free again)
+```
+
+- On YES (`confirm_booking`) for a service with an advance, Replyo creates a Razorpay **payment
+  link** for `advancePaise` (`reference_id` = the booking reference; notes carry the booking and
+  account IDs; no SMS or email from Razorpay: the link goes in the chat), sets the booking to
+  `pending_payment` (busy: added to the overlap rule's statuses), and extends the hold to the
+  link's expiry. Razorpay wants a link to live a minimum time (check its documentation and make
+  the fake enforce the same); the payment hold is the longer of that and `holdMinutes`.
+- With approval on, the link is sent when the team approves, and lives until the start minus
+  `minNoticeMinutes` (at most 24 hours).
+- **How Replyo learns of a payment, twice over:** a webhook (`payment_link.paid`) at
+  `POST /webhooks/razorpay/bookings/:publicId` (`publicId` names the payment account, not the
+  tenant), its `x-razorpay-signature` checked with that account's webhook secret, repeated
+  events ignored; and the worker checks every waiting link every minute. Either way the link is
+  **fetched from Razorpay** before anything is believed (webhook-then-fetch, as billing does).
+  Locally the minute check is enough: no public address is needed.
+- **When a payment is believed:**
+  - booking still `pending_payment` → `confirmed`, and the customer is told in the chat
+    ("Paid ₹500. Booked! …");
+  - booking expired or cancelled meanwhile, slot still free → booked again as `confirmed`;
+  - slot taken meanwhile → refunded in full automatically, customer told with other times;
+  - a second payment for a booking already paid → refunded in full.
+- **Refunds** go through Razorpay (`POST /v1/payments/:id/refund`); each is recorded. One that
+  fails is retried by the worker and, if it keeps failing, the owners get an email and the
+  dashboard shows "refund failed".
+- Bookings made by the team need no advance (the team takes money its own way).
+
+## 13. Data (migration 0030)
+
+- `booking_payment_accounts` (one per account): provider `razorpay`, `public_id`, key id,
+  sealed key secret, sealed webhook secret, mode `test`, status (`ok` | `failing`), last error,
+  who connected it and when.
+- `booking_services`: `advance_kind`, `advance_value`. `booking_settings`:
+  `refund_deadline_minutes`.
+- `bookings`: status `pending_payment` (in the overlap rule), `advance_paise`, `payment_status`
+  (`none` | `awaiting` | `paid` | `refund_pending` | `refunded` | `refund_failed` | `kept`),
+  `payment_link_id`, `paid_at`.
+- `booking_payments`: one row per payment Replyo believed: provider payment id (unique), link
+  id, amount, refund id, refunded amount, status, times.
+- Seen webhook event ids, for ignoring repeats.
+
+## 14. API (milestone 2)
+
+| Route | Access | Body / answer |
+|---|---|---|
+| `GET /api/booking-payments` | bookings:read | `{ connected, provider, keyId (masked), mode, status, lastError, webhookUrl }` |
+| `PUT /api/booking-payments` | bookings:setup | `{ keyId, keySecret, webhookSecret }` → checked with Razorpay; `422 live_keys` / `422 keys_rejected` |
+| `DELETE /api/booking-payments` | bookings:setup | disconnects (services with an advance stop taking chat bookings) |
+| services, settings | as §7 | gain `advance` and `refundDeadlineMinutes` |
+| `POST /api/bots/:botId/bookings/:id/refund` | bookings:setup | refunds what is left of its advance |
+| `POST /webhooks/razorpay/bookings/:publicId` | Razorpay | raw body, signature checked |
+
+`Booking` gains `advancePaise`, `paymentStatus`, `paidAt`. The fake Razorpay (apps/mock-channels)
+gains payment links (create, fetch, cancel; a hosted page with "Pay with test card"), refunds,
+and webhook delivery to an address set through its control API.
+
+# Milestone 3 — reminders and reports
+
+## 15. Reminders
+
+- Per bot: `remindDayBefore` (default on) and `remindHoursBefore` (default 2; 0 = off).
+- The worker, every five minutes, finds confirmed bookings entering each window and sends one
+  reminder each in the customer's chat: "Reminder: 5-a-side match tomorrow, Mon 30 Nov, 6–7 pm ·
+  Turf A (BK-UCAZ). To cancel or move it, reply here." Sent once (a timestamp per reminder on the
+  booking), never for a booking made less than an hour before the window, never after the start.
+- **Channels:** Telegram any time. Web chat: the reminder is saved in the chat and seen when they
+  open it (no push; a known limit). WhatsApp: a normal message inside the 24-hour window;
+  outside it, a **template message** (`booking_reminder`), the only kind WhatsApp allows. The
+  WhatsApp adapter gains template sending; the fake accepts it. Template names and language are
+  set per account (they need Meta's approval in real life). With no template set, the reminder is
+  skipped and the dashboard shows "not reminded".
+- The same template path (`booking_update`) lets the team's approve / decline / cancel reach a
+  WhatsApp customer outside the 24-hour window, instead of "customer not told — call them".
+- An owner email when a request has waited 30 minutes for approval (once).
+
+## 16. Reports
+
+Insights gains a Bookings section, per bot and period like the rest: bookings made (chat and
+team), cancellations by who cancelled, no-shows, completed, how full each resource was (busy
+minutes over open minutes), the busiest hours, and advance collected and refunded. CSV download.
