@@ -1,31 +1,39 @@
 import { schema, type TenantTx } from '@replyo/db';
 import { eq } from 'drizzle-orm';
 import { replyRule } from '../inbox/inbox.js';
-import { queueReply } from '../outbound/queue.js';
+import { queueReply, type MessageTemplate } from '../outbound/queue.js';
 import { formatRupees } from '../skills/csv-table.js';
 import { getSkillSettings } from '../skills/settings.js';
 import type { BookingNotice } from '../skills/tool.js';
 import * as texts from '../texts.js';
 import { bookingRules } from './setup.js';
+import {
+  templateFor,
+  templateMessage,
+  type TemplatePurpose,
+  type TemplateSetting,
+} from './templates.js';
 import { momentText, whenText } from './time.js';
 import type { Booking } from './views.js';
 
 const { bookingResources, bookings, bots, channels, contacts, conversations, tenants } = schema;
 
 /**
- * What a customer reads about their booking (docs/BOOKINGS.md §6, §8, §12): code's fixed texts
- * (texts.ts), filled from the booking itself — its service, its time on the business's clock, its
- * price, its advance and payment link — never from anything the AI wrote.
+ * What a customer reads about their booking (docs/BOOKINGS.md §6, §8, §12, §15): code's fixed
+ * texts (texts.ts), filled from the booking itself — its service, its time on the business's
+ * clock, its price, its advance and payment link — never from anything the AI wrote.
  *
  * - In the chat's own reply: the summary to say yes to, the confirmation, "waiting for approval",
  *   the payment link, what a cancellation does to the advance (bookingTexts, from the turn's
  *   effects).
  * - When the team approves, declines or cancels (or nobody approved in time): a message in the
  *   customer's chat, if the app allows one now — WhatsApp only within 24 hours of their last
- *   message (replyRule, as the inbox follows). Otherwise the booking says "customer not told"
- *   (customer_notified false), and the dashboard asks the team to call them.
- * - When their advance arrives, runs out, or comes back (milestone 2): the same, without the
- *   "customer not told" mark — that is about the team's own actions.
+ *   message (replyRule, as the inbox follows), or after that the account's `booking_update`
+ *   template (§15). Otherwise the booking says "customer not told" (customer_notified false),
+ *   and the dashboard asks the team to call them.
+ * - When their advance arrives, runs out, or comes back (milestone 2): the same, the template
+ *   included, without the "customer not told" mark — that is about the team's own actions.
+ * - Reminders before a booking (§15, reminders.ts) reach the chat the same way (reachOf).
  */
 
 export type CustomerNotice =
@@ -160,7 +168,7 @@ export async function bookingTexts(
 }
 
 /** The chat a booking was made in, and whether a message may go to it now. */
-async function chatOf(tx: TenantTx, conversationId: string) {
+async function chatOf(tx: TenantTx, conversationId: string): Promise<BookingChat | undefined> {
   const [row] = await tx
     .select({
       conversationId: conversations.id,
@@ -181,77 +189,187 @@ async function chatOf(tx: TenantTx, conversationId: string) {
   return row;
 }
 
+interface BookingChat {
+  conversationId: string;
+  channelId: string;
+  lastInboundAt: Date | null;
+  channelType: string;
+  channelStatus: string;
+  blockedAt: Date | null;
+  optedOutAt: Date | null;
+  languageCode: string | null;
+  account: { status: string; closesAt: Date | null };
+}
+
 /**
- * A message in the booking's own chat, if the app allows one now and they haven't turned
- * automated messages off. Whether it could go, and the queued message, which the caller hands to
- * the send queue once the transaction commits.
+ * How a message about a booking can reach its customer now (§8, §15):
+ *
+ * - text: their chat takes a normal message (on WhatsApp, within 24 hours of their last one).
+ *   On WhatsApp the account's template for this comes along, in case those 24 hours have run
+ *   out by the time it goes (the send queue decides).
+ * - template: WhatsApp, after the 24 hours, and the account set a template for this.
+ * - no_template: the same, without one (or with nothing to fill one with): WhatsApp takes nothing
+ *   else.
+ * - not_allowed: they blocked the bot or turned automated messages off (/stop), the channel is
+ *   off, or the account is paused: no message at all.
+ * - no_chat: the booking has no chat (taken by phone, or the chat was deleted).
+ *
+ * `purpose` null: the message has no template to fall back on.
  */
-async function messageChat(
+export type Reach =
+  | { status: 'text'; chat: BookingChat; template?: TemplateSetting }
+  | { status: 'template'; chat: BookingChat; template: TemplateSetting }
+  | { status: 'no_template' | 'not_allowed' | 'no_chat' };
+
+export async function reachOf(
+  tx: TenantTx,
+  booking: Pick<Booking, 'conversationId'>,
+  purpose: TemplatePurpose | null,
+  now: Date = new Date(),
+): Promise<Reach> {
+  const chat = booking.conversationId ? await chatOf(tx, booking.conversationId) : undefined;
+  if (!chat) return { status: 'no_chat' };
+  if (chat.optedOutAt !== null) return { status: 'not_allowed' };
+  const rule = replyRule({
+    channelType: chat.channelType,
+    channelStatus: chat.channelStatus,
+    blockedAt: chat.blockedAt,
+    lastInboundAt: chat.lastInboundAt,
+    account: chat.account,
+    now,
+  });
+  const template =
+    chat.channelType === 'whatsapp' && purpose ? await templateFor(tx, purpose) : undefined;
+  if (rule.allowed) return { status: 'text', chat, ...(template ? { template } : {}) };
+  // The window is the last thing replyRule checks: everything else allows a message.
+  if (rule.code !== 'window_closed') return { status: 'not_allowed' };
+  return template ? { status: 'template', chat, template } : { status: 'no_template' };
+}
+
+/** The template filled in for this booking, in the language it was approved in. */
+export async function filledTemplate(
   tx: TenantTx,
   booking: Booking,
-  textOf: (
+  setting: TemplateSetting,
+  fill: (
     lang: texts.Lang,
     facts: texts.BookingFacts,
-    timezone: string,
-  ) => string | Promise<string>,
-): Promise<{ allowed: boolean; messageId?: string }> {
-  const chat = booking.conversationId ? await chatOf(tx, booking.conversationId) : undefined;
-  const allowed =
-    chat !== undefined &&
-    chat.optedOutAt === null &&
-    replyRule({
-      channelType: chat.channelType,
-      channelStatus: chat.channelStatus,
-      blockedAt: chat.blockedAt,
-      lastInboundAt: chat.lastInboundAt,
-      account: chat.account,
-    }).allowed;
-  if (!chat || !allowed) return { allowed };
-  const lang = texts.languageOf(chat.languageCode);
-  const facts = await bookingFacts(tx, booking, lang);
-  const { timezone } = await getSkillSettings(tx, booking.botId);
+  ) => { parameters: string[]; text: string } | Promise<{ parameters: string[]; text: string }>,
+): Promise<MessageTemplate> {
+  const lang = texts.languageOf(setting.language);
+  const { parameters, text } = await fill(lang, await bookingFacts(tx, booking, lang));
+  return templateMessage(setting, parameters, text);
+}
+
+/** Queues a message about a booking in its chat, as the business; the chat moves up the list. */
+export async function queueBookingMessage(
+  tx: TenantTx,
+  booking: Booking,
+  chat: BookingChat,
+  message: { text: string; template?: MessageTemplate },
+): Promise<string> {
   // In the conversation, as the business: the AI reads it as part of the chat later.
   const messageId = await queueReply(tx, {
     tenantId: booking.tenantId,
     conversationId: chat.conversationId,
     channelId: chat.channelId,
-    text: await textOf(lang, facts, timezone),
+    text: message.text,
     purpose: 'conversation',
     author: 'system',
+    ...(message.template ? { template: message.template } : {}),
   });
   await tx
     .update(conversations)
     .set({ lastMessageAt: new Date() })
     .where(eq(conversations.id, chat.conversationId));
-  return { allowed, messageId };
+  return messageId;
+}
+
+type TextOf = (
+  lang: texts.Lang,
+  facts: texts.BookingFacts,
+  timezone: string,
+) => string | Promise<string>;
+type UpdateOf = (lang: texts.Lang, timezone: string) => texts.BookingUpdate;
+
+/**
+ * A message in the booking's own chat, if the app allows one now and they haven't turned
+ * automated messages off: `textOf`'s words; on WhatsApp after the 24 hours, the account's
+ * booking_update template saying `updateOf` (and the same template comes along with a normal
+ * message, for the send queue, in case those hours run out before it goes). Whether it could go,
+ * and the queued message, which the caller hands to the send queue once the transaction commits.
+ */
+async function messageChat(
+  tx: TenantTx,
+  booking: Booking,
+  textOf: TextOf,
+  updateOf: UpdateOf,
+): Promise<{ allowed: boolean; messageId?: string }> {
+  const reach = await reachOf(tx, booking, 'booking_update');
+  if (reach.status !== 'text' && reach.status !== 'template') return { allowed: false };
+  const { timezone } = await getSkillSettings(tx, booking.botId);
+  const template = reach.template
+    ? await filledTemplate(tx, booking, reach.template, (lang, facts) => {
+        const update = updateOf(lang, timezone);
+        return {
+          parameters: texts.bookingUpdateParameters(lang, facts, update),
+          text: texts.bookingUpdate(lang, facts, update),
+        };
+      })
+    : undefined;
+  let text = template?.text ?? '';
+  if (reach.status === 'text') {
+    const lang = texts.languageOf(reach.chat.languageCode);
+    text = await textOf(lang, await bookingFacts(tx, booking, lang), timezone);
+  }
+  const messageId = await queueBookingMessage(tx, booking, reach.chat, {
+    text,
+    ...(template ? { template } : {}),
+  });
+  return { allowed: true, messageId };
 }
 
 /**
  * Tells the customer, in their own chat, what the team (or the clock) did to their booking — if
- * the app allows a message now, and they haven't turned automated messages off. Records whether
- * they were told; returns the queued message, which the caller hands to the send queue once the
- * transaction commits.
+ * the app allows a message now (on WhatsApp after 24 hours, through the account's booking_update
+ * template), and they haven't turned automated messages off. Records whether they were told;
+ * returns the queued message, which the caller hands to the send queue once the transaction
+ * commits.
  */
 export async function tellCustomer(
   tx: TenantTx,
   booking: Booking,
   notice: CustomerNotice,
 ): Promise<{ booking: Booking; messageId?: string }> {
-  const told = await messageChat(tx, booking, (lang, facts, timezone) => {
-    const refund =
-      notice.kind !== 'approved' && notice.refundPaise
-        ? { refund: formatRupees(notice.refundPaise) }
-        : {};
-    if (notice.kind === 'approved') {
-      // With an advance, approving sends the payment link (§12).
-      return booking.status === 'pending_payment'
-        ? texts.bookingApprovedPay(lang, facts, paymentAsk(lang, booking, timezone))
-        : texts.bookingApproved(lang, facts);
-    }
-    return notice.kind === 'declined'
-      ? texts.bookingDeclined(lang, facts, refund)
-      : texts.bookingCancelledByBusiness(lang, facts, notice.reason, refund);
-  });
+  const refundOf = () =>
+    notice.kind !== 'approved' && notice.refundPaise
+      ? { refund: formatRupees(notice.refundPaise) }
+      : {};
+  const told = await messageChat(
+    tx,
+    booking,
+    (lang, facts, timezone) => {
+      if (notice.kind === 'approved') {
+        // With an advance, approving sends the payment link (§12).
+        return booking.status === 'pending_payment'
+          ? texts.bookingApprovedPay(lang, facts, paymentAsk(lang, booking, timezone))
+          : texts.bookingApproved(lang, facts);
+      }
+      return notice.kind === 'declined'
+        ? texts.bookingDeclined(lang, facts, refundOf())
+        : texts.bookingCancelledByBusiness(lang, facts, notice.reason, refundOf());
+    },
+    (lang, timezone): texts.BookingUpdate => {
+      if (notice.kind === 'approved') {
+        return booking.status === 'pending_payment'
+          ? { kind: 'approved_pay', ...paymentAsk(lang, booking, timezone) }
+          : { kind: 'approved' };
+      }
+      return notice.kind === 'declined'
+        ? { kind: 'declined', ...refundOf() }
+        : { kind: 'cancelled', ...(notice.reason ? { reason: notice.reason } : {}), ...refundOf() };
+    },
+  );
   const [updated] = await tx
     .update(bookings)
     .set({ customerNotified: told.allowed })
@@ -262,7 +380,9 @@ export async function tellCustomer(
 
 /**
  * Tells the customer what happened to their advance (§12): paid and booked, ran out, or coming
- * back. Returns the queued message, if one could go.
+ * back — on WhatsApp after 24 hours through the booking_update template, like the team's notices
+ * (a customer approved a day later pays without writing in the chat). Returns the queued message,
+ * if one could go.
  */
 export async function tellAboutPayment(
   tx: TenantTx,
@@ -270,36 +390,54 @@ export async function tellAboutPayment(
   notice: PaymentNotice,
   now: Date = new Date(),
 ): Promise<string | undefined> {
-  const told = await messageChat(tx, booking, async (lang, facts, timezone) => {
-    switch (notice.kind) {
-      case 'paid': {
-        const rules = await bookingRules(tx, booking.botId);
-        const deadline = new Date(
-          booking.startsAt.getTime() - rules.cancelDeadlineMinutes * 60_000,
-        );
-        const refundBy = refundUntil(lang, booking, rules.refundDeadlineMinutes, timezone, now);
-        return texts.bookingPaid(lang, facts, {
-          amount: formatRupees(notice.amountPaise),
-          ...(deadline > now ? { changeUntil: momentText(lang, deadline, timezone) } : {}),
-          ...(refundBy ? { refundUntil: refundBy } : {}),
-        });
+  const told = await messageChat(
+    tx,
+    booking,
+    async (lang, facts, timezone) => {
+      switch (notice.kind) {
+        case 'paid': {
+          const rules = await bookingRules(tx, booking.botId);
+          const deadline = new Date(
+            booking.startsAt.getTime() - rules.cancelDeadlineMinutes * 60_000,
+          );
+          const refundBy = refundUntil(lang, booking, rules.refundDeadlineMinutes, timezone, now);
+          return texts.bookingPaid(lang, facts, {
+            amount: formatRupees(notice.amountPaise),
+            ...(deadline > now ? { changeUntil: momentText(lang, deadline, timezone) } : {}),
+            ...(refundBy ? { refundUntil: refundBy } : {}),
+          });
+        }
+        case 'payment_expired':
+          return texts.bookingPaymentExpired(lang, facts);
+        case 'refunded_slot_taken': {
+          const freeTimes = notice.freeSlots
+            .map((slot) => whenText(lang, slot.startsAt, slot.endsAt, timezone))
+            .join(' · ');
+          return texts.bookingRefundedSlotTaken(lang, facts, {
+            amount: formatRupees(notice.amountPaise),
+            ...(freeTimes ? { freeTimes } : {}),
+          });
+        }
+        case 'refunded_double':
+          return texts.bookingRefundedDouble(lang, facts, formatRupees(notice.amountPaise));
+        case 'refunded_cancelled':
+          return texts.bookingRefundedCancelled(lang, facts, formatRupees(notice.amountPaise));
       }
-      case 'payment_expired':
-        return texts.bookingPaymentExpired(lang, facts);
-      case 'refunded_slot_taken': {
-        const freeTimes = notice.freeSlots
-          .map((slot) => whenText(lang, slot.startsAt, slot.endsAt, timezone))
-          .join(' · ');
-        return texts.bookingRefundedSlotTaken(lang, facts, {
-          amount: formatRupees(notice.amountPaise),
-          ...(freeTimes ? { freeTimes } : {}),
-        });
+    },
+    (): texts.BookingUpdate => {
+      switch (notice.kind) {
+        case 'paid':
+          return { kind: 'paid', amount: formatRupees(notice.amountPaise) };
+        case 'payment_expired':
+          return { kind: 'payment_expired' };
+        case 'refunded_slot_taken':
+          return { kind: 'refunded', why: 'slot_taken', amount: formatRupees(notice.amountPaise) };
+        case 'refunded_double':
+          return { kind: 'refunded', why: 'double', amount: formatRupees(notice.amountPaise) };
+        case 'refunded_cancelled':
+          return { kind: 'refunded', why: 'cancelled', amount: formatRupees(notice.amountPaise) };
       }
-      case 'refunded_double':
-        return texts.bookingRefundedDouble(lang, facts, formatRupees(notice.amountPaise));
-      case 'refunded_cancelled':
-        return texts.bookingRefundedCancelled(lang, facts, formatRupees(notice.amountPaise));
-    }
-  });
+    },
+  );
   return told.messageId;
 }

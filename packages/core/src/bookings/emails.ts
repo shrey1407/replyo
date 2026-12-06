@@ -3,7 +3,8 @@ import { and, eq } from 'drizzle-orm';
 import type { BookingEmailFacts } from '../mail.js';
 import { formatRupees } from '../skills/csv-table.js';
 import { getSkillSettings } from '../skills/settings.js';
-import { whenText } from './time.js';
+import { bookingRules } from './setup.js';
+import { momentText, whenText } from './time.js';
 
 const { bookingPayments, bookingResources, bookings, bots } = schema;
 
@@ -40,6 +41,10 @@ export async function bookingEmailFacts(
     .where(
       and(eq(bookingPayments.bookingId, booking.id), eq(bookingPayments.status, 'refund_failed')),
     );
+  // Waiting for approval: declined by itself at its start minus the minimum notice (§3).
+  const waiting = booking.status === 'pending_approval';
+  const notice = waiting ? (await bookingRules(tx, booking.botId)).minNoticeMinutes : 0;
+  const decideBy = new Date(booking.startsAt.getTime() - notice * 60_000);
   return {
     botName: row.bot.name,
     customer: booking.customerName,
@@ -50,7 +55,8 @@ export async function bookingEmailFacts(
     resource: row.resource,
     reference: booking.reference ?? '',
     ...(booking.pricePaise ? { price: formatRupees(booking.pricePaise) } : {}),
-    waiting: booking.status === 'pending_approval',
+    waiting,
+    ...(waiting ? { decideBy: `${momentText('en', decideBy, timezone)} (${timezone})` } : {}),
     ...(previous ? { movedFrom: when(previous) } : {}),
     ...(booking.advancePaise > 0 ? { advance: formatRupees(booking.advancePaise) } : {}),
     ...(failed.length > 0

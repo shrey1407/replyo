@@ -49,6 +49,8 @@ const SETTINGS = {
   maxActivePerCustomer: 2,
   approvalRequired: false,
 };
+/** Milestone 3's reminders (§15), as a bot that never set them has them. */
+const REMINDERS = { remindDayBefore: true, remindHoursBefore: 2 };
 
 interface Setup {
   settings: Record<string, unknown>;
@@ -186,8 +188,15 @@ describe('the booking setup', () => {
     const setup = await owner.client.get<Setup>(`${base()}/booking-setup`);
     expect(setup.status).toBe(200);
     expect(setup.body).toEqual({
-      // Milestone 2: a cancellation a day ahead gets the advance back, by default.
-      settings: { ...SETTINGS, enabled: false, timezone: TZ, refundDeadlineMinutes: 1_440 },
+      // Milestone 2: a cancellation a day ahead gets the advance back, by default; milestone 3:
+      // reminders a day and 2 hours before.
+      settings: {
+        ...SETTINGS,
+        ...REMINDERS,
+        enabled: false,
+        timezone: TZ,
+        refundDeadlineMinutes: 1_440,
+      },
       // The bot's own hours: a resource without its own uses them.
       botHours: { ...hours('06:00', '22:00'), holidays: [], special: [] },
       resources: [],
@@ -200,6 +209,8 @@ describe('the booking setup', () => {
       { ...SETTINGS, minNoticeMinutes: -1 },
       { enabled: true },
       { ...SETTINGS, tenantId },
+      { ...SETTINGS, remindHoursBefore: 13 },
+      { ...SETTINGS, remindDayBefore: 'yes' },
     ]) {
       const reply = await owner.client.put(`${base()}/booking-setup/settings`, bad);
       expect(reply.status, JSON.stringify(bad)).toBe(400);
@@ -214,8 +225,24 @@ describe('the booking setup', () => {
       timezone: 'Europe/London',
     });
     expect(saved.status).toBe(200);
-    // A form from before milestone 2 leaves the refund deadline as it was.
-    expect(saved.body).toEqual({ ...SETTINGS, timezone: TZ, refundDeadlineMinutes: 1_440 });
+    // A form from before milestones 2 and 3 leaves the refund deadline and the reminders as they
+    // were.
+    expect(saved.body).toEqual({
+      ...SETTINGS,
+      ...REMINDERS,
+      timezone: TZ,
+      refundDeadlineMinutes: 1_440,
+    });
+    // Reminders set; a form that leaves them out (milestone 1's) keeps them as they are.
+    const reminders = await owner.client.put(`${base()}/booking-setup/settings`, {
+      ...SETTINGS,
+      remindDayBefore: false,
+      remindHoursBefore: 4,
+    });
+    expect(reminders.body).toMatchObject({ remindDayBefore: false, remindHoursBefore: 4 });
+    const kept = await owner.client.put(`${base()}/booking-setup/settings`, SETTINGS);
+    expect(kept.body).toMatchObject({ remindDayBefore: false, remindHoursBefore: 4 });
+    await owner.client.put(`${base()}/booking-setup/settings`, { ...SETTINGS, ...REMINDERS });
     const bot = await owner.client.get<{ skills: Record<string, boolean> }>(base());
     expect(bot.body.skills.bookings).toBe(true);
   });

@@ -118,7 +118,7 @@ export function replyRule(row: {
         allowed: false,
         code: 'window_closed',
         message:
-          "It's been over 24 hours since they last wrote. WhatsApp only allows approved templates now, which Replyo doesn't send yet.",
+          "It's been over 24 hours since they last wrote. WhatsApp only allows approved templates now, which the inbox can't send (only booking reminders and updates use them).",
       };
     }
   }

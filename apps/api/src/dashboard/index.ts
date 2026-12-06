@@ -54,6 +54,7 @@ import { inboxRoutes } from './routes/inbox.js';
 import { inboxHelperRoutes } from './routes/inbox-helpers.js';
 import { assistantRoutes } from './routes/assistant.js';
 import { bookingRoutes } from './routes/bookings.js';
+import { bookingTemplateRoutes } from './routes/booking-templates.js';
 import { webRoutes } from './routes/web.js';
 
 /**
@@ -350,6 +351,7 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
     ...inboxHelperRoutes(ctx),
     ...assistantRoutes(ctx),
     ...bookingRoutes(ctx),
+    ...bookingTemplateRoutes(ctx),
   ];
 
   const parsers: Record<NonNullable<RouteSpec['body']>, RequestHandler> = {

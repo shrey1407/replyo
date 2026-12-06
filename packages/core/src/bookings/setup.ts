@@ -45,6 +45,10 @@ export interface BookingRules {
    * whole advance back; later, it is kept.
    */
   refundDeadlineMinutes: number;
+  /** Milestone 3 (§15): a reminder 24 hours before. */
+  remindDayBefore: boolean;
+  /** Milestone 3 (§15): a reminder this many hours before (0–12; 0: none). */
+  remindHoursBefore: number;
 }
 
 export const DEFAULT_BOOKING_RULES: Readonly<BookingRules> = {
@@ -55,6 +59,8 @@ export const DEFAULT_BOOKING_RULES: Readonly<BookingRules> = {
   maxActivePerCustomer: 2,
   approvalRequired: false,
   refundDeadlineMinutes: 1_440,
+  remindDayBefore: true,
+  remindHoursBefore: 2,
 };
 
 /** Keeps a bot's setup a size its slots can be worked out from quickly. */
@@ -93,6 +99,8 @@ export async function bookingRules(tx: TenantTx, botId: string): Promise<Booking
     maxActivePerCustomer: row.maxActivePerCustomer,
     approvalRequired: row.approvalRequired,
     refundDeadlineMinutes: row.refundDeadlineMinutes,
+    remindDayBefore: row.remindDayBefore,
+    remindHoursBefore: row.remindHoursBefore,
   };
 }
 
@@ -189,6 +197,9 @@ export const BookingSettingsInput = z
     approvalRequired: z.boolean(),
     // Milestone 2 (§11). Optional, so a form from before it keeps the bot's value.
     refundDeadlineMinutes: minutes(0, 10_080).optional(),
+    // Milestone 3 (§15). Left out: as they were (on, 2 hours, for a bot that never set them).
+    remindDayBefore: z.boolean().optional(),
+    remindHoursBefore: minutes(0, 12).optional(),
     // Read-only (it comes from the bot's opening hours): a form may send back what it was given;
     // it is never saved from here.
     timezone: z.string().max(64).optional(),

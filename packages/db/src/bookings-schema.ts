@@ -41,6 +41,9 @@ export const bookingSettings = pgTable('booking_settings', {
   approvalRequired: boolean('approval_required').notNull().default(false),
   /** Milestone 2 (0030): a cancellation this long before the start gets the advance back. */
   refundDeadlineMinutes: integer('refund_deadline_minutes').notNull().default(1440),
+  // Milestone 3 (§15, migration 0031): a reminder 24 hours before, and one this many hours before.
+  remindDayBefore: boolean('remind_day_before').notNull().default(true),
+  remindHoursBefore: integer('remind_hours_before').notNull().default(2),
   ...timestamps,
 });
 
@@ -120,6 +123,12 @@ export const PAYMENT_STATUSES = [
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export const BOOKING_SOURCES = ['chat', 'dashboard'] as const;
 export const CANCELLED_BY = ['customer', 'team', 'system'] as const;
+/**
+ * How a reminder went (§15, migration 0031): a message in their chat, or why not — WhatsApp's 24
+ * hours had passed and no template is set, or their chat can't take one now.
+ */
+export const REMINDER_OUTCOMES = ['sent', 'no_template', 'not_allowed'] as const;
+export type ReminderOutcome = (typeof REMINDER_OUTCOMES)[number];
 
 /** A booking or a block (kind 'block': the owner closed the resource, no customer). */
 export const bookings = pgTable('bookings', {
@@ -162,6 +171,15 @@ export const bookings = pgTable('bookings', {
   paidAt: timestamp('paid_at', { withTimezone: true }),
   /** When the customer was told that cancelling now keeps the advance. */
   cancelWarnedAt: timestamp('cancel_warned_at', { withTimezone: true }),
+  // Milestone 3 (§15, migration 0031): each reminder dealt with once — when, how it went, and
+  // the message it became; and when the owners heard it has waited 30 minutes for approval.
+  dayReminderAt: timestamp('day_reminder_at', { withTimezone: true }),
+  dayReminder: text('day_reminder', { enum: REMINDER_OUTCOMES }),
+  dayReminderMessageId: uuid('day_reminder_message_id'),
+  hoursReminderAt: timestamp('hours_reminder_at', { withTimezone: true }),
+  hoursReminder: text('hours_reminder', { enum: REMINDER_OUTCOMES }),
+  hoursReminderMessageId: uuid('hours_reminder_message_id'),
+  approvalAlertedAt: timestamp('approval_alerted_at', { withTimezone: true }),
   ...timestamps,
 });
 
@@ -261,4 +279,23 @@ export const bookingPaymentEvents = pgTable('booking_payment_events', {
   eventId: text('event_id').notNull(),
   event: text('event').notNull(),
   receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---- Milestone 3 (§15, migration 0031) ----
+
+/** What an account sends WhatsApp templates for. */
+export const TEMPLATE_PURPOSES = ['booking_reminder', 'booking_update'] as const;
+export type TemplatePurpose = (typeof TEMPLATE_PURPOSES)[number];
+
+/**
+ * The WhatsApp templates an account set up (approved at Meta under a name and a language), per
+ * purpose: the reminder before a booking, and the team's approve / decline / cancel.
+ */
+export const whatsappTemplates = pgTable('whatsapp_templates', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  purpose: text('purpose', { enum: TEMPLATE_PURPOSES }).notNull(),
+  name: text('name').notNull(),
+  language: text('language').notNull(),
+  ...timestamps,
 });

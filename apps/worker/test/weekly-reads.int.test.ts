@@ -137,6 +137,7 @@ describe('the weekly re-read', () => {
       const all = await scheduled.maintenance.getJobSchedulers();
       expect(all.map((s) => s.key).sort()).toEqual([
         'booking-payments',
+        'booking-reminders',
         'bookings-sweep',
         'reconcile',
         'recrawl-sources',
@@ -144,6 +145,11 @@ describe('the weekly re-read', () => {
         'telegram-webhook-check',
         'usage-alerts',
       ]);
+      // Reminders before bookings go within five minutes of their time (docs/BOOKINGS.md §15).
+      expect(await scheduled.maintenance.getJobScheduler('booking-reminders')).toMatchObject({
+        name: 'booking-reminders',
+        every: 5 * 60_000,
+      });
     } finally {
       await scheduled.maintenance.obliterate({ force: true });
       await scheduled.close();

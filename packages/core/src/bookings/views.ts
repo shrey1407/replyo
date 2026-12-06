@@ -45,9 +45,50 @@ export interface BookingView {
   advancePaise: number;
   paymentStatus: Booking['paymentStatus'];
   paidAt: Date | null;
+  /** Milestone 3 (§15): the reminders before it dealt with so far, once there is one. */
+  reminders?: ReminderView[];
 }
 
-export function bookingView(row: Booking, resourceName: string): BookingView {
+/** A reminder before a booking, dealt with (sent, or why it couldn't be). */
+export interface ReminderView {
+  /** day: 24 hours before; hours: the bot's hours before. */
+  kind: 'day' | 'hours';
+  at: Date;
+  /** sent: a message in their chat; no_template, not_allowed: why there wasn't one. */
+  outcome: NonNullable<Booking['dayReminder']>;
+  /**
+   * A sent one's message as it is now (queued, sent, delivered, read; failed or cancelled with
+   * the send queue's reason), when it was looked up and still exists.
+   */
+  delivery?: { status: string; error: string | null; template: boolean };
+}
+
+type Deliveries = ReadonlyMap<string, NonNullable<ReminderView['delivery']>>;
+
+function remindersOf(row: Booking, deliveries?: Deliveries): ReminderView[] {
+  const out: ReminderView[] = [];
+  const add = (
+    kind: ReminderView['kind'],
+    at: Date | null,
+    outcome: Booking['dayReminder'],
+    id: string | null,
+  ) => {
+    if (!at || !outcome) return;
+    const delivery = id ? deliveries?.get(id) : undefined;
+    out.push({ kind, at, outcome, ...(delivery ? { delivery } : {}) });
+  };
+  add('day', row.dayReminderAt, row.dayReminder, row.dayReminderMessageId);
+  add('hours', row.hoursReminderAt, row.hoursReminder, row.hoursReminderMessageId);
+  return out;
+}
+
+export function bookingView(
+  row: Booking,
+  resourceName: string,
+  /** The reminders' messages (reminders.ts reminderDeliveries), when the caller looked them up. */
+  deliveries?: Deliveries,
+): BookingView {
+  const reminders = remindersOf(row, deliveries);
   return {
     id: row.id,
     reference: row.reference,
@@ -76,6 +117,7 @@ export function bookingView(row: Booking, resourceName: string): BookingView {
     advancePaise: row.advancePaise,
     paymentStatus: row.paymentStatus,
     paidAt: row.paidAt,
+    ...(reminders.length > 0 ? { reminders } : {}),
   };
 }
 

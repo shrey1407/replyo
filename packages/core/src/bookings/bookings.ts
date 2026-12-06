@@ -39,6 +39,7 @@ import {
 import { newReference, normalizeReference } from './references.js';
 import { bookingRules, type BookingRules } from './setup.js';
 import { tellCustomer, type CustomerNotice } from './notices.js';
+import { reminderDeliveries } from './reminders.js';
 import { instantOf, localTime } from './time.js';
 import { bookingView, resourceHours, type Booking, type BookingView } from './views.js';
 
@@ -1588,7 +1589,12 @@ export async function listBookings(
       )
       .orderBy(asc(bookings.startsAt), asc(bookingResources.name), asc(bookings.id))
       .limit(5_000);
-    return rows.map((r) => bookingView(r.booking, r.resourceName));
+    // How each reminder's message did (§15): a failed WhatsApp template shows as not delivered.
+    const deliveries = await reminderDeliveries(
+      tx,
+      rows.map((r) => r.booking),
+    );
+    return rows.map((r) => bookingView(r.booking, r.resourceName, deliveries));
   });
 }
 

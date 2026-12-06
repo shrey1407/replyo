@@ -96,7 +96,12 @@ export {
   type ProcessEventDependencies,
   type ProcessEventResult,
 } from './inbound/process-event.js';
-export { queueReply, type QueueReplyInput } from './outbound/queue.js';
+export {
+  queueReply,
+  templateOf,
+  type MessageTemplate,
+  type QueueReplyInput,
+} from './outbound/queue.js';
 export {
   RetryableSendError,
   sendOutboundMessage,
@@ -707,6 +712,37 @@ export {
 } from './bookings/payments.js';
 export { getBooking, refundBooking, refundDeadline, serviceAdvance } from './bookings/bookings.js';
 export { tellAboutPayment, type PaymentNotice } from './bookings/notices.js';
+
+// ---- Bookings, milestone 3: reminders, WhatsApp templates, reports (§15–§16) ----
+export {
+  alertWaitingApproval,
+  APPROVAL_WAIT_MINUTES,
+  dueReminder,
+  remindBooking,
+  reminderDeliveries,
+  reminderTime,
+  REMINDER_MIN_LEAD_MS,
+  runBookingReminders,
+  type BookingRemindersDependencies,
+  type BookingRemindersResult,
+  type ReminderKind,
+  type ReminderResult,
+  type ReminderRules,
+  type ReminderState,
+} from './bookings/reminders.js';
+export {
+  BookingTemplatesInput,
+  getBookingTemplates,
+  saveBookingTemplates,
+  templateFor,
+  templateMessage,
+  type BookingTemplatesView,
+  type TemplateGuide,
+  type TemplatePurpose,
+  type TemplateSetting,
+} from './bookings/templates.js';
+export { reachOf, type Reach } from './bookings/notices.js';
+export type { ReminderView } from './bookings/views.js';
 
 // ---- The team inbox (Phase 5's screens on Phase 4's dashboard) ----
 export {

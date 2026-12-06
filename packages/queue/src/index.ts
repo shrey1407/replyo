@@ -41,7 +41,9 @@ export type MaintenanceJobName =
   | 'bookings-sweep'
   // Every minute: advances' payment links asked about at Razorpay, refunds retried (bookings
   // milestone 2).
-  | 'booking-payments';
+  | 'booking-payments'
+  // Every five minutes: reminders before bookings, and requests left waiting for approval.
+  | 'booking-reminders';
 
 export interface SendMessageJob {
   tenantId: string;

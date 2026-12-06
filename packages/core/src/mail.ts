@@ -415,6 +415,8 @@ export interface BookingEmailFacts {
   price?: string;
   /** It waits for the owner's approval. */
   waiting: boolean;
+  /** Waiting: when it is declined by itself if nobody approves it ("Mon 30 Nov, 5 pm (…)"). */
+  decideBy?: string;
   /** It replaced a booking the customer moved: that one's time. */
   movedFrom?: string;
   /** Milestone 2: its advance ("₹500"), when it takes one. */
@@ -460,6 +462,35 @@ export function bookingNewMessage(
             'It waits for your approval: approve or decline it on the Bookings page. If nobody does before it is too close to the start, it is declined by itself and the customer is told.',
           ]
         : []),
+    ],
+    input.bookingsLink ? { label: 'Open bookings', url: input.bookingsLink } : undefined,
+  );
+}
+
+/**
+ * A request has waited 30 minutes for approval (docs/BOOKINGS.md §15): the owners hear, once —
+ * the customer is waiting for an answer, and the slot is held for them meanwhile.
+ */
+export function bookingWaitingMessage(
+  input: BookingEmailFacts & { to: string; name: string; bookingsLink?: string },
+): MailMessage {
+  const who = input.customer ?? 'A customer';
+  return notice(
+    input.to,
+    `${input.botName}: booking ${input.reference} is still waiting for your approval`,
+    [
+      `Hi ${input.name}, ${who} asked ${input.botName} for a booking in the chat half an hour ago, and it is still waiting for your approval.`,
+      `When: ${input.when}`,
+      `Service: ${input.service}`,
+      `Resource: ${input.resource}`,
+      ...(input.price ? [`Price: ${input.price}`] : []),
+      ...(input.phone
+        ? [
+            `Phone: ${input.phone}${input.phoneVerified ? '' : ' (typed in the chat, not verified)'}`,
+          ]
+        : []),
+      `Reference: ${input.reference}`,
+      `Approve or decline it on the Bookings page: the customer is told either way.${input.decideBy ? ` If nobody does by ${input.decideBy}, it is declined by itself.` : ''}`,
     ],
     input.bookingsLink ? { label: 'Open bookings', url: input.bookingsLink } : undefined,
   );

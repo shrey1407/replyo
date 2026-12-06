@@ -1,6 +1,6 @@
 import { telegram } from '@replyo/channels';
 
-const { html } = telegram;
+const { escapeHtml, html } = telegram;
 
 /**
  * Fixed customer-facing texts, in English and Hindi, as Telegram HTML. Every value we
@@ -646,3 +646,144 @@ export const bookingCancelKeepsAdvance = (
   lang === 'hi'
     ? html`अगर आप ${f.reference} (${f.service}, ${f.when}) अभी रद्द करते हैं, तो ${options.advance} अग्रिम वापस नहीं होगा: रिफ़ंड ${options.refundUntil} तक ही मिल सकता था। फिर भी रद्द करने के लिए YES लिखें।`
     : html`If you cancel ${f.reference} (${f.service}, ${f.when}) now, the advance of ${options.advance} is not refunded: refunds were possible until ${options.refundUntil}. Reply YES to cancel anyway.`;
+
+// ---- Reminders and WhatsApp templates (docs/BOOKINGS.md §15) ----
+
+/**
+ * The template bodies an account submits to WhatsApp Manager (category Utility) for its
+ * bookings, in each language Replyo writes. Positional parameters, filled in this order:
+ *
+ * - booking_reminder: {{1}} the service, {{2}} when ("tomorrow, Mon 30 Nov, 6–7 pm"),
+ *   {{3}} the resource, {{4}} the reference.
+ * - booking_update: {{1}} the reference, {{2}} the service, {{3}} when, {{4}} what happened
+ *   ("confirmed", "declined", "cancelled. Reason: …", the advance paid or coming back).
+ *
+ * A reminder sent as a normal message is the same words, so a chat reads the same however it
+ * went. Meta keeps the template's own text; the chat keeps Replyo's words, filled in.
+ */
+export const BOOKING_TEMPLATE_BODIES = {
+  booking_reminder: {
+    en: 'Reminder: {{1}} {{2}} · {{3}} ({{4}}). To cancel or move it, reply here.',
+    hi: 'रिमाइंडर: {{1}} {{2}} · {{3}} ({{4}})। रद्द करने या बदलने के लिए यहीं जवाब दें।',
+  },
+  booking_update: {
+    en: 'Your booking {{1}} ({{2}}, {{3}}) has been {{4}}. Reply here if you have any questions.',
+    hi: 'आपकी बुकिंग {{1}} ({{2}}, {{3}}) {{4}}। कोई सवाल हो तो यहीं जवाब दें।',
+  },
+} as const satisfies Record<string, Record<Lang, string>>;
+
+export type BookingTemplateName = keyof typeof BOOKING_TEMPLATE_BODIES;
+
+/** A body with its {{n}} filled in, as plain text. A parameter that isn't there stays as it was. */
+export const fillTemplate = (body: string, parameters: readonly string[]): string =>
+  body.replace(/\{\{(\d+)\}\}/g, (whole, n: string) => parameters[Number(n) - 1] ?? whole);
+
+/** The body filled in, as Telegram HTML: what the chat keeps, and the AI reads later. */
+const filledHtml = (body: string, parameters: readonly string[]) =>
+  fillTemplate(
+    escapeHtml(body),
+    parameters.map((p) => escapeHtml(p)),
+  );
+
+/** When a reminder's booking is, seen from the day the reminder goes. */
+export type ReminderDay = 'today' | 'tomorrow' | 'later';
+
+const DAY_WORDS: Record<Lang, Record<Exclude<ReminderDay, 'later'>, string>> = {
+  en: { today: 'today', tomorrow: 'tomorrow' },
+  hi: { today: 'आज', tomorrow: 'कल' },
+};
+
+/** booking_reminder's parameters, plain text: the service, when, the resource, the reference. */
+export function bookingReminderParameters(lang: Lang, f: BookingFacts, day: ReminderDay): string[] {
+  const when = day === 'later' ? f.when : `${DAY_WORDS[lang][day]}, ${f.when}`;
+  return [f.service, when, f.resource, f.reference];
+}
+
+/** The reminder before a booking (§15): "Reminder: 5-a-side match tomorrow, Mon 30 Nov, …". */
+export const bookingReminder = (lang: Lang, f: BookingFacts, day: ReminderDay): string =>
+  filledHtml(
+    BOOKING_TEMPLATE_BODIES.booking_reminder[lang],
+    bookingReminderParameters(lang, f, day),
+  );
+
+/**
+ * What happened to a booking, as booking_update tells it: the team (or the clock) approved,
+ * declined or cancelled it (§8), or its advance arrived, ran out or is coming back (§12). Amounts
+ * and times as the chat's own texts write them ("₹500", "Sat 30 Nov, 5:26 pm").
+ */
+export type BookingUpdate =
+  | { kind: 'approved' }
+  /** Approved, and its advance is due now (§12): how much, by when, and where to pay. */
+  | { kind: 'approved_pay'; advance: string; until: string; link: string }
+  | { kind: 'declined'; refund?: string }
+  | { kind: 'cancelled'; reason?: string; refund?: string }
+  | { kind: 'paid'; amount: string }
+  | { kind: 'payment_expired' }
+  | { kind: 'refunded'; amount: string; why: 'slot_taken' | 'double' | 'cancelled' };
+
+/** {{4}}: what happened, in one line — after "has been" (en), as the sentence's end (hi). */
+function happened(lang: Lang, update: BookingUpdate): string {
+  const hi = lang === 'hi';
+  const refund = (amount?: string) =>
+    !amount
+      ? ''
+      : hi
+        ? `। ${amount} का अग्रिम पूरा वापस किया जा रहा है`
+        : `. The advance of ${amount} is being refunded in full`;
+  switch (update.kind) {
+    case 'approved':
+      return hi ? 'पक्की हो गई है' : 'confirmed';
+    case 'approved_pay':
+      return hi
+        ? `स्वीकार हो गई है। पक्का करने के लिए ${update.advance} अग्रिम ${update.until} तक यहाँ चुकाएँ: ${update.link}`
+        : `accepted. Pay the advance of ${update.advance} by ${update.until} to confirm it: ${update.link}`;
+    case 'declined':
+      return (hi ? 'स्वीकार नहीं की जा सकी' : 'declined') + refund(update.refund);
+    case 'cancelled': {
+      const why = update.reason
+        ?.replace(/\s+/g, ' ')
+        .replace(/[\s.!?।]+$/u, '')
+        .trim();
+      const reason = why ? (hi ? `। कारण: ${why}` : `. Reason: ${why}`) : '';
+      return (hi ? 'रद्द कर दी गई है' : 'cancelled') + reason + refund(update.refund);
+    }
+    case 'paid':
+      return hi
+        ? `पक्की हो गई है: ${update.amount} का अग्रिम मिल गया`
+        : `confirmed: we received the advance of ${update.amount}`;
+    case 'payment_expired':
+      return hi
+        ? 'छोड़ दी गई है: अग्रिम समय पर नहीं चुकाया गया'
+        : "released: the advance wasn't paid in time";
+    case 'refunded':
+      if (update.why === 'double') {
+        return hi
+          ? `पहले ही चुकाई जा चुकी थी: आपका दूसरा ${update.amount} का पेमेंट पूरा वापस किया जा रहा है`
+          : `paid already: your second payment of ${update.amount} is being refunded in full`;
+      }
+      if (update.why === 'slot_taken') {
+        return hi
+          ? `रद्द हो गई है: आपका पेमेंट आने से पहले स्लॉट किसी और को मिल गया। ${update.amount} पूरे वापस किए जा रहे हैं`
+          : `cancelled: the slot went to someone else before your payment came. The ${update.amount} is being refunded in full`;
+      }
+      return hi
+        ? `रद्द हो चुकी थी: आपका ${update.amount} का पेमेंट पूरा वापस किया जा रहा है`
+        : `cancelled already: your payment of ${update.amount} is being refunded in full`;
+  }
+}
+
+/** booking_update's parameters, plain text: the reference, the service, when, what happened. */
+export function bookingUpdateParameters(
+  lang: Lang,
+  f: BookingFacts,
+  update: BookingUpdate,
+): string[] {
+  return [f.reference, f.service, f.when, happened(lang, update)];
+}
+
+/** What happened to a booking as booking_update says it, filled in. */
+export const bookingUpdate = (lang: Lang, f: BookingFacts, update: BookingUpdate): string =>
+  filledHtml(
+    BOOKING_TEMPLATE_BODIES.booking_update[lang],
+    bookingUpdateParameters(lang, f, update),
+  );

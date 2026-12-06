@@ -205,12 +205,15 @@ export const NOTIFICATION_KINDS = [
   'booking_cancelled',
   // Milestone 2 (0030): a booking's refund kept failing; the subject is the booking.
   'booking_refund_failed',
+  // Milestone 3 (migration 0031): a request has waited 30 minutes for approval.
+  'booking_waiting',
 ] as const;
 
 /**
  * Emails to owners, saved before they're sent (the outbox). page_gone (migration 0027): a page
  * of a website source disappeared; its subject is the page (kb_pages). booking_new and
  * booking_cancelled (0029): a chat booking, a customer's cancellation; the subject is the booking.
+ * booking_waiting (0031): a request waiting 30 minutes for approval; the subject is the booking.
  */
 export const notifications = pgTable('notifications', {
   id: id(),

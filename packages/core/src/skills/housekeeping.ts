@@ -14,6 +14,7 @@ import {
   bookingCancelledMessage,
   bookingNewMessage,
   bookingRefundFailedMessage,
+  bookingWaitingMessage,
   dashboardLinks,
   pagesGoneMessage,
   type BookingEmailFacts,
@@ -37,7 +38,8 @@ const {
  * The skills' minute job in the worker (ARCHITECTURE §5, D-086 – D-088): a short AI summary
  * for every new handoff, an email to the owner when a handoff has waited 15 minutes of opening
  * hours (EC-G03), and the owner emails in the outbox (new leads, waiting handoffs, pages of a
- * website that have gone, bookings made and cancelled in chats). One cross-account query finds the work (IDs only, like the
+ * website that have gone, bookings made and cancelled in chats, requests left waiting for
+ * approval). One cross-account query finds the work (IDs only, like the
  * reconciler); each piece is then done inside its own account.
  */
 
@@ -356,9 +358,18 @@ async function gonePagesEmails(
 }
 
 /**
- * A booking from a chat, or a customer's cancellation (docs/BOOKINGS.md §8): like gone pages, the
+ * A booking from a chat, a customer's cancellation (docs/BOOKINGS.md §8), a refund that kept
+ * failing (§12), or a request waiting 30 minutes for approval (§15): like gone pages, the
  * account's owners hear — the business's own calendar, not one bot's alert address.
  */
+const BOOKING_EMAILS = {
+  booking_new: bookingNewMessage,
+  booking_cancelled: bookingCancelledMessage,
+  booking_refund_failed: bookingRefundFailedMessage,
+  booking_waiting: bookingWaitingMessage,
+} as const;
+type BookingEmailKind = keyof typeof BOOKING_EMAILS;
+
 function bookingEmails(
   deps: HousekeepingDependencies,
   owners: { name: string; email: string }[],
@@ -367,29 +378,17 @@ function bookingEmails(
 ) {
   const bookingsLink = deps.dashboardUrl ? dashboardLinks(deps.dashboardUrl).bookings() : undefined;
   return owners.map((owner) => {
-    const input = {
+    const message = BOOKING_EMAILS[kind]({
       ...facts,
       to: owner.email,
       name: owner.name,
       ...(bookingsLink ? { bookingsLink } : {}),
-    };
-    const message =
-      kind === 'booking_new'
-        ? bookingNewMessage(input)
-        : kind === 'booking_cancelled'
-          ? bookingCancelledMessage(input)
-          : bookingRefundFailedMessage(input);
+    });
     return { ...message, subject: oneLine(message.subject) };
   });
 }
 
-/** Booking emails to the owners; booking_refund_failed: a refund kept failing (milestone 2). */
-type BookingEmailKind = 'booking_new' | 'booking_cancelled' | 'booking_refund_failed';
-const BOOKING_KINDS = new Set<string>([
-  'booking_new',
-  'booking_cancelled',
-  'booking_refund_failed',
-]);
+const BOOKING_KINDS = new Set<string>(Object.keys(BOOKING_EMAILS));
 
 interface Prepared {
   notification: typeof notifications.$inferSelect;
@@ -451,12 +450,12 @@ async function deliver(deps: HousekeepingDependencies, tenantId: string, notific
     if (messages.length === 0) return (fail('the account has no owner'), false);
   } else if (BOOKING_KINDS.has(prepared.notification.kind)) {
     if (!prepared.booking) return (fail('its subject is gone'), false);
-    messages = bookingEmails(
-      deps,
-      await ownersOf(deps.db, tenantId),
-      prepared.notification.kind as BookingEmailKind,
-      prepared.booking,
-    );
+    const kind = prepared.notification.kind as BookingEmailKind;
+    // Approved or declined in the minute before it went: nothing is waiting any more.
+    if (kind === 'booking_waiting' && !prepared.booking.waiting) {
+      return (fail('it was approved or declined before the email went'), false);
+    }
+    messages = bookingEmails(deps, await ownersOf(deps.db, tenantId), kind, prepared.booking);
     if (messages.length === 0) return (fail('the account has no owner'), false);
   } else {
     if (!prepared.email) return (fail('its subject is gone'), false);

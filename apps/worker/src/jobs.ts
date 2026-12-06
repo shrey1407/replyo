@@ -7,6 +7,7 @@ import {
   processEvent,
   resyncSource,
   runAiTurn,
+  runBookingReminders,
   runSkillsHousekeeping,
   runUsageAlerts,
   sendOutboundMessage,
@@ -86,6 +87,13 @@ export async function scheduleMaintenance(queues: Pick<Queues, 'maintenance'>): 
     'booking-payments',
     { every: 60_000 },
     { name: 'booking-payments' },
+  );
+  // Bookings (§15): reminders before a booking, and the owners' email about a request that has
+  // waited 30 minutes. A reminder goes within five minutes of its time.
+  await maintenance.upsertJobScheduler(
+    'booking-reminders',
+    { every: 5 * 60_000 },
+    { name: 'booking-reminders' },
   );
 }
 
@@ -291,6 +299,18 @@ export function startJobWorkers(options: {
             );
             for (const send of swept.sends) await enqueueSend(queues, send);
             return { linksChecked: swept.linksChecked, refunds: swept.refunds };
+          }
+          // Bookings: reminders in customers' chats; requests waiting 30 minutes, to the owners.
+          if (job.name === 'booking-reminders') {
+            const done = await runBookingReminders(deps, {
+              onlyTenants: options.maintenance!.onlyTenants,
+            });
+            for (const send of done.sends) await enqueueSend(queues, send);
+            return {
+              reminded: done.reminded,
+              notReminded: done.notReminded,
+              alerted: done.alerted,
+            };
           }
           // Phase 6: usage emails at 80 % and 100 % (D-113).
           if (job.name === 'usage-alerts') {

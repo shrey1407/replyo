@@ -42,6 +42,7 @@ import {
   bookingServices,
   bookingSettings,
   bookingSlotOffers,
+  whatsappTemplates,
 } from './bookings-schema.js';
 import { conversationFacts, dailyCosts, messageFeedback, usageAlerts } from './insights-schema.js';
 
@@ -547,6 +548,7 @@ export const tenantTables = {
   bookingPaymentAccounts,
   bookingPayments,
   bookingPaymentEvents,
+  whatsappTemplates,
 };
 
 // ---- Phase 4: the dashboard (sign-in, roles, audit log) ----

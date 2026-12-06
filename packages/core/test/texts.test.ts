@@ -72,6 +72,7 @@ const rendered = (lang: texts.Lang): [string, string][] => [
   ],
   ['bookingCancelledByBusiness', texts.bookingCancelledByBusiness(lang, booking(lang))],
   ...paymentTexts(lang),
+  ...templateTexts(lang),
 ];
 
 /** Bookings' advances (docs/BOOKINGS.md §11, §12), with a link and amounts to escape. */
@@ -128,6 +129,47 @@ const paymentTexts = (lang: texts.Lang): [string, string][] => [
     texts.bookingCancelledByBusiness(lang, booking(lang), 'Rain', { refund: '₹500' }),
   ],
   ['bookingDeclined with a refund', texts.bookingDeclined(lang, booking(lang), { refund: '₹500' })],
+];
+
+/** Reminders and the WhatsApp templates' words (docs/BOOKINGS.md §15). */
+const templateTexts = (lang: texts.Lang): [string, string][] => [
+  ['bookingReminder, tomorrow', texts.bookingReminder(lang, booking(lang), 'tomorrow')],
+  ['bookingReminder, today', texts.bookingReminder(lang, booking(lang), 'today')],
+  ['bookingReminder, another day', texts.bookingReminder(lang, booking(lang), 'later')],
+  ['bookingUpdate, approved', texts.bookingUpdate(lang, booking(lang), { kind: 'approved' })],
+  ['bookingUpdate, declined', texts.bookingUpdate(lang, booking(lang), { kind: 'declined' })],
+  [
+    'bookingUpdate, cancelled with a reason',
+    texts.bookingUpdate(lang, booking(lang), {
+      kind: 'cancelled',
+      reason: 'Rain <again>\n\n\n& flooding.  ',
+    }),
+  ],
+  ['bookingUpdate, cancelled', texts.bookingUpdate(lang, booking(lang), { kind: 'cancelled' })],
+  [
+    'bookingUpdate, approved with the advance to pay',
+    texts.bookingUpdate(lang, booking(lang), { kind: 'approved_pay', ...ask(lang) }),
+  ],
+  [
+    'bookingUpdate, declined with a refund',
+    texts.bookingUpdate(lang, booking(lang), { kind: 'declined', refund: '₹500' }),
+  ],
+  [
+    'bookingUpdate, cancelled with a reason and a refund',
+    texts.bookingUpdate(lang, booking(lang), { kind: 'cancelled', reason: 'Rain', refund: '₹500' }),
+  ],
+  [
+    'bookingUpdate, paid',
+    texts.bookingUpdate(lang, booking(lang), { kind: 'paid', amount: '₹500' }),
+  ],
+  [
+    'bookingUpdate, payment expired',
+    texts.bookingUpdate(lang, booking(lang), { kind: 'payment_expired' }),
+  ],
+  ...(['slot_taken', 'double', 'cancelled'] as const).map((why): [string, string] => [
+    `bookingUpdate, refunded (${why})`,
+    texts.bookingUpdate(lang, booking(lang), { kind: 'refunded', why, amount: '₹500' }),
+  ]),
 ];
 
 describe.each(['en', 'hi'] as const)('fixed customer texts (%s)', (lang) => {
@@ -230,6 +272,73 @@ describe('booking texts (docs/BOOKINGS.md §6)', () => {
       'Reason: Rain again.',
     );
     expect(texts.bookingCancelledByBusiness('en', booking('en'), '   ')).not.toContain('Reason');
+  });
+});
+
+describe('reminders and WhatsApp templates (docs/BOOKINGS.md §15)', () => {
+  const plain: texts.BookingFacts = {
+    business: 'Kick Off Turf',
+    reference: 'BK-UCAZ',
+    service: '5-a-side match',
+    when: 'Mon 30 Nov, 6–7 pm',
+    resource: 'Turf A',
+  };
+
+  it('says the reminder in the spec’s own words', () => {
+    expect(texts.bookingReminder('en', plain, 'tomorrow')).toBe(
+      'Reminder: 5-a-side match tomorrow, Mon 30 Nov, 6–7 pm · Turf A (BK-UCAZ). To cancel or move it, reply here.',
+    );
+    expect(texts.bookingReminder('en', plain, 'later')).toContain('match Mon 30 Nov, 6–7 pm ·');
+    expect(
+      texts.bookingReminder('hi', { ...plain, when: 'सोम 30 नवंबर, शाम 6–7 बजे' }, 'today'),
+    ).toBe(
+      'रिमाइंडर: 5-a-side match आज, सोम 30 नवंबर, शाम 6–7 बजे · Turf A (BK-UCAZ)। रद्द करने या बदलने के लिए यहीं जवाब दें।',
+    );
+  });
+
+  it('fills each template with plain text, one line each, in the order of its blanks', () => {
+    const params = texts.bookingReminderParameters('en', booking('en'), 'tomorrow');
+    expect(params).toEqual([
+      '5-a-side <match> & "fun"',
+      'tomorrow, Sat 28 Nov, 6–7 pm',
+      'Turf <A> & B',
+      'BK-7KQ2',
+    ]);
+    // What the chat keeps is the same words, escaped for Telegram HTML.
+    expect(texts.bookingReminder('en', booking('en'), 'tomorrow')).toBe(
+      telegram.escapeHtml(
+        texts.fillTemplate(texts.BOOKING_TEMPLATE_BODIES.booking_reminder.en, params),
+      ),
+    );
+    const update = texts.bookingUpdateParameters('en', booking('en'), {
+      kind: 'cancelled',
+      reason: ' Rain\n\tagain!! ',
+    });
+    expect(update).toEqual([
+      'BK-7KQ2',
+      '5-a-side <match> & "fun"',
+      'Sat 28 Nov, 6–7 pm',
+      'cancelled. Reason: Rain again',
+    ]);
+    expect(texts.bookingUpdate('en', plain, { kind: 'approved' })).toBe(
+      'Your booking BK-UCAZ (5-a-side match, Mon 30 Nov, 6–7 pm) has been confirmed. Reply here if you have any questions.',
+    );
+    expect(texts.bookingUpdateParameters('hi', plain, { kind: 'declined' })[3]).toBe(
+      'स्वीकार नहीं की जा सकी',
+    );
+  });
+
+  it('has template bodies WhatsApp Manager accepts: numbered blanks, none first or last', () => {
+    for (const [name, bodies] of Object.entries(texts.BOOKING_TEMPLATE_BODIES)) {
+      for (const [lang, body] of Object.entries(bodies)) {
+        const blanks = [...body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+        expect(blanks, `${name} ${lang}`).toEqual([1, 2, 3, 4]);
+        expect(body, `${name} ${lang}`).not.toMatch(/^\s*\{\{|\}\}\s*$/);
+        expect(body.length).toBeLessThanOrEqual(1024);
+        expect(body).not.toMatch(/[\n\t]/);
+      }
+    }
+    expect(texts.fillTemplate('a {{1}} b {{3}}', ['x'])).toBe('a x b {{3}}');
   });
 });
 

@@ -371,6 +371,8 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'max_active_per_customer',
       'approval_required',
       'refund_deadline_minutes',
+      'remind_day_before',
+      'remind_hours_before',
       'created_at',
       'updated_at',
     ],
@@ -446,6 +448,13 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'payment_link_url',
       'paid_at',
       'cancel_warned_at',
+      'day_reminder_at',
+      'day_reminder',
+      'day_reminder_message_id',
+      'hours_reminder_at',
+      'hours_reminder',
+      'hours_reminder_message_id',
+      'approval_alerted_at',
       'created_at',
       'updated_at',
     ],
@@ -507,6 +516,12 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       webhook_secret_ciphertext: 'secret',
       key_version: 'internal bookkeeping',
     },
+  },
+  {
+    file: 'bookings/whatsapp-templates.jsonl',
+    table: 'whatsapp_templates',
+    columns: ['id', 'purpose', 'name', 'language', 'created_at', 'updated_at'],
+    skipped: { tenant_id: ACCOUNT_ID },
   },
   {
     file: 'usage/ai-replies.jsonl',
@@ -625,7 +640,8 @@ conversation's id.
   orders/                      imported orders and products
   bookings/                    what can be booked (resources, services, settings) and the
                                bookings and blocks, with customers' names and phones; advances
-                               paid and refunded through your Razorpay (never its keys)
+                               paid and refunded through your Razorpay (never its keys); the
+                               WhatsApp templates set up for reminders and updates
   usage/                       AI replies (tokens and cost, never text) and tool calls
   billing/                     the account's subscriptions on Razorpay (never card details)
   audit-log.jsonl              who on the team did what
