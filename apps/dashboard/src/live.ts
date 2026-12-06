@@ -17,8 +17,9 @@ const REFRESH: Record<string, string[]> = {
   // The inbox's saved replies: the reply box's "/" list and the page that edits them.
   'saved-reply.updated': ['saved-replies'],
   // A booking made, held, approved, cancelled or blocked, or the setup changed: the day grid,
-  // the Bookings tab, and the free times "Add booking" offers.
-  'booking.updated': ['bookings', 'booking-setup', 'booking-slots'],
+  // the Bookings tab, and the free times "Add booking" offers. Also sent when Razorpay is
+  // connected or disconnected for advances: the Payments card, and the warnings on services.
+  'booking.updated': ['bookings', 'booking-setup', 'booking-slots', 'booking-payments'],
 };
 
 export function connectLive(

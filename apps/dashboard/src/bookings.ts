@@ -1,13 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  BadgeIndianRupee,
   Ban,
   CircleCheck,
   CircleCheckBig,
   CircleX,
   Clock,
+  CreditCard,
+  HandCoins,
   Hourglass,
+  RotateCcw,
   TimerOff,
+  TriangleExclamationPoint,
+  Undo2,
   UserX,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { ApiError, get } from './api';
@@ -16,18 +23,25 @@ import {
   minutesInWords,
   minutesIntoDay,
   minutesOf,
+  paiseOf,
+  rupees,
+  rupeesInput,
   timeRangeLabel,
   weekdayOf,
 } from './format';
 import type {
   Booking,
   BookingErrorCode,
+  BookingPayments,
+  BookingService,
   BookingSettings,
   BookingSetup,
   BookingSlot,
   BookingStatus,
   HoursInterval,
   OpeningHours,
+  PaymentStatus,
+  ServiceAdvance,
   Weekday,
 } from './types';
 
@@ -38,7 +52,7 @@ import type {
  * booking sits on the day grid. Everything that does sums is pure, and unit-tested.
  */
 
-/* ───────────── Queries (live hint `booking.updated` refreshes all three, live.ts) ───────────── */
+/* ───────────── Queries (live hint `booking.updated` refreshes all of them, live.ts) ───────────── */
 
 export function useBookingSetup(botId: string | undefined) {
   return useQuery({
@@ -51,9 +65,9 @@ export function useBookingSetup(botId: string | undefined) {
 /**
  * A day's bookings and blocks. `from` and `to` are dates a day either side of the one shown, so
  * the day is covered however the API reads them (dates on the bot's clock, or UTC); the page
- * keeps only what overlaps the day (`onDay`).
+ * keeps only what overlaps the day (`onDay`, once the bot's time zone is known).
  */
-export function useDayBookings(botId: string | undefined, day: string) {
+export function useDayBookings(botId: string | undefined, day: string, timeZone?: string) {
   return useQuery({
     queryKey: ['bookings', botId, day],
     queryFn: () =>
@@ -61,6 +75,22 @@ export function useDayBookings(botId: string | undefined, day: string) {
         `/api/bots/${botId}/bookings?from=${addDays(day, -1)}&to=${addDays(day, 1)}`,
       ),
     enabled: Boolean(botId),
+    // Payments and refunds are settled by the worker, which sends no live hint. So while money
+    // is on its way for a booking on this day, the day is asked for again every little while.
+    refetchInterval: (query) => {
+      const shown = (query.state.data?.bookings ?? []).filter(
+        (b) => !timeZone || onDay(b, day, timeZone),
+      );
+      return waitingOnPayments(shown) ? PAYMENT_CHECK_MS : false;
+    },
+  });
+}
+
+/** The account's own Razorpay for advances (§11): one per account, shared by every bot. */
+export function useBookingPayments() {
+  return useQuery({
+    queryKey: ['booking-payments'],
+    queryFn: () => get<BookingPayments>('/api/booking-payments'),
   });
 }
 
@@ -84,6 +114,7 @@ export const DEFAULT_SETTINGS: BookingSettings = {
   minNoticeMinutes: 60,
   holdMinutes: 10,
   cancelDeadlineMinutes: 120,
+  refundDeadlineMinutes: 1440,
   maxActivePerCustomer: 2,
   approvalRequired: false,
   timezone: 'Asia/Kolkata',
@@ -94,15 +125,20 @@ export type NumberRule =
   | 'minNoticeMinutes'
   | 'holdMinutes'
   | 'cancelDeadlineMinutes'
+  | 'refundDeadlineMinutes'
   | 'maxActivePerCustomer';
 
-/** Each number's allowed range, as the API checks it. */
+/**
+ * Each number's allowed range, as the API checks it. In the order the rules card shows them: the
+ * two deadlines last, side by side.
+ */
 export const LIMITS: Record<NumberRule, { min: number; max: number }> = {
   windowDays: { min: 1, max: 90 },
   minNoticeMinutes: { min: 0, max: 2880 },
   holdMinutes: { min: 2, max: 30 },
-  cancelDeadlineMinutes: { min: 0, max: 10080 },
   maxActivePerCustomer: { min: 1, max: 10 },
+  cancelDeadlineMinutes: { min: 0, max: 10080 },
+  refundDeadlineMinutes: { min: 0, max: 10080 },
 };
 
 /* ───────────── How each status looks: a word and an icon, never colour alone ───────────── */
@@ -122,6 +158,12 @@ export const LOOKS: Record<BookingStatus, Look> = {
     label: 'Waiting for approval',
     icon: Clock,
     tone: 'pending',
+    badge: 'warn',
+  },
+  pending_payment: {
+    label: 'Waiting for payment',
+    icon: CreditCard,
+    tone: 'payment',
     badge: 'warn',
   },
   confirmed: { label: 'Confirmed', icon: CircleCheck, tone: 'confirmed', badge: 'accent' },
@@ -163,11 +205,154 @@ export const titleOf = (booking: Booking) =>
 export const LEGEND: Look[] = [
   LOOKS.held,
   LOOKS.pending_approval,
+  LOOKS.pending_payment,
   LOOKS.confirmed,
   BLOCK,
   LOOKS.completed,
   LOOKS.no_show,
 ];
+
+/* ───────────── Advances (milestone 2, §11–§14) ───────────── */
+
+/** A booking's advance in words and an icon, never colour alone; its tone is a badge's. */
+export interface PaymentLook {
+  label: string;
+  icon: LucideIcon;
+  tone: '' | 'ok' | 'warn' | 'bad';
+}
+
+export const PAYMENT_LOOKS: Record<Exclude<PaymentStatus, 'none'>, PaymentLook> = {
+  awaiting: { label: 'Awaiting payment', icon: HandCoins, tone: 'warn' },
+  paid: { label: 'Paid', icon: BadgeIndianRupee, tone: 'ok' },
+  refund_pending: { label: 'Refunding', icon: RotateCcw, tone: 'warn' },
+  refunded: { label: 'Refunded', icon: Undo2, tone: '' },
+  refund_failed: { label: 'Refund failed', icon: TriangleExclamationPoint, tone: 'bad' },
+  kept: { label: 'Advance kept', icon: Wallet, tone: '' },
+};
+
+/** How a booking's advance stands; null when there is none to speak of (and on blocks). */
+export function paymentLookOf(booking: Booking): PaymentLook | null {
+  if (booking.kind === 'block') return null;
+  // `none` has no look; a status this dashboard doesn't know yet shows nothing, not a broken page.
+  const looks: Partial<Record<string, PaymentLook>> = PAYMENT_LOOKS;
+  return looks[booking.paymentStatus] ?? null;
+}
+
+/**
+ * The advance beside a booking's status on the day (its card, its row, its name): left out
+ * where the status already says it, so a small card isn't "Waiting for payment · Awaiting
+ * payment". The side panel always shows it, with the time the slot is held until.
+ */
+export function dayPaymentLookOf(booking: Booking): PaymentLook | null {
+  if (booking.status === 'pending_payment' && booking.paymentStatus === 'awaiting') return null;
+  return paymentLookOf(booking);
+}
+
+/**
+ * "Refund advance" is offered (to owners and admins) for an advance that came in and hasn't gone
+ * back: paid, kept after a late cancellation or a no-show, or a refund that failed (§14).
+ */
+export const canRefund = (booking: Booking) =>
+  booking.kind === 'booking' &&
+  booking.advancePaise > 0 &&
+  (booking.paymentStatus === 'paid' ||
+    booking.paymentStatus === 'kept' ||
+    booking.paymentStatus === 'refund_failed');
+
+/** Money on its way that only the worker sees arrive: a payment link out, an unconfirmed refund. */
+export const waitingOnPayments = (bookings: Booking[]) =>
+  bookings.some((b) => b.paymentStatus === 'awaiting' || b.paymentStatus === 'refund_pending');
+
+/** How often a day with money on its way is asked for again (the worker checks every minute). */
+export const PAYMENT_CHECK_MS = 20_000;
+
+/**
+ * Why advances can't be taken now: no account connected, or Razorpay refusing its keys. null
+ * when they can, or while it isn't known yet (nothing to warn about before the answer).
+ */
+export function paymentsProblem(
+  payments: BookingPayments | undefined,
+): 'not_connected' | 'failing' | null {
+  if (!payments) return null;
+  if (!payments.connected) return 'not_connected';
+  return payments.status === 'failing' ? 'failing' : null;
+}
+
+/** The service form's choices, in the order the select shows them. */
+export const ADVANCE_KINDS: { value: ServiceAdvance['kind']; label: string }[] = [
+  { value: 'none', label: 'No advance' },
+  { value: 'full', label: 'Full price' },
+  { value: 'fixed', label: 'Fixed amount' },
+  { value: 'percent', label: 'Percentage' },
+];
+
+/** The advance boxes in the service form, as typed. */
+export interface AdvanceForm {
+  kind: ServiceAdvance['kind'];
+  /** fixed: rupees, like the price box ("500", "99.50"). */
+  amount: string;
+  /** percent: a whole number. */
+  percent: string;
+}
+
+/** A saved advance in the boxes (or none, for a new service). */
+export function advanceFormOf(advance: ServiceAdvance | undefined): AdvanceForm {
+  return {
+    kind: advance?.kind ?? 'none',
+    amount: advance?.kind === 'fixed' && advance.value !== null ? rupeesInput(advance.value) : '',
+    percent: advance?.kind === 'percent' && advance.value !== null ? String(advance.value) : '',
+  };
+}
+
+/**
+ * The advance to save, or what's wrong with the boxes, checked as the API checks it: a fixed sum
+ * from ₹1 up to the price, a percentage from 1 to 100. A free service asks for none, whatever was
+ * chosen. While the price isn't a price yet (`null`), a fixed sum isn't held against it.
+ */
+export function advanceFrom(
+  form: AdvanceForm,
+  pricePaise: number | null,
+): { advance: ServiceAdvance; problem: null } | { advance: null; problem: string } {
+  if (pricePaise === 0 || form.kind === 'none') {
+    return { advance: { kind: 'none', value: null }, problem: null };
+  }
+  if (form.kind === 'full') return { advance: { kind: 'full', value: null }, problem: null };
+  if (form.kind === 'fixed') {
+    const paise = paiseOf(form.amount);
+    if (paise === null) {
+      return { advance: null, problem: 'Advance amount: rupees, like 500 or 99.50.' };
+    }
+    if (paise < 100) return { advance: null, problem: 'Advance amount: at least ₹1.' };
+    if (pricePaise !== null && paise > pricePaise) {
+      return {
+        advance: null,
+        problem: `Advance amount: no more than the price (${rupees(pricePaise)}).`,
+      };
+    }
+    return { advance: { kind: 'fixed', value: paise }, problem: null };
+  }
+  const typed = form.percent.trim();
+  const percent = /^\d{1,3}$/.test(typed) ? Number(typed) : 0;
+  if (percent < 1 || percent > 100) {
+    return { advance: null, problem: 'Advance (%): a whole number from 1 to 100.' };
+  }
+  return { advance: { kind: 'percent', value: percent }, problem: null };
+}
+
+/**
+ * The advance as the services list says it, from the API's own sum (`advancePaise`), never worked
+ * out here: "Advance ₹500", "Advance ₹360 (30%)", "Advance ₹1,200 (full price)". null for none.
+ */
+export function advanceLabel(
+  service: Pick<BookingService, 'advance' | 'advancePaise'>,
+): string | null {
+  const { advance, advancePaise } = service;
+  if (advance.kind === 'none' || advancePaise <= 0) return null;
+  const amount = `Advance ${rupees(advancePaise)}`;
+  if (advance.kind === 'percent' && advance.value !== null) return `${amount} (${advance.value}%)`;
+  if (advance.kind === 'full') return `${amount} (full price)`;
+  return amount;
+}
 
 /* ───────────── The API's refusals, in plain words ───────────── */
 
@@ -210,7 +395,20 @@ export function problemText(
       return "It's too close to the start to change this booking now.";
     case 'not_found':
       return 'It was changed or removed a moment ago. The page shows it as it is now.';
+    case 'nothing_to_refund':
+      return 'There’s nothing left to refund: this booking’s advance has already gone back.';
+    case 'payments_unavailable':
+      return 'No Razorpay account is connected, so advances can’t be taken or refunded. An owner or admin can connect one under Payments, on a bot’s Bookings tab.';
+    case 'razorpay_failed':
+      return 'Razorpay didn’t answer as expected just now, so nothing was changed. Try again in a minute.';
+    case 'live_keys':
+      return 'That is a live key. Replyo takes test-mode keys only (rzp_test_…).';
+    case 'keys_rejected':
+      return "Razorpay didn't accept that key id and secret. Copy them again from Razorpay's dashboard (Settings → API keys).";
+    case 'razorpay_unreachable':
+      return 'Couldn’t reach Razorpay to check the keys, so nothing was saved. Try again in a minute.';
     default:
+      // Including payments_pending: the API says which payments or refunds are still open.
       return err.message;
   }
 }

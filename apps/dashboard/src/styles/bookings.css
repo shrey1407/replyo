@@ -175,6 +175,36 @@
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+/* The advance beside the price ("Advance ₹360 (30%)"), quieter than the price itself. */
+.bk-advance {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* A service that needs an advance while payments can't be taken: an icon and the words. */
+.bk-item-flag,
+.bk-advance-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--warn);
+  font-weight: 560;
+}
+.bk-item-flag {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.bk-advance-note {
+  margin: -4px 0 14px;
+}
+.bk-item-flag svg,
+.bk-advance-note svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 2px;
+}
 .bk-archived {
   margin-top: 12px;
 }
@@ -308,6 +338,54 @@ button.link.bk-week-more svg {
   }
 }
 
+/* Payments: the account's own Razorpay (milestone 2). The services' warnings link here, so it
+   lands clear of the phone's top bar. */
+.card.bk-payments {
+  scroll-margin-top: 16px;
+}
+@media (max-width: 960px) {
+  .card.bk-payments {
+    scroll-margin-top: 70px;
+  }
+}
+.bk-pay-key {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 560;
+}
+.builder-connect.bk-keys {
+  margin-bottom: 14px;
+}
+.bk-keys > p {
+  margin: -2px 0 12px;
+}
+.bk-webhook-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.bk-webhook-row .field {
+  flex: 1 1 18rem;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.bk-webhook-row input[readonly] {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.bk-webhook > p {
+  margin: 8px 0 0;
+}
+/* An event's name stays whole (codes elsewhere may break anywhere: long addresses, keys). */
+.bk-webhook code {
+  white-space: nowrap;
+  word-break: normal;
+}
+.bk-pay-since {
+  margin: 10px 0 0;
+}
+
 /* Bookings a refusal named (a block over them, a resource being archived). */
 .bk-in-the-way {
   list-style: none;
@@ -430,7 +508,8 @@ label.check.bk-gone-toggle input {
   --bk-ink: var(--warn);
   --bk-line: dashed;
 }
-:is(.bk-card, .bk-row, .bk-legend li).is-pending {
+/* Waiting on someone: the team's approval, or the customer's payment (its own word and icon). */
+:is(.bk-card, .bk-row, .bk-legend li):is(.is-pending, .is-payment) {
   --bk-fill: var(--warn-soft);
   --bk-edge: var(--warn-line);
   --bk-strong: var(--warn);
@@ -808,6 +887,42 @@ label.check.bk-gone-toggle input {
   font-size: 11px;
   font-weight: 650;
 }
+/* The advance on the status's line, after a thin rule: it adds no height to the card. In a
+   narrow column the status's word gives way first (its icon and colour stay, and the legend). */
+.bk-card-status > .bk-card-label {
+  flex-shrink: 4;
+}
+.bk-card-pay {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  margin-left: 3px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+.bk-row-main > .bk-row-pay {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.bk-row-pay svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+:is(.bk-card-pay, .bk-row-pay).is-ok {
+  color: var(--ok);
+}
+:is(.bk-card-pay, .bk-row-pay).is-warn {
+  color: var(--warn);
+}
+:is(.bk-card-pay, .bk-row-pay).is-bad {
+  color: var(--bad);
+}
 :is(.bk-card, .bk-row):is(.is-cancelled, .is-expired) {
   color: var(--muted);
   box-shadow: none;
@@ -827,6 +942,10 @@ label.check.bk-gone-toggle input {
 .bk-card.is-short .bk-card-label,
 .bk-card.is-short .bk-card-flag {
   display: none;
+}
+.bk-card.is-short .bk-card-pay {
+  margin-left: 1px;
+  padding-left: 4px;
 }
 .bk-card.is-short .bk-card-who {
   flex: 0 1 auto;
@@ -971,11 +1090,15 @@ label.check.bk-gone-toggle input {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.bk-phone {
+.bk-phone,
+.bk-advance-fact {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.bk-advance-fact {
+  gap: 4px 8px;
 }
 .bk-panel-actions {
   display: flex;

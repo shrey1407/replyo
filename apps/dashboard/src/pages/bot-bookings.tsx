@@ -8,32 +8,55 @@ import {
   CalendarOff,
   CircleCheck,
   Copy,
+  CreditCard,
+  FlaskConical,
+  KeyRound,
   ListChecks,
   Pencil,
+  Plug,
   Plus,
   Store,
   Tag,
+  TriangleExclamationPoint,
+  Unplug,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate } from 'react-router';
 import { del, patch, post, put } from '../api';
 import {
+  ADVANCE_KINDS,
+  advanceFormOf,
+  advanceFrom,
+  advanceLabel,
   bookingsIn,
   DEFAULT_SETTINGS,
   LIMITS,
+  paymentsProblem,
   problemCode,
+  problemText,
   soonestFirst,
   spanOf,
+  useBookingPayments,
   useBookingSetup,
   WEEKDAYS,
   weeklySummary,
+  type AdvanceForm,
   type NumberRule,
 } from '../bookings';
-import { minutesInWords, paiseOf, rupees, slotLabel, wallClock } from '../format';
+import {
+  minutesInWords,
+  paiseOf,
+  rupees,
+  rupeesInput,
+  slotLabel,
+  wallClock,
+  when,
+} from '../format';
 import { useCan } from '../session';
 import type {
   Booking,
+  BookingPayments,
   BookingResource,
   BookingService,
   BookingSettings,
@@ -42,14 +65,14 @@ import type {
   OpeningHours,
   Weekday,
 } from '../types';
-import { Badge, ConfirmDialog, ErrorNotice, Field, Loading } from '../ui';
+import { Badge, ConfirmDialog, CopyButton, ErrorNotice, Field, Loading, NOT_A_LOGIN } from '../ui';
 import { CardHead, useBotId, useFirstTab } from './bot';
 
 /**
- * The bot's Bookings tab (docs/BOOKINGS.md): the switch, the rules (§2), what can be booked
- * (services) and what gets busy (resources). Owners and admins change it (`bookings:setup`);
- * agents see it as it is. Each change is saved on its own, and shows in everyone's dashboard at
- * once (the live hint `booking.updated`).
+ * The bot's Bookings tab (docs/BOOKINGS.md): the switch, the rules (§2), the account's Razorpay
+ * for advances (§11), what can be booked (services) and what gets busy (resources). Owners and
+ * admins change it (`bookings:setup`); agents see it as it is. Each change is saved on its own,
+ * and shows in everyone's dashboard at once (the live hint `booking.updated`).
  */
 export function BookingsTab() {
   const botId = useBotId();
@@ -79,6 +102,7 @@ function BookingSetupView(props: { botId: string }) {
       )}
       <BookingSwitch botId={botId} setup={data} settings={settings} canSetup={canSetup} />
       <RulesCard botId={botId} settings={settings} canSetup={canSetup} />
+      <PaymentsCard canSetup={canSetup} />
       <ResourcesCard
         botId={botId}
         resources={data.resources}
@@ -122,6 +146,7 @@ const rulesOf = (s: BookingSettings) => ({
   minNoticeMinutes: s.minNoticeMinutes,
   holdMinutes: s.holdMinutes,
   cancelDeadlineMinutes: s.cancelDeadlineMinutes,
+  refundDeadlineMinutes: s.refundDeadlineMinutes,
   maxActivePerCustomer: s.maxActivePerCustomer,
   approvalRequired: s.approvalRequired,
 });
@@ -222,6 +247,7 @@ interface RulesForm {
   minNoticeMinutes: string;
   holdMinutes: string;
   cancelDeadlineMinutes: string;
+  refundDeadlineMinutes: string;
   maxActivePerCustomer: string;
   approvalRequired: boolean;
 }
@@ -231,6 +257,7 @@ const rulesFormOf = (s: BookingSettings): RulesForm => ({
   minNoticeMinutes: String(s.minNoticeMinutes),
   holdMinutes: String(s.holdMinutes),
   cancelDeadlineMinutes: String(s.cancelDeadlineMinutes),
+  refundDeadlineMinutes: String(s.refundDeadlineMinutes),
   maxActivePerCustomer: String(s.maxActivePerCustomer),
   approvalRequired: s.approvalRequired,
 });
@@ -275,6 +302,14 @@ const RULES: Record<
     unit: 'minutes before',
     hint: (n) =>
       `${n > 0 ? `${minutesInWords(n)} before the start. ` : 'Right up to the start. '}After that, the bot gives them your contact. 0 to 10,080 minutes (a week).`,
+    read: (n) => (n === 0 ? 'Up to the start' : `${minutesInWords(n)} before the start`),
+  },
+  // Only for services with an advance (§11). The team cancelling always refunds in full.
+  refundDeadlineMinutes: {
+    label: 'Refund deadline',
+    unit: 'minutes before',
+    hint: (n) =>
+      `${n > 0 ? `A customer who cancels at least ${minutesInWords(n)} before the start gets the advance back; later, it is kept.` : 'A customer who cancels any time before the start gets the advance back.'} 0 to 10,080 minutes (a week).`,
     read: (n) => (n === 0 ? 'Up to the start' : `${minutesInWords(n)} before the start`),
   },
   maxActivePerCustomer: {
@@ -366,6 +401,7 @@ function RulesCard(props: { botId: string; settings: BookingSettings; canSetup: 
       minNoticeMinutes: values.minNoticeMinutes!,
       holdMinutes: values.holdMinutes!,
       cancelDeadlineMinutes: values.cancelDeadlineMinutes!,
+      refundDeadlineMinutes: values.refundDeadlineMinutes!,
       maxActivePerCustomer: values.maxActivePerCustomer!,
       approvalRequired: form.approvalRequired,
     });
@@ -453,6 +489,291 @@ function RulesCard(props: { botId: string; settings: BookingSettings; canSetup: 
       </div>
       <ErrorNotice error={save.error} />
     </form>
+  );
+}
+
+/* ───────────── Payments: the account's own Razorpay, for advances (§11) ───────────── */
+
+/** The card's address on the page: the services' warnings link to it. */
+const PAYMENTS_CARD = 'booking-payments';
+
+/** What Razorpay gives (the key id and secret) and what the owner makes up (the webhook secret). */
+interface Keys {
+  keyId: string;
+  keySecret: string;
+  webhookSecret: string;
+}
+
+const NO_KEYS: Keys = { keyId: '', keySecret: '', webhookSecret: '' };
+
+/**
+ * One payment account for the whole account, shown on every bot's tab: the business's own
+ * Razorpay, so the money goes to them, never through Replyo. Test mode only (D-111). Owners and
+ * admins connect and disconnect it; agents see whether it is there.
+ */
+function PaymentsCard(props: { canSetup: boolean }) {
+  const { canSetup } = props;
+  const queryClient = useQueryClient();
+  const payments = useBookingPayments();
+  const titleId = useId();
+  const [disconnecting, setDisconnecting] = useState(false);
+  // Said once Razorpay has accepted new keys, until they are disconnected.
+  const [accepted, setAccepted] = useState(false);
+  const disconnect = useMutation({
+    mutationFn: () => del<BookingPayments>('/api/booking-payments'),
+    onSuccess: (next) => {
+      setDisconnecting(false);
+      setAccepted(false);
+      queryClient.setQueryData(['booking-payments'], next);
+    },
+  });
+  const p = payments.data;
+  const failing = p?.connected === true && p.status === 'failing';
+  // Refused while advances wait to be paid or refunded: trying again changes nothing until then.
+  const blocked = problemCode(disconnect.error) === 'payments_pending';
+  const onAccepted = () => setAccepted(true);
+
+  return (
+    <section
+      id={PAYMENTS_CARD}
+      className="card bk-payments"
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      data-testid="booking-payments"
+    >
+      <CardHead
+        icon={CreditCard}
+        title={<span id={titleId}>Payments</span>}
+        description="Customers pay an advance through your own Razorpay account, so the money goes straight to you. Test mode only; one account serves all your bots."
+        actions={
+          !p ? null : !p.connected ? (
+            <Badge>Not connected</Badge>
+          ) : failing ? (
+            <Badge tone="bad">
+              <span className="builder-dot" aria-hidden="true" />
+              Has a problem
+            </Badge>
+          ) : (
+            <Badge tone="ok">
+              <span className="builder-dot" aria-hidden="true" />
+              Connected
+            </Badge>
+          )
+        }
+      />
+      {payments.isPending ? <Loading what="the payment account" /> : null}
+      <ErrorNotice error={payments.error} />
+      {accepted && p?.connected && !failing ? (
+        <div className="notice ok builder-notice" role="status">
+          <CircleCheck aria-hidden="true" />
+          <span className="builder-notice-body">
+            Razorpay accepted the keys. They are kept encrypted, and the secrets are never shown
+            again.
+          </span>
+        </div>
+      ) : null}
+      {!p ? null : p.connected ? (
+        <>
+          <div className="builder-account">
+            <span className="builder-account-name">
+              <KeyRound aria-hidden="true" />
+              <span className="bk-pay-key">{p.keyId ?? 'Razorpay'}</span>
+            </span>
+            <Badge tone="accent">
+              <FlaskConical aria-hidden="true" />
+              Test mode
+            </Badge>
+            {canSetup ? (
+              <button
+                type="button"
+                className="danger small"
+                onClick={() => {
+                  disconnect.reset();
+                  setDisconnecting(true);
+                }}
+              >
+                <Unplug aria-hidden="true" />
+                Disconnect
+              </button>
+            ) : null}
+          </div>
+          {failing ? (
+            <div className="notice warn builder-notice">
+              <TriangleExclamationPoint aria-hidden="true" />
+              <div className="builder-notice-body">
+                <p>
+                  <strong>Payments aren’t working.</strong>{' '}
+                  {p.lastError ?? 'Razorpay refused Replyo’s last request with these keys.'}
+                </p>
+                <p>
+                  {canSetup
+                    ? 'Reconnecting with working keys fixes it.'
+                    : 'An owner or admin can fix it by reconnecting with working keys.'}{' '}
+                  Until then, customers can’t pay advances.
+                </p>
+              </div>
+            </div>
+          ) : null}
+          {failing && canSetup ? <KeysForm again onAccepted={onAccepted} /> : null}
+          <WebhookAddress url={p.webhookUrl} />
+          {p.connectedAt ? (
+            <p className="small muted bk-pay-since">Keys saved {when(p.connectedAt)}.</p>
+          ) : null}
+        </>
+      ) : canSetup ? (
+        <>
+          {/* Each step is one span: the list's items are grids (the website steps), which
+              would put a bold word or a code on a line of its own. */}
+          <ol className="builder-steps" role="list">
+            <li>
+              <span>
+                In Razorpay’s dashboard, switch to <strong>Test mode</strong>, open Settings → API
+                keys and generate a key. Copy its key id (it starts with <code>rzp_test_</code>) and
+                its key secret.
+              </span>
+            </li>
+            <li>
+              <span>
+                Make up a webhook secret: a long phrase nobody could guess. Razorpay asks for the
+                same one when you add Replyo’s webhook address, which shows here once you’re
+                connected.
+              </span>
+            </li>
+            <li>
+              <span>
+                Paste all three below. Replyo checks them with Razorpay before saving them.
+              </span>
+            </li>
+          </ol>
+          <KeysForm again={false} onAccepted={onAccepted} />
+        </>
+      ) : (
+        <p className="muted">Only owners and admins can connect Razorpay.</p>
+      )}
+      <ConfirmDialog
+        open={disconnecting}
+        title="Disconnect Razorpay?"
+        confirmLabel="Disconnect"
+        cancelLabel={blocked ? 'Close' : undefined}
+        danger
+        busy={disconnect.isPending || blocked}
+        error={blocked || !disconnect.error ? null : new Error(problemText(disconnect.error))}
+        onCancel={() => setDisconnecting(false)}
+        onConfirm={() => disconnect.mutate()}
+      >
+        {blocked ? (
+          <div className="notice warn" role="alert">
+            <p>{problemText(disconnect.error)}</p>
+          </div>
+        ) : (
+          <p>
+            Services that ask for an advance, on every bot, stop taking bookings in the chat until
+            Razorpay is connected again. Advances already paid stay in your Razorpay account.
+          </p>
+        )}
+      </ConfirmDialog>
+    </section>
+  );
+}
+
+/**
+ * The three keys, in password boxes. Razorpay checks the key id and secret before anything is
+ * kept; a live key is refused (test mode only). The boxes are emptied once it's saved: the
+ * secrets are never shown again.
+ */
+function KeysForm(props: { again: boolean; onAccepted: () => void }) {
+  const queryClient = useQueryClient();
+  const [keys, setKeys] = useState<Keys>(NO_KEYS);
+  const connect = useMutation({
+    mutationFn: (sent: Keys) => put<BookingPayments>('/api/booking-payments', sent),
+    onSuccess: (next) => {
+      setKeys(NO_KEYS);
+      queryClient.setQueryData(['booking-payments'], next);
+      props.onAccepted();
+    },
+  });
+  const set = (key: keyof Keys, value: string) => {
+    // A refusal was about what was typed before.
+    if (connect.isError) connect.reset();
+    setKeys({ ...keys, [key]: value });
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (connect.isPending) return;
+    connect.mutate({
+      keyId: keys.keyId.trim(),
+      keySecret: keys.keySecret.trim(),
+      webhookSecret: keys.webhookSecret.trim(),
+    });
+  };
+  const box = (key: keyof Keys) => (
+    <input
+      type="password"
+      autoComplete="new-password"
+      {...NOT_A_LOGIN}
+      spellCheck={false}
+      required
+      value={keys[key]}
+      onChange={(e) => set(key, e.target.value)}
+    />
+  );
+  return (
+    <form
+      className="builder-connect bk-keys"
+      onSubmit={submit}
+      aria-label={props.again ? 'Reconnect Razorpay' : 'Connect Razorpay'}
+    >
+      <div className="builder-field-grid">
+        <Field label="Key id">{box('keyId')}</Field>
+        <Field label="Key secret">{box('keySecret')}</Field>
+      </div>
+      <Field label="Webhook secret">{box('webhookSecret')}</Field>
+      <p className="small muted">
+        Kept encrypted once Razorpay accepts them. Replyo never shows the secrets again.
+      </p>
+      <ErrorNotice error={connect.error ? new Error(problemText(connect.error)) : null} />
+      <button type="submit" disabled={connect.isPending}>
+        <Plug aria-hidden="true" />
+        {connect.isPending
+          ? 'Checking with Razorpay…'
+          : props.again
+            ? 'Reconnect'
+            : 'Connect Razorpay'}
+      </button>
+    </form>
+  );
+}
+
+/** Where Razorpay tells Replyo of a payment at once; without it, the minute check finds it. */
+function WebhookAddress(props: { url: string | null }) {
+  if (!props.url) {
+    return (
+      <p className="small muted">
+        Razorpay has no address to tell this Replyo of payments, so they arrive within a minute
+        instead: Replyo checks every minute.
+      </p>
+    );
+  }
+  return (
+    <div className="bk-webhook">
+      <div className="bk-webhook-row">
+        <Field label="Webhook address">
+          <input
+            type="text"
+            readOnly
+            spellCheck={false}
+            value={props.url}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </Field>
+        <CopyButton value={props.url} />
+      </div>
+      <p className="small muted">
+        In Razorpay, open Settings → Webhooks and add this address with the same webhook secret, for
+        the event <code>payment_link.paid</code>. Without it, payments still arrive within a minute:
+        Replyo checks every minute.
+      </p>
+    </div>
   );
 }
 
@@ -1008,6 +1329,11 @@ function ServicesCard(props: {
   const resources = props.resources.filter((r) => r.active);
   const nameOf = (id: string) => props.resources.find((r) => r.id === id)?.name ?? 'Removed';
   const canAdd = canSetup && editing !== 'new' && resources.length > 0;
+  // A service that asks for an advance can't be booked in the chat without a working payment
+  // account (§11): said once above the list, with the way to the Payments card, and on each one.
+  const payments = useBookingPayments();
+  const missing = paymentsProblem(payments.data);
+  const stuck = missing ? active.filter((s) => s.advancePaise > 0) : [];
   return (
     <section className="card" aria-labelledby={titleId}>
       <CardHead
@@ -1028,10 +1354,22 @@ function ServicesCard(props: {
           ) : null
         }
       />
+      {stuck.length > 0 ? (
+        <div className="notice warn builder-notice" role="status">
+          <TriangleExclamationPoint aria-hidden="true" />
+          <span className="builder-notice-body">
+            {missing === 'failing'
+              ? 'Advances can’t be taken right now: Razorpay isn’t accepting the saved keys.'
+              : 'Advances can’t be taken yet: no Razorpay account is connected.'}{' '}
+            <a href={`#${PAYMENTS_CARD}`}>Go to Payments</a>
+          </span>
+        </div>
+      ) : null}
       {editing === 'new' ? (
         <ServiceForm
           botId={botId}
           resources={resources}
+          payments={missing}
           onDone={() => setEditing(null)}
           onSaved={refresh}
         />
@@ -1046,29 +1384,43 @@ function ServicesCard(props: {
       ) : null}
       {active.length > 0 ? (
         <ul className="bk-items">
-          {active.map((s) =>
-            editing === s.id ? (
-              <li key={s.id} className="bk-item is-editing">
-                <ServiceForm
-                  botId={botId}
-                  service={s}
-                  resources={resources}
-                  onDone={() => setEditing(null)}
-                  onSaved={refresh}
-                />
-              </li>
-            ) : (
+          {active.map((s) => {
+            if (editing === s.id) {
+              return (
+                <li key={s.id} className="bk-item is-editing">
+                  <ServiceForm
+                    botId={botId}
+                    service={s}
+                    resources={resources}
+                    payments={missing}
+                    onDone={() => setEditing(null)}
+                    onSaved={refresh}
+                  />
+                </li>
+              );
+            }
+            const advance = advanceLabel(s);
+            return (
               <li key={s.id} className="bk-item" data-testid="booking-service">
                 <div className="bk-item-text">
                   <span className="bk-item-title">
                     <strong>{s.name}</strong>
                     <span className="bk-price">{priceLabel(s.pricePaise)}</span>
+                    {advance ? <span className="bk-advance">{advance}</span> : null}
                   </span>
                   <span className="bk-item-sub">{serviceTiming(s)}</span>
                   {s.description ? <span className="bk-item-sub">{s.description}</span> : null}
                   <span className="bk-item-sub">
                     On {s.resourceIds.map(nameOf).join(', ') || 'no resource yet'}
                   </span>
+                  {missing && s.advancePaise > 0 ? (
+                    <span className="bk-item-flag">
+                      <TriangleExclamationPoint aria-hidden="true" />
+                      {missing === 'failing'
+                        ? "Needs an advance, but Razorpay isn't accepting the saved keys: customers can't pay it until that's fixed."
+                        : "Needs an advance, but no Razorpay account is connected: it can't be booked in the chat yet."}
+                    </span>
+                  ) : null}
                 </div>
                 {canSetup ? (
                   <div className="builder-row-actions">
@@ -1096,8 +1448,8 @@ function ServicesCard(props: {
                   </div>
                 ) : null}
               </li>
-            ),
-          )}
+            );
+          })}
         </ul>
       ) : null}
       {archived.length > 0 ? (
@@ -1147,6 +1499,8 @@ function ServiceForm(props: {
   botId: string;
   service?: BookingService;
   resources: BookingResource[];
+  /** Why advances can't be taken now, if they can't: said beside the choice. */
+  payments: 'not_connected' | 'failing' | null;
   onDone: () => void;
   onSaved: () => void;
 }) {
@@ -1156,13 +1510,8 @@ function ServiceForm(props: {
   const [duration, setDuration] = useState(String(original?.durationMinutes ?? 60));
   const [step, setStep] = useState(String(original?.stepMinutes ?? 60));
   const [buffer, setBuffer] = useState(String(original?.bufferMinutes ?? 0));
-  const [price, setPrice] = useState(
-    original
-      ? original.pricePaise % 100 === 0
-        ? String(original.pricePaise / 100)
-        : (original.pricePaise / 100).toFixed(2)
-      : '',
-  );
+  const [price, setPrice] = useState(original ? rupeesInput(original.pricePaise) : '');
+  const [advance, setAdvance] = useState<AdvanceForm>(() => advanceFormOf(original?.advance));
   // A new service starts on every resource there is; an edit, on its own.
   const [picked, setPicked] = useState<string[]>(
     original?.resourceIds ?? props.resources.map((r) => r.id),
@@ -1177,6 +1526,10 @@ function ServiceForm(props: {
   const stepMinutes = minutesValue(step, 5, 1440);
   const bufferMinutes = minutesValue(buffer, 0, 1440);
   const pricePaise = paiseOf(price);
+  // A free service takes no advance: the choice is kept, but none is what's shown and saved.
+  const free = pricePaise === 0;
+  const kind = free ? 'none' : advance.kind;
+  const asked = advanceFrom(advance, pricePaise);
   const save = useMutation({
     mutationFn: () => {
       const body = {
@@ -1187,6 +1540,7 @@ function ServiceForm(props: {
         bufferMinutes: bufferMinutes!,
         pricePaise: pricePaise!,
         resourceIds,
+        advance: asked.advance!,
       };
       return original
         ? patch(`/api/bots/${props.botId}/booking-services/${original.id}`, body)
@@ -1206,9 +1560,14 @@ function ServiceForm(props: {
           ? 'Buffer: a whole number of minutes, from 0 to 1,440.'
           : price.trim() !== '' && pricePaise === null
             ? 'Price: rupees, like 1200 or 99.50.'
-            : resourceIds.length === 0
-              ? 'Choose at least one resource that does it.'
-              : null;
+            : asked.problem !== null
+              ? asked.problem
+              : resourceIds.length === 0
+                ? 'Choose at least one resource that does it.'
+                : null;
+  // Only once something is typed, like the price: an empty box is just not filled in yet.
+  const advanceWrong =
+    asked.problem !== null && (kind === 'fixed' ? advance.amount : advance.percent).trim() !== '';
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (problem || pricePaise === null || save.isPending) return;
@@ -1244,6 +1603,67 @@ function ServiceForm(props: {
           />
         </Field>
       </div>
+      <div className="builder-field-grid">
+        <Field
+          label="Advance"
+          hint={
+            free
+              ? 'A free service takes no advance.'
+              : 'Paid in the chat, through your Razorpay account, before the booking is confirmed.'
+          }
+        >
+          <select
+            value={kind}
+            disabled={free}
+            onChange={(e) =>
+              setAdvance({ ...advance, kind: e.target.value as AdvanceForm['kind'] })
+            }
+          >
+            {ADVANCE_KINDS.map((k) => (
+              <option key={k.value} value={k.value}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {kind === 'fixed' ? (
+          <Field label="Advance amount (₹)" hint="From ₹1 up to the price.">
+            <input
+              type="text"
+              inputMode="decimal"
+              required
+              autoComplete="off"
+              placeholder="500"
+              value={advance.amount}
+              aria-invalid={advanceWrong}
+              onChange={(e) => setAdvance({ ...advance, amount: e.target.value })}
+            />
+          </Field>
+        ) : kind === 'percent' ? (
+          <Field label="Advance (%)" hint="Of the price, rounded up to whole rupees.">
+            <input
+              type="number"
+              inputMode="numeric"
+              required
+              min={1}
+              max={100}
+              step={1}
+              placeholder="30"
+              value={advance.percent}
+              aria-invalid={advanceWrong}
+              onChange={(e) => setAdvance({ ...advance, percent: e.target.value })}
+            />
+          </Field>
+        ) : null}
+      </div>
+      {kind !== 'none' && props.payments ? (
+        <p className="small bk-advance-note">
+          <TriangleExclamationPoint aria-hidden="true" />
+          {props.payments === 'failing'
+            ? 'Razorpay isn’t accepting the saved keys: until it does, customers can’t pay this advance.'
+            : 'No Razorpay account is connected yet: until one is (under Payments, above), this service can’t be booked in the chat.'}
+        </p>
+      ) : null}
       <Field label="Description" hint="Optional: one line the bot can use to describe it.">
         <input
           type="text"

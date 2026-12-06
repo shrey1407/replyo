@@ -132,6 +132,9 @@ const ACTION_WORDS: Record<string, string> = {
   'booking.approved': 'approved a booking',
   'booking.declined': 'declined a booking',
   'booking.marked': 'marked how a booking went',
+  'booking.refunded': "refunded a booking's advance",
+  'booking_payments.connected': 'connected Razorpay for bookings',
+  'booking_payments.disconnected': 'disconnected Razorpay for bookings',
 };
 export const actionWords = (action: string) => ACTION_WORDS[action] ?? action;
 
@@ -169,6 +172,10 @@ export function paiseOf(text: string): number | null {
   if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(cleaned)) return null;
   return Math.round(Number(cleaned) * 100);
 }
+
+/** Paise as a rupee box shows them, the way paiseOf reads them back: "1200", "99.50". */
+export const rupeesInput = (paise: number) =>
+  paise % 100 === 0 ? String(paise / 100) : (paise / 100).toFixed(2);
 
 /** 90 → "1 hour 30 minutes", 2880 → "2 days", 0 → "no time". */
 export function minutesInWords(total: number): string {

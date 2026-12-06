@@ -1,23 +1,36 @@
 /**
  * The dashboard's bookings sums (docs/BOOKINGS.md): rupees from paise, times on the bot's clock
- * ("Sat 28 Nov, 6–7 pm"), opening hours read like packages/core reads them, and where each
- * booking sits on the day grid. Kolkata is UTC+5:30 all year; 28 Nov 2026 is a Saturday.
+ * ("Sat 28 Nov, 6–7 pm"), opening hours read like packages/core reads them, where each booking
+ * sits on the day grid, and (milestone 2) advances: how they're typed, said and shown, and which
+ * money actions show. Kolkata is UTC+5:30 all year; 28 Nov 2026 is a Saturday.
  */
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/api';
 import {
+  advanceFormOf,
+  advanceFrom,
+  advanceLabel,
   bookingsIn,
+  canRefund,
   closedSpans,
+  dayPaymentLookOf,
   FALLBACK_HOURS,
   gridRange,
+  LEGEND,
+  LOOKS,
   lookOf,
   onDay,
   openSpans,
+  paymentLookOf,
+  paymentsProblem,
   placeBookings,
   problemText,
+  waitingOnPayments,
   weeklySummary,
+  type AdvanceForm,
 } from '../src/bookings';
 import {
+  actionWords,
   clockLabel,
   dayLabel,
   instantAt,
@@ -27,12 +40,13 @@ import {
   minutesIntoDay,
   paiseOf,
   rupees,
+  rupeesInput,
   slotLabel,
   timeRangeLabel,
   todayIn,
   wallClock,
 } from '../src/format';
-import type { Booking, OpeningHours } from '../src/types';
+import type { Booking, BookingPayments, OpeningHours, PaymentStatus } from '../src/types';
 
 const IST = 'Asia/Kolkata';
 /** "2026-11-28T18:00" on Kolkata's clock, as an ISO instant. */
@@ -61,6 +75,9 @@ function booking(change: Partial<Booking>): Booking {
     source: 'dashboard',
     conversationId: null,
     pricePaise: 120_000,
+    advancePaise: 0,
+    paymentStatus: 'none',
+    paidAt: null,
     createdAt: ist('2026-11-27T10:00'),
     cancelledAt: null,
     cancelReason: null,
@@ -87,6 +104,13 @@ describe('money', () => {
     expect(paiseOf('12.345')).toBeNull();
     expect(paiseOf('twelve')).toBeNull();
     expect(paiseOf('-5')).toBeNull();
+  });
+
+  it('puts paise back in a rupee box the way it reads them', () => {
+    expect(rupeesInput(120_000)).toBe('1200');
+    expect(rupeesInput(9_950)).toBe('99.50');
+    expect(rupeesInput(0)).toBe('0');
+    for (const paise of [100, 50_050, 1]) expect(paiseOf(rupeesInput(paise))).toBe(paise);
   });
 });
 
@@ -274,5 +298,210 @@ describe('refusals', () => {
     expect(problemText(new ApiError(400, 'invalid_input', 'Name is too long.'))).toBe(
       'Name is too long.',
     );
+  });
+
+  it('says the payment refusals plainly, and keeps the API’s words where they say more', () => {
+    expect(problemText(new ApiError(422, 'live_keys', 'live_keys'))).toBe(
+      'That is a live key. Replyo takes test-mode keys only (rzp_test_…).',
+    );
+    expect(problemText(new ApiError(422, 'keys_rejected', 'keys_rejected'))).toBe(
+      "Razorpay didn't accept that key id and secret. Copy them again from Razorpay's dashboard (Settings → API keys).",
+    );
+    for (const code of [
+      'nothing_to_refund',
+      'payments_unavailable',
+      'razorpay_failed',
+      'razorpay_unreachable',
+    ]) {
+      const said = problemText(new ApiError(409, code, code));
+      expect(said).not.toBe(code);
+      expect(said.length).toBeGreaterThan(20);
+    }
+    // Which payments or refunds are still open: only the API knows.
+    const pending = 'Two bookings are still waiting for payment. Try again once they are settled.';
+    expect(problemText(new ApiError(409, 'payments_pending', pending))).toBe(pending);
+  });
+});
+
+describe('advances', () => {
+  const fixed = (amount: string): AdvanceForm => ({ kind: 'fixed', amount, percent: '' });
+  const percent = (value: string): AdvanceForm => ({ kind: 'percent', amount: '', percent: value });
+
+  it('reads the advance boxes as the API checks them', () => {
+    expect(advanceFrom({ kind: 'none', amount: '', percent: '' }, 120_000)).toEqual({
+      advance: { kind: 'none', value: null },
+      problem: null,
+    });
+    expect(advanceFrom({ kind: 'full', amount: '9', percent: '9' }, 120_000).advance).toEqual({
+      kind: 'full',
+      value: null,
+    });
+    expect(advanceFrom(fixed('500'), 120_000).advance).toEqual({ kind: 'fixed', value: 50_000 });
+    expect(advanceFrom(fixed('₹1,200'), 120_000).advance).toEqual({
+      kind: 'fixed',
+      value: 120_000,
+    });
+    expect(advanceFrom(fixed('99.50'), 120_000).advance).toEqual({ kind: 'fixed', value: 9_950 });
+    expect(advanceFrom(percent('30'), 120_000).advance).toEqual({ kind: 'percent', value: 30 });
+    expect(advanceFrom(percent('100'), 120_000).advance).toEqual({ kind: 'percent', value: 100 });
+  });
+
+  it('says what is wrong with a fixed sum or a percentage', () => {
+    expect(advanceFrom(fixed(''), 120_000).problem).toBe(
+      'Advance amount: rupees, like 500 or 99.50.',
+    );
+    expect(advanceFrom(fixed('0.50'), 120_000).problem).toBe('Advance amount: at least ₹1.');
+    expect(advanceFrom(fixed('1500'), 120_000).problem).toBe(
+      'Advance amount: no more than the price (₹1,200).',
+    );
+    // No price yet: the sum isn't held against one.
+    expect(advanceFrom(fixed('1500'), null).advance).toEqual({ kind: 'fixed', value: 150_000 });
+    for (const typed of ['0', '101', '12.5', '', 'half']) {
+      expect(advanceFrom(percent(typed), 120_000).problem).toBe(
+        'Advance (%): a whole number from 1 to 100.',
+      );
+    }
+  });
+
+  it('asks a free service for nothing, whatever was chosen', () => {
+    expect(advanceFrom(fixed('500'), 0)).toEqual({
+      advance: { kind: 'none', value: null },
+      problem: null,
+    });
+    expect(advanceFrom(percent('abc'), 0).problem).toBeNull();
+  });
+
+  it('puts a saved advance back in the boxes', () => {
+    expect(advanceFormOf(undefined)).toEqual({ kind: 'none', amount: '', percent: '' });
+    expect(advanceFormOf({ kind: 'fixed', value: 50_000 })).toEqual({
+      kind: 'fixed',
+      amount: '500',
+      percent: '',
+    });
+    expect(advanceFormOf({ kind: 'fixed', value: 9_950 }).amount).toBe('99.50');
+    expect(advanceFormOf({ kind: 'percent', value: 30 })).toEqual({
+      kind: 'percent',
+      amount: '',
+      percent: '30',
+    });
+  });
+
+  it('says the advance from the API’s own sum, never working it out again', () => {
+    expect(advanceLabel({ advance: { kind: 'fixed', value: 50_000 }, advancePaise: 50_000 })).toBe(
+      'Advance ₹500',
+    );
+    // 30% of ₹1,199 is ₹359.70: the API rounds it up to ₹360, and that's what is shown.
+    expect(advanceLabel({ advance: { kind: 'percent', value: 30 }, advancePaise: 36_000 })).toBe(
+      'Advance ₹360 (30%)',
+    );
+    expect(advanceLabel({ advance: { kind: 'full', value: null }, advancePaise: 120_000 })).toBe(
+      'Advance ₹1,200 (full price)',
+    );
+    expect(advanceLabel({ advance: { kind: 'none', value: null }, advancePaise: 0 })).toBeNull();
+  });
+
+  it('shows a booking’s advance in words, and nothing when there is none', () => {
+    const said: Record<Exclude<PaymentStatus, 'none'>, string> = {
+      awaiting: 'Awaiting payment',
+      paid: 'Paid',
+      refund_pending: 'Refunding',
+      refunded: 'Refunded',
+      refund_failed: 'Refund failed',
+      kept: 'Advance kept',
+    };
+    for (const [status, label] of Object.entries(said)) {
+      const look = paymentLookOf(
+        booking({ advancePaise: 50_000, paymentStatus: status as PaymentStatus }),
+      );
+      expect(look?.label).toBe(label);
+    }
+    expect(paymentLookOf(booking({ paymentStatus: 'refund_failed', advancePaise: 1 }))?.tone).toBe(
+      'bad',
+    );
+    expect(paymentLookOf(booking({}))).toBeNull();
+    expect(paymentLookOf(booking({ kind: 'block', paymentStatus: 'paid' }))).toBeNull();
+    // A status from a newer API shows nothing rather than breaking the page.
+    expect(paymentLookOf(booking({ paymentStatus: 'disputed' as PaymentStatus }))).toBeNull();
+  });
+
+  it('doesn’t repeat on the day what the status already says', () => {
+    const waiting = booking({
+      status: 'pending_payment',
+      paymentStatus: 'awaiting',
+      advancePaise: 50_000,
+    });
+    expect(dayPaymentLookOf(waiting)).toBeNull();
+    // The side panel still says it.
+    expect(paymentLookOf(waiting)?.label).toBe('Awaiting payment');
+    // Gone from the slot with the link still out: worth saying.
+    expect(dayPaymentLookOf({ ...waiting, status: 'expired' })?.label).toBe('Awaiting payment');
+    expect(dayPaymentLookOf(booking({ paymentStatus: 'paid', advancePaise: 50_000 }))?.label).toBe(
+      'Paid',
+    );
+  });
+
+  it('waits for payment between approval and confirmation, in the legend too', () => {
+    expect(lookOf(booking({ status: 'pending_payment' })).label).toBe('Waiting for payment');
+    expect(LEGEND.indexOf(LOOKS.pending_payment)).toBe(LEGEND.indexOf(LOOKS.pending_approval) + 1);
+    expect(LEGEND.indexOf(LOOKS.confirmed)).toBe(LEGEND.indexOf(LOOKS.pending_payment) + 1);
+  });
+
+  it('offers a refund only for an advance that came in and hasn’t gone back', () => {
+    const paid = { advancePaise: 50_000 };
+    expect(canRefund(booking({ ...paid, paymentStatus: 'paid' }))).toBe(true);
+    expect(canRefund(booking({ ...paid, paymentStatus: 'kept', status: 'cancelled' }))).toBe(true);
+    expect(canRefund(booking({ ...paid, paymentStatus: 'refund_failed' }))).toBe(true);
+    for (const status of ['none', 'awaiting', 'refund_pending', 'refunded'] as const) {
+      expect(canRefund(booking({ ...paid, paymentStatus: status }))).toBe(false);
+    }
+    expect(canRefund(booking({ advancePaise: 0, paymentStatus: 'paid' }))).toBe(false);
+    expect(canRefund(booking({ ...paid, kind: 'block', paymentStatus: 'paid' }))).toBe(false);
+  });
+
+  it('keeps asking while money is on its way, and stops once it has landed', () => {
+    expect(waitingOnPayments([booking({}), booking({ paymentStatus: 'awaiting' })])).toBe(true);
+    expect(waitingOnPayments([booking({ paymentStatus: 'refund_pending' })])).toBe(true);
+    expect(
+      waitingOnPayments(
+        (['paid', 'refunded', 'refund_failed', 'kept', 'none'] as const).map((paymentStatus) =>
+          booking({ paymentStatus }),
+        ),
+      ),
+    ).toBe(false);
+    expect(waitingOnPayments([])).toBe(false);
+  });
+
+  it('knows when advances can’t be taken: no account, or keys Razorpay refuses', () => {
+    const account: BookingPayments = {
+      connected: true,
+      provider: 'razorpay',
+      keyId: 'rzp_test_••••7890',
+      mode: 'test',
+      status: 'ok',
+      lastError: null,
+      webhookUrl: 'https://replyo.example/webhooks/razorpay/bookings/pa_1',
+      connectedAt: '2026-11-27T10:00:00Z',
+    };
+    expect(paymentsProblem(account)).toBeNull();
+    expect(paymentsProblem({ ...account, status: 'failing', lastError: 'Unauthorized' })).toBe(
+      'failing',
+    );
+    expect(
+      paymentsProblem({
+        ...account,
+        connected: false,
+        keyId: null,
+        status: null,
+        webhookUrl: null,
+      }),
+    ).toBe('not_connected');
+    // Not known yet: nothing to warn about.
+    expect(paymentsProblem(undefined)).toBeNull();
+  });
+
+  it('words the new audit actions', () => {
+    expect(actionWords('booking.refunded')).toBe("refunded a booking's advance");
+    expect(actionWords('booking_payments.connected')).toBe('connected Razorpay for bookings');
+    expect(actionWords('booking_payments.disconnected')).toBe('disconnected Razorpay for bookings');
   });
 });

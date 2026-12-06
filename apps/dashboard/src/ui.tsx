@@ -79,6 +79,19 @@ export function EmptyState(props: {
   );
 }
 
+/**
+ * Tokens, IDs and keys from Telegram, Meta and Razorpay, not a sign-in: browsers and password
+ * managers mistook these boxes for a login form and filled in the person's own email and
+ * password. With autoComplete="new-password" no saved password is offered; the data-* flags
+ * quiet 1Password, LastPass, Bitwarden.
+ */
+export const NOT_A_LOGIN = {
+  'data-1p-ignore': true,
+  'data-lpignore': 'true',
+  'data-bwignore': 'true',
+  'data-form-type': 'other',
+} as const;
+
 export function Field(props: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="field">

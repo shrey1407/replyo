@@ -19,20 +19,8 @@ import { useState, type FormEvent } from 'react';
 import { del, get, patch, post } from '../api';
 import { useCan } from '../session';
 import type { Bot, Channel, Source } from '../types';
-import { Badge, ConfirmDialog, ErrorNotice, Field, Loading } from '../ui';
+import { Badge, ConfirmDialog, ErrorNotice, Field, Loading, NOT_A_LOGIN } from '../ui';
 import { CardHead, CopyValue, useBot, useBotId } from './bot';
-
-/**
- * Tokens and IDs from Telegram and Meta, not a sign-in: browsers and password managers mistook
- * these boxes for a login form and filled in the person's own email and password. new-password
- * stops the saved password being offered; the data-* flags quiet 1Password, LastPass, Bitwarden.
- */
-const NOT_A_LOGIN = {
-  'data-1p-ignore': true,
-  'data-lpignore': 'true',
-  'data-bwignore': 'true',
-  'data-form-type': 'other',
-} as const;
 import { STATUS_LABEL, STATUS_TONE } from './bots';
 import { TestChat, WebPublish } from './bot-web';
 

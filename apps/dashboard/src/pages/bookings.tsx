@@ -11,7 +11,9 @@ import {
   MessageCircle,
   PhoneOff,
   Plus,
+  RotateCcw,
   ShieldCheck,
+  TriangleExclamationPoint,
   X,
 } from 'lucide-react';
 import {
@@ -30,7 +32,9 @@ import { Link, Navigate, useSearchParams } from 'react-router';
 import { post } from '../api';
 import {
   bookingsIn,
+  canRefund,
   closedSpans,
+  dayPaymentLookOf,
   DEFAULT_SETTINGS,
   FALLBACK_HOURS,
   gridRange,
@@ -41,6 +45,7 @@ import {
   MIN_CARD_MINUTES,
   onDay,
   openSpans,
+  paymentLookOf,
   placeBookings,
   problemCode,
   problemText,
@@ -64,6 +69,7 @@ import {
   minutesIntoDay,
   minutesOf,
   momentLabel,
+  rupees,
   slotLabel,
   timeRangeLabel,
   todayIn,
@@ -194,7 +200,7 @@ function BotDay(props: { bot: BotSummary; bots: BotSummary[] }) {
   const asked = params.get('date');
   const day = isDate(asked) ? asked : today;
   // The day is fetched once the bot's time zone is known (its days are on its clock).
-  const bookings = useDayBookings(setup.data ? botId : undefined, day);
+  const bookings = useDayBookings(setup.data ? botId : undefined, day, tz);
   const [showGone, setShowGone] = useState(false);
   const [opened, setOpened] = useState<{ id: string; day: string } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -374,6 +380,7 @@ function BotDay(props: { bot: BotSummary; bots: BotSummary[] }) {
                   setSaid(message);
                   refresh();
                 }}
+                onRefresh={refresh}
               />
             ) : null}
           </div>
@@ -783,10 +790,23 @@ function cardName(booking: Booking, day: string, timeZone: string): string {
     timeOf(booking, day, timeZone),
     look.label,
     booking.kind === 'booking' ? booking.serviceName : null,
+    dayPaymentLookOf(booking)?.label,
     booking.customerNotified === false ? 'customer not told' : null,
   ]
     .filter(Boolean)
     .join(', ');
+}
+
+/** How the advance stands, beside the status: its icon and word, in its own tone. */
+function PaymentTag(props: { booking: Booking; className: string }) {
+  const pay = dayPaymentLookOf(props.booking);
+  if (!pay) return null;
+  return (
+    <span className={`${props.className}${pay.tone ? ` is-${pay.tone}` : ''}`}>
+      <pay.icon aria-hidden="true" />
+      <span className="bk-card-label">{pay.label}</span>
+    </span>
+  );
 }
 
 function BookingCard(props: {
@@ -822,9 +842,12 @@ function BookingCard(props: {
       data-booking={b.id}
       onClick={(e) => props.onOpen(b, e.currentTarget)}
     >
+      {/* The advance shares the status's line, so a card needs no more height for it; short
+          cards keep both as icons (their words are in the name and on hover). */}
       <span className="bk-card-status">
         <Icon aria-hidden="true" />
         <span className="bk-card-label">{look.label}</span>
+        <PaymentTag booking={b} className="bk-card-pay" />
       </span>
       <span className="bk-card-who">{titleOf(b)}</span>
       <span className="bk-card-time">
@@ -881,6 +904,7 @@ function DayList(props: {
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
+                <PaymentTag booking={b} className="bk-row-pay" />
                 {b.customerNotified === false ? (
                   <span className="bk-card-flag">
                     <PhoneOff aria-hidden="true" />
@@ -906,13 +930,41 @@ type Action =
   | { kind: 'approve' }
   | { kind: 'decline' }
   | { kind: 'cancel'; reason: string }
-  | { kind: 'status'; status: 'completed' | 'no_show' };
+  | { kind: 'status'; status: 'completed' | 'no_show' }
+  | { kind: 'refund' };
 
 /** Whether the customer was told, if the answer says (else the refreshed booking will). */
 function toldIn(answer: unknown): boolean | undefined {
   const a = answer as { customerNotified?: boolean; booking?: { customerNotified?: boolean } };
   return a?.customerNotified ?? a?.booking?.customerNotified;
 }
+
+/** The booking as an action's answer has it (the booking, or `{ booking }`), as far as it says. */
+function answered(answer: unknown): Partial<Booking> {
+  const a = (answer ?? {}) as Partial<Booking> & { booking?: Partial<Booking> };
+  return a.booking ?? a;
+}
+
+/**
+ * After the team cancels or declines a booking whose advance was paid, where that money is: the
+ * API refunds it in full by itself (§11).
+ */
+function refundNote(after: Partial<Booking>, amount: string): string {
+  switch (after.paymentStatus) {
+    case 'refunded':
+      return ` Their ${amount} advance goes back to them in 5–7 working days.`;
+    case 'refund_pending':
+      return ` Their ${amount} advance is being refunded: Razorpay hasn't answered yet; Replyo tries again every minute.`;
+    case 'refund_failed':
+      return ` Refunding their ${amount} advance failed: an owner or admin can try again with “Refund advance”.`;
+    default:
+      return '';
+  }
+}
+
+/** A refund Razorpay turned down comes back as an answer, not an error: to the person, it failed. */
+const REFUND_REFUSED =
+  'Razorpay didn’t accept the refund just now. Try again in a while; if it keeps failing, check your Razorpay dashboard.';
 
 const CANCELLED_BY = { customer: 'the customer', team: 'your team', system: 'Replyo' } as const;
 
@@ -925,17 +977,25 @@ function BookingPanel(props: {
   narrow: boolean;
   onClose: () => void;
   onDone: (message: string) => void;
+  /** Fetch the day again, saying nothing: after a refusal, the booking may have moved on. */
+  onRefresh: () => void;
 }) {
   const b = props.booking;
   const tz = props.settings.timezone;
   const can = useCan();
+  // Money leaves the business's account: owners and admins only (§14).
+  const canSetup = can('bookings:setup');
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const [confirming, setConfirming] = useState<'cancel' | 'decline' | 'unblock' | null>(null);
+  const [confirming, setConfirming] = useState<'cancel' | 'decline' | 'unblock' | 'refund' | null>(
+    null,
+  );
   const [reason, setReason] = useState('');
   const look = lookOf(b);
+  const pay = paymentLookOf(b);
   const who = b.customerName?.trim() || 'the customer';
   const when = slotLabel(b.startsAt, b.endsAt, tz);
+  const advance = rupees(b.advancePaise);
   const started = props.now >= Date.parse(b.startsAt);
   const ended = props.now >= Date.parse(b.endsAt);
   // Waiting for approval past this, it is declined by itself (§3).
@@ -949,7 +1009,7 @@ function BookingPanel(props: {
   }, []);
 
   const act = useMutation({
-    mutationFn: (action: Action) => {
+    mutationFn: async (action: Action): Promise<unknown> => {
       const base = `/api/bots/${props.botId}/bookings/${b.id}`;
       switch (action.kind) {
         case 'approve':
@@ -960,31 +1020,55 @@ function BookingPanel(props: {
           return post<unknown>(`${base}/cancel`, action.reason ? { reason: action.reason } : {});
         case 'status':
           return post<unknown>(`${base}/status`, { status: action.status });
+        case 'refund': {
+          const answer = await post<unknown>(`${base}/refund`);
+          if (answered(answer).paymentStatus === 'refund_failed') throw new Error(REFUND_REFUSED);
+          return answer;
+        }
       }
     },
     onSuccess: (answer, action) => {
       setConfirming(null);
+      const after = answered(answer);
       const notTold =
         fromChat && toldIn(answer) === false
           ? ` The app didn’t allow telling ${who} now: call them.`
           : '';
-      const message =
-        b.kind === 'block'
-          ? `Removed the block on ${b.resourceName}, ${when}.`
-          : action.kind === 'approve'
-            ? `Approved ${who}: ${when}.${notTold}`
-            : action.kind === 'decline'
-              ? `Declined ${who}’s booking. The time is free again.${notTold}`
-              : action.kind === 'cancel'
-                ? `Cancelled ${who}’s booking. The time is free again.${notTold}`
-                : action.status === 'completed'
-                  ? `Marked ${who}’s booking as completed.`
-                  : `Marked ${who} as a no-show.`;
+      let message: string;
+      if (b.kind === 'block') {
+        message = `Removed the block on ${b.resourceName}, ${when}.`;
+      } else if (action.kind === 'approve') {
+        // With an advance, approving sends the payment link: confirmed once it's paid (§12).
+        const payFirst =
+          after.status === 'pending_payment'
+            ? ` It’s confirmed once they pay the ${rupees(after.advancePaise ?? b.advancePaise)} advance${notTold ? '' : ' through the link in their chat'}.`
+            : '';
+        message = `Approved ${who}: ${when}.${payFirst}${notTold}`;
+      } else if (action.kind === 'decline') {
+        message = `Declined ${who}’s booking. The time is free again.${refundNote(after, advance)}${notTold}`;
+      } else if (action.kind === 'cancel') {
+        message = `Cancelled ${who}’s booking. The time is free again.${refundNote(after, advance)}${notTold}`;
+      } else if (action.kind === 'refund') {
+        message =
+          after.paymentStatus === 'refund_pending'
+            ? "Refund started: Razorpay hasn't answered yet; Replyo tries again every minute."
+            : `Refund sent: ${advance} goes back to ${who} in 5–7 working days.`;
+      } else {
+        message =
+          action.status === 'completed'
+            ? `Marked ${who}’s booking as completed.`
+            : `Marked ${who} as a no-show.`;
+      }
       props.onDone(message);
     },
+    onError: () => props.onRefresh(),
   });
 
   const busy = act.isPending;
+  // The API's refusals in plain words, here and in the dialogs (problemText).
+  const problem = act.error
+    ? new Error(problemText(act.error, { settings: props.settings }))
+    : null;
   const actions: ReactNode[] = [];
   if (props.canWork && b.kind === 'block' && !isGone(b)) {
     actions.push(
@@ -1054,7 +1138,8 @@ function BookingPanel(props: {
         </button>,
       );
     }
-    if (b.status === 'confirmed' && !started) {
+    // One waiting for its advance can be cancelled too: its payment link is closed (§12).
+    if ((b.status === 'confirmed' || b.status === 'pending_payment') && !started) {
       actions.push(
         <button
           key="cancel"
@@ -1073,6 +1158,23 @@ function BookingPanel(props: {
       );
     }
   }
+  if (canSetup && canRefund(b)) {
+    actions.push(
+      <button
+        key="refund"
+        type="button"
+        className="secondary"
+        disabled={busy}
+        onClick={() => {
+          act.reset();
+          setConfirming('refund');
+        }}
+      >
+        <RotateCcw aria-hidden="true" />
+        Refund advance
+      </button>,
+    );
+  }
 
   const facts: [string, ReactNode][] = [
     ['When', when],
@@ -1081,6 +1183,24 @@ function BookingPanel(props: {
   if (b.kind === 'booking') {
     if (b.serviceName) facts.push(['Service', b.serviceName]);
     facts.push(['Price', priceLabel(b.pricePaise)]);
+    if (b.advancePaise > 0 || pay) {
+      facts.push([
+        'Advance',
+        <span className="bk-advance-fact" key="advance">
+          <span className="bk-price">{advance}</span>
+          {pay ? (
+            <Badge tone={pay.tone}>
+              <pay.icon aria-hidden="true" />
+              {pay.label}
+            </Badge>
+          ) : null}
+          {b.paidAt ? <span className="muted">paid {momentLabel(b.paidAt, tz)}</span> : null}
+          {b.status === 'pending_payment' && b.holdExpiresAt ? (
+            <span className="muted">held until {momentLabel(b.holdExpiresAt, tz)}</span>
+          ) : null}
+        </span>,
+      ]);
+    }
     facts.push(['Name', b.customerName?.trim() || '—']);
     if (b.customerPhone) {
       facts.push([
@@ -1174,12 +1294,37 @@ function BookingPanel(props: {
           {props.now < decideBy
             ? `If it isn’t approved by ${momentLabel(new Date(decideBy).toISOString(), tz)}, it is declined and ${who} is told.`
             : `It’s too close to the start now, so it will be declined and ${who} told.`}
+          {b.advancePaise > 0
+            ? ` Approving sends ${who} a payment link for the ${advance} advance: it’s confirmed once they pay.`
+            : ''}
         </p>
       ) : null}
       {b.status === 'held' ? (
         <p className="small muted">
           Held while {who} confirms in the chat. If they don’t, it is free again by itself.
         </p>
+      ) : null}
+      {b.status === 'pending_payment' ? (
+        <p className="small muted">
+          Waiting for {who} to pay the {advance} advance through the link in their chat. If it isn’t
+          paid in time, the time is free again by itself.
+        </p>
+      ) : null}
+      {b.paymentStatus === 'refund_pending' ? (
+        <p className="small muted">
+          Razorpay hasn’t confirmed the refund yet: Replyo asks again every minute.
+        </p>
+      ) : null}
+      {b.paymentStatus === 'refund_failed' ? (
+        <div className="notice warn bk-call" role="note">
+          <TriangleExclamationPoint aria-hidden="true" />
+          <span>
+            <strong>The refund of {advance} didn’t go through.</strong>{' '}
+            {canSetup
+              ? 'Try “Refund advance” again in a while, or check your Razorpay dashboard.'
+              : 'An owner or admin can try again.'}
+          </span>
+        </div>
       ) : null}
       <dl className="bk-facts">
         {facts.map(([term, value]) => (
@@ -1201,7 +1346,7 @@ function BookingPanel(props: {
           </Link>
         </p>
       ) : null}
-      {confirming ? null : <ErrorNotice error={act.error} />}
+      {confirming ? null : <ErrorNotice error={problem} />}
 
       <ConfirmDialog
         open={confirming === 'cancel'}
@@ -1210,7 +1355,7 @@ function BookingPanel(props: {
         cancelLabel="Keep it"
         danger
         busy={busy}
-        error={act.error}
+        error={problem}
         onCancel={() => setConfirming(null)}
         onConfirm={() => act.mutate({ kind: 'cancel', reason: reason.trim() })}
       >
@@ -1220,6 +1365,9 @@ function BookingPanel(props: {
             ? `We tell ${who} in their chat if the app allows it now; if not, you’ll see a reminder to call them.`
             : 'It was added by your team, so let them know yourself.'}
         </p>
+        {b.paymentStatus === 'paid' ? (
+          <p>Their {advance} advance is refunded in full, through Razorpay.</p>
+        ) : null}
         <Field label="Reason (optional)" hint="Kept with the booking.">
           <textarea
             rows={2}
@@ -1236,12 +1384,15 @@ function BookingPanel(props: {
         cancelLabel="Keep it waiting"
         danger
         busy={busy}
-        error={act.error}
+        error={problem}
         onCancel={() => setConfirming(null)}
         onConfirm={() => act.mutate({ kind: 'decline' })}
       >
         <p>
           {when} becomes free again, and {who} is told in their chat if the app allows it now.
+          {b.paymentStatus === 'paid'
+            ? ` Their ${advance} advance is refunded in full, through Razorpay.`
+            : ''}
         </p>
       </ConfirmDialog>
       <ConfirmDialog
@@ -1250,12 +1401,32 @@ function BookingPanel(props: {
         confirmLabel="Remove block"
         cancelLabel="Keep it"
         busy={busy}
-        error={act.error}
+        error={problem}
         onCancel={() => setConfirming(null)}
         onConfirm={() => act.mutate({ kind: 'cancel', reason: '' })}
       >
         <p>
           {b.resourceName} can be booked again {when}.
+        </p>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={confirming === 'refund'}
+        title={`Refund ${advance} to ${who}?`}
+        confirmLabel="Refund"
+        cancelLabel="Not now"
+        busy={busy}
+        error={problem}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => act.mutate({ kind: 'refund' })}
+      >
+        <p>
+          It goes back to {who} through your Razorpay account, usually in 5–7 working days. A refund
+          can’t be undone.
+        </p>
+        <p>
+          {b.status === 'confirmed' && !started
+            ? 'The booking stays as it is. To cancel it as well, use “Cancel booking” instead: that refunds the advance by itself.'
+            : 'The booking stays as it is.'}
         </p>
       </ConfirmDialog>
     </aside>

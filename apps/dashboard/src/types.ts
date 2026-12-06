@@ -380,6 +380,8 @@ export interface BookingSettings {
   minNoticeMinutes: number;
   holdMinutes: number;
   cancelDeadlineMinutes: number;
+  /** Milestone 2 (§11): cancelled at least this long before the start, the advance goes back. */
+  refundDeadlineMinutes: number;
   maxActivePerCustomer: number;
   approvalRequired: boolean;
   /** Read-only: the bot's hours' time zone (Asia/Kolkata unless set). */
@@ -397,6 +399,16 @@ export interface BookingResource {
   createdAt: string;
 }
 
+/**
+ * What a service asks for up front (§11): nothing, the whole price, a fixed sum, or a share of the
+ * price. A free service can only ask for nothing.
+ */
+export interface ServiceAdvance {
+  kind: 'none' | 'full' | 'fixed' | 'percent';
+  /** fixed: paise, from ₹1 (100) up to the price; percent: 1–100; none and full: null. */
+  value: number | null;
+}
+
 /** What a customer books: "5-a-side match · 60 min · ₹1,200". */
 export interface BookingService {
   id: string;
@@ -410,6 +422,27 @@ export interface BookingService {
   pricePaise: number;
   resourceIds: string[];
   active: boolean;
+  advance: ServiceAdvance;
+  /**
+   * Read-only: the advance worked out by the API from today's price (a percentage is rounded up
+   * to whole rupees, never past the price); 0 when there is none. Shown as it is, never redone.
+   */
+  advancePaise: number;
+}
+
+/** The business's own Razorpay account for advances (§11): one per account, test mode only. */
+export interface BookingPayments {
+  connected: boolean;
+  provider: 'razorpay';
+  /** Masked: "rzp_test_••••7890". The secrets are never sent back. */
+  keyId: string | null;
+  mode: 'test';
+  /** failing: Razorpay refused Replyo's calls with these keys (lastError says how). */
+  status: 'ok' | 'failing' | null;
+  lastError: string | null;
+  /** Where Razorpay sends payment events: pasted into its webhook settings. */
+  webhookUrl: string | null;
+  connectedAt: string | null;
 }
 
 export interface BookingSetup {
@@ -423,9 +456,24 @@ export interface BookingSetup {
   botHours?: OpeningHours | null;
 }
 
-/** held → confirmed (or pending_approval → confirmed) → completed | no_show; or cancelled, expired. */
+/**
+ * held → confirmed (or pending_approval → confirmed) → completed | no_show; or cancelled, expired.
+ * With an advance (§12), confirmed comes after pending_payment: the customer has a payment link,
+ * and the slot is theirs until it expires.
+ */
 export type BookingStatus =
-  'held' | 'pending_approval' | 'confirmed' | 'completed' | 'no_show' | 'cancelled' | 'expired';
+  | 'held'
+  | 'pending_approval'
+  | 'pending_payment'
+  | 'confirmed'
+  | 'completed'
+  | 'no_show'
+  | 'cancelled'
+  | 'expired';
+
+/** What happened to a booking's advance (§12); none when it has none. */
+export type PaymentStatus =
+  'none' | 'awaiting' | 'paid' | 'refund_pending' | 'refunded' | 'refund_failed' | 'kept';
 
 /** One resource, one time range, one customer and a status; or a block (no customer). */
 export interface Booking {
@@ -451,6 +499,10 @@ export interface Booking {
   source: 'chat' | 'dashboard';
   conversationId: string | null;
   pricePaise: number | null;
+  /** Worked out when the slot was held, like the price (§11); 0: no advance. */
+  advancePaise: number;
+  paymentStatus: PaymentStatus;
+  paidAt: string | null;
   createdAt: string;
   cancelledAt: string | null;
   cancelReason: string | null;
@@ -466,7 +518,7 @@ export interface BookingSlot {
   endsAt: string;
 }
 
-/** The API's refusals (`{ error: code, message }`), §7. */
+/** The API's refusals (`{ error: code, message }`), §7 and §14. */
 export type BookingErrorCode =
   | 'slot_taken'
   | 'outside_hours'
@@ -476,4 +528,12 @@ export type BookingErrorCode =
   | 'past_deadline'
   | 'has_bookings'
   | 'not_found'
-  | 'invalid_input';
+  | 'invalid_input'
+  // Milestone 2: advances, refunds and the payment account.
+  | 'nothing_to_refund'
+  | 'payments_unavailable'
+  | 'razorpay_failed'
+  | 'live_keys'
+  | 'keys_rejected'
+  | 'razorpay_unreachable'
+  | 'payments_pending';
