@@ -12,3 +12,10 @@ packages:
 onlyBuiltDependencies:
   - esbuild
 minimumReleaseAge: 1440
+
+# Security floors for packages we only get through others (`pnpm audit` in CI).
+overrides:
+  # ws before 8.23.0 answers pings without limit and can run out of memory
+  # (GHSA-37g9-w4hg-h9qr). engine.io-client, under the dashboard's socket.io-client,
+  # pins an older 8.x; 8.23 is the same major version.
+  'ws@>=8.0.0 <8.23.0': '^8.23.0'
