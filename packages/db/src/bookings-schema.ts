@@ -7,6 +7,7 @@ import { uuidv7 } from '@replyo/shared';
 import {
   bigint,
   boolean,
+  customType,
   integer,
   jsonb,
   pgTable,
@@ -14,6 +15,8 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 
 const id = () =>
   uuid('id')
@@ -36,6 +39,8 @@ export const bookingSettings = pgTable('booking_settings', {
   cancelDeadlineMinutes: integer('cancel_deadline_minutes').notNull().default(120),
   maxActivePerCustomer: integer('max_active_per_customer').notNull().default(2),
   approvalRequired: boolean('approval_required').notNull().default(false),
+  /** Milestone 2 (0030): a cancellation this long before the start gets the advance back. */
+  refundDeadlineMinutes: integer('refund_deadline_minutes').notNull().default(1440),
   ...timestamps,
 });
 
@@ -52,6 +57,10 @@ export const bookingResources = pgTable('booking_resources', {
   ...timestamps,
 });
 
+/** A service's advance (0030, §11): none, the full price, fixed paise, or a percentage. */
+export const ADVANCE_KINDS = ['none', 'full', 'fixed', 'percent'] as const;
+export type AdvanceKind = (typeof ADVANCE_KINDS)[number];
+
 /** What a customer books: a duration, a start step, a buffer after it, a price in paise. */
 export const bookingServices = pgTable('booking_services', {
   id: id(),
@@ -63,6 +72,9 @@ export const bookingServices = pgTable('booking_services', {
   stepMinutes: integer('step_minutes').notNull(),
   bufferMinutes: integer('buffer_minutes').notNull().default(0),
   pricePaise: bigint('price_paise', { mode: 'number' }).notNull().default(0),
+  /** fixed: paise; percent: 1–100; none and full: null. */
+  advanceKind: text('advance_kind', { enum: ADVANCE_KINDS }).notNull().default('none'),
+  advanceValue: bigint('advance_value', { mode: 'number' }),
   active: boolean('active').notNull().default(true),
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   ...timestamps,
@@ -81,6 +93,7 @@ export const bookingServiceResources = pgTable('booking_service_resources', {
 export const BOOKING_KINDS = ['booking', 'block'] as const;
 export const BOOKING_STATUSES = [
   'held',
+  'pending_payment',
   'pending_approval',
   'confirmed',
   'completed',
@@ -89,8 +102,22 @@ export const BOOKING_STATUSES = [
   'expired',
 ] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
-/** The statuses that keep a slot busy (a held one only until its hold runs out). */
-export const BUSY_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
+/**
+ * The statuses that keep a slot busy (a held one only until its hold runs out; one waiting for
+ * its payment until the worker has asked Razorpay and let it go).
+ */
+export const BUSY_STATUSES = ['held', 'pending_payment', 'pending_approval', 'confirmed'] as const;
+/** A booking's advance, summed up from its payments (0030, §13). */
+export const PAYMENT_STATUSES = [
+  'none',
+  'awaiting',
+  'paid',
+  'refund_pending',
+  'refunded',
+  'refund_failed',
+  'kept',
+] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export const BOOKING_SOURCES = ['chat', 'dashboard'] as const;
 export const CANCELLED_BY = ['customer', 'team', 'system'] as const;
 
@@ -126,6 +153,15 @@ export const bookings = pgTable('bookings', {
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
   cancelReason: text('cancel_reason'),
   cancelledBy: text('cancelled_by', { enum: CANCELLED_BY }),
+  /** Milestone 2 (0030): the advance, worked out when the slot was held. 0: none. */
+  advancePaise: bigint('advance_paise', { mode: 'number' }).notNull().default(0),
+  paymentStatus: text('payment_status', { enum: PAYMENT_STATUSES }).notNull().default('none'),
+  /** The Razorpay payment link sent for it, and its address. */
+  paymentLinkId: text('payment_link_id'),
+  paymentLinkUrl: text('payment_link_url'),
+  paidAt: timestamp('paid_at', { withTimezone: true }),
+  /** When the customer was told that cancelling now keeps the advance. */
+  cancelWarnedAt: timestamp('cancel_warned_at', { withTimezone: true }),
   ...timestamps,
 });
 
@@ -149,4 +185,80 @@ export const bookingSlotOffers = pgTable('booking_slot_offers', {
   slots: jsonb('slots').$type<OfferedSlot[]>().notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   ...timestamps,
+});
+
+// ---- Milestone 2: the advance (migration 0030, docs/BOOKINGS.md §11–§14) ----
+
+/** The business's own Razorpay account, one per Replyo account; secrets sealed (D-044). */
+export const bookingPaymentAccounts = pgTable('booking_payment_accounts', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  provider: text('provider', { enum: ['razorpay'] })
+    .notNull()
+    .default('razorpay'),
+  /** Names the account in its webhook's address; never the tenant's ID. */
+  publicId: text('public_id').notNull(),
+  keyId: text('key_id').notNull(),
+  keySecretCiphertext: bytea('key_secret_ciphertext').notNull(),
+  webhookSecretCiphertext: bytea('webhook_secret_ciphertext').notNull(),
+  keyVersion: integer('key_version').notNull(),
+  mode: text('mode', { enum: ['test'] })
+    .notNull()
+    .default('test'),
+  status: text('status', { enum: ['ok', 'failing'] })
+    .notNull()
+    .default('ok'),
+  lastError: text('last_error'),
+  connectedBy: uuid('connected_by'),
+  connectedAt: timestamp('connected_at', { withTimezone: true }).notNull().defaultNow(),
+  ...timestamps,
+});
+
+export const BOOKING_PAYMENT_STATUSES = [
+  'captured',
+  'refund_pending',
+  'refunded',
+  'refund_failed',
+] as const;
+export const REFUND_REASONS = [
+  'customer_cancelled',
+  'team_cancelled',
+  'booking_gone',
+  'slot_taken',
+  'double_payment',
+  'manual',
+] as const;
+export type RefundReason = (typeof REFUND_REASONS)[number];
+
+/** A payment Replyo believed (Razorpay's API said captured): kept, or refunded. */
+export const bookingPayments = pgTable('booking_payments', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  botId: uuid('bot_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  provider: text('provider', { enum: ['razorpay'] })
+    .notNull()
+    .default('razorpay'),
+  providerPaymentId: text('provider_payment_id').notNull(),
+  paymentLinkId: text('payment_link_id'),
+  amountPaise: bigint('amount_paise', { mode: 'number' }).notNull(),
+  status: text('status', { enum: BOOKING_PAYMENT_STATUSES }).notNull(),
+  refundReason: text('refund_reason', { enum: REFUND_REASONS }),
+  refundId: text('refund_id'),
+  refundedPaise: bigint('refunded_paise', { mode: 'number' }).notNull().default(0),
+  refundAttempts: integer('refund_attempts').notNull().default(0),
+  nextRefundAt: timestamp('next_refund_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  paidAt: timestamp('paid_at', { withTimezone: true }).notNull(),
+  refundedAt: timestamp('refunded_at', { withTimezone: true }),
+  ...timestamps,
+});
+
+/** Razorpay's webhook deliveries to an account, by event ID: each acted on once. */
+export const bookingPaymentEvents = pgTable('booking_payment_events', {
+  id: id(),
+  tenantId: uuid('tenant_id').notNull(),
+  eventId: text('event_id').notNull(),
+  event: text('event').notNull(),
+  receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -203,6 +203,8 @@ export const NOTIFICATION_KINDS = [
   'page_gone',
   'booking_new',
   'booking_cancelled',
+  // Milestone 2 (0030): a booking's refund kept failing; the subject is the booking.
+  'booking_refund_failed',
 ] as const;
 
 /**

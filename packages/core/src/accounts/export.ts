@@ -370,6 +370,7 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'cancel_deadline_minutes',
       'max_active_per_customer',
       'approval_required',
+      'refund_deadline_minutes',
       'created_at',
       'updated_at',
     ],
@@ -393,6 +394,8 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'step_minutes',
       'buffer_minutes',
       'price_paise',
+      'advance_kind',
+      'advance_value',
       'active',
       'archived_at',
       'created_at',
@@ -437,10 +440,73 @@ export const EXPORT_DATASETS: readonly Dataset[] = [
       'cancelled_at',
       'cancel_reason',
       'cancelled_by',
+      'advance_paise',
+      'payment_status',
+      'payment_link_id',
+      'payment_link_url',
+      'paid_at',
+      'cancel_warned_at',
       'created_at',
       'updated_at',
     ],
     skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
+    // Advances paid through the business's own Razorpay: Razorpay's IDs and amounts, never the
+    // payer's card, phone or email (Replyo never had them).
+    file: 'bookings/payments.jsonl',
+    table: 'booking_payments',
+    columns: [
+      'id',
+      'bot_id',
+      'booking_id',
+      'provider',
+      'provider_payment_id',
+      'payment_link_id',
+      'amount_paise',
+      'status',
+      'refund_reason',
+      'refund_id',
+      'refunded_paise',
+      'refund_attempts',
+      'next_refund_at',
+      'last_error',
+      'paid_at',
+      'refunded_at',
+      'created_at',
+      'updated_at',
+    ],
+    skipped: { tenant_id: ACCOUNT_ID },
+  },
+  {
+    // Which Razorpay account took the advances: never its secrets.
+    file: 'bookings/payment-account.jsonl',
+    table: 'booking_payment_accounts',
+    columns: [
+      'id',
+      'provider',
+      'key_id',
+      'mode',
+      'status',
+      'last_error',
+      'connected_by',
+      'connected_at',
+      'created_at',
+      'updated_at',
+    ],
+    masked: {
+      key_id: {
+        sql: `'rzp_test_••••' || right("key_id", 4)`,
+        why: 'its last 4 characters only, as the dashboard shows it',
+      },
+    },
+    skipped: {
+      tenant_id: ACCOUNT_ID,
+      public_id: 'a part of our webhook address',
+      key_secret_ciphertext: 'secret',
+      webhook_secret_ciphertext: 'secret',
+      key_version: 'internal bookkeeping',
+    },
   },
   {
     file: 'usage/ai-replies.jsonl',
@@ -538,6 +604,7 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   daily_costs: 'sums worked out from the AI records and messages, which are exported',
   usage_alerts: 'a note of which usage emails were sent',
   booking_slot_offers: 'the slots a chat was just shown, kept 15 minutes',
+  booking_payment_events: "Razorpay's webhook event IDs, kept only to ignore repeats",
 };
 
 const README = `Everything in a Replyo account
@@ -557,7 +624,8 @@ conversation's id.
   leads.jsonl, tickets.jsonl   what the bots collected
   orders/                      imported orders and products
   bookings/                    what can be booked (resources, services, settings) and the
-                               bookings and blocks, with customers' names and phones
+                               bookings and blocks, with customers' names and phones; advances
+                               paid and refunded through your Razorpay (never its keys)
   usage/                       AI replies (tokens and cost, never text) and tool calls
   billing/                     the account's subscriptions on Razorpay (never card details)
   audit-log.jsonl              who on the team did what

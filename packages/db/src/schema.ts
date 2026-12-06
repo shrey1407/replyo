@@ -33,6 +33,9 @@ import {
 } from './skills-schema.js';
 import { subscriptions } from './billing-schema.js';
 import {
+  bookingPaymentAccounts,
+  bookingPaymentEvents,
+  bookingPayments,
   bookingResources,
   bookings,
   bookingServiceResources,
@@ -541,6 +544,9 @@ export const tenantTables = {
   bookingServiceResources,
   bookings,
   bookingSlotOffers,
+  bookingPaymentAccounts,
+  bookingPayments,
+  bookingPaymentEvents,
 };
 
 // ---- Phase 4: the dashboard (sign-in, roles, audit log) ----
