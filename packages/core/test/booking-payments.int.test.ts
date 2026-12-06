@@ -501,6 +501,32 @@ describe('a yes, a payment link, a payment (§12)', () => {
       'was already paid, so your second payment of ₹500 is being refunded in full',
     );
   });
+
+  it('watches for late money for half an hour after the payment, not after later edits', async () => {
+    const s = await turf('Turf Half Hour');
+    const chat = await chatOf(s.shop);
+    const booking = await paid(s, chat, slotAt(5, 12));
+    const lateChecks = async () =>
+      (
+        await pool.query<{ id: string }>(
+          `SELECT id FROM booking_payments_work(200, $1::uuid[]) WHERE kind = 'check_late'`,
+          [[s.shop.tenantId]],
+        )
+      ).rows.map((row) => row.id);
+    const paidAgo = (minutes: number) =>
+      s.shop.query((tx) =>
+        tx
+          .update(schema.bookings)
+          .set({ paidAt: new Date(Date.now() - minutes * 60_000) })
+          .where(eq(schema.bookings.id, booking.id)),
+      );
+    // Paid 10 minutes ago: still watched.
+    await paidAgo(10);
+    expect(await lateChecks()).toContain(booking.id);
+    // Paid 40 minutes ago, though the row changed just now (as a reminder changes it): not.
+    await paidAgo(40);
+    expect(await lateChecks()).not.toContain(booking.id);
+  });
 });
 
 describe('refunds by the rules of §11', () => {

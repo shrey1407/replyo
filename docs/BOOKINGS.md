@@ -376,10 +376,9 @@ link, and makes refunds fail.
     "… is being refunded in full").
 - An owner email when a request has waited 30 minutes for approval (once), counted from when it
   was made (the hold).
-- Meeting milestone 2: recording a reminder updates the booking's row, so for a paid booking
-  milestone 2's half-hour "late payment" check (which looks for rows changed lately) asks Razorpay
-  about its link again for half an hour. Harmless (a payment is believed once), but extra calls:
-  that check could look at when a booking was paid or ended instead of `updated_at`.
+- Meeting milestone 2: milestone 2's half-hour "late payment" check counts from when a booking
+  stopped waiting for its payment (paid, cancelled, or its link ran out), not from when its row
+  last changed, so recording a reminder doesn't make it ask Razorpay about the link again.
 - API: `GET /api/booking-templates` (bookings:read) → `{ reminder, update, guide }` (each
   `{ name, language } | null`; `guide`: the words and samples above); `PUT /api/booking-templates`
   (bookings:setup) `{ reminder?, update? }`, null takes one away. `Booking` gains

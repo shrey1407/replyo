@@ -225,13 +225,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     ORDER BY b.hold_expires_at
     LIMIT p_limit)
   UNION ALL
+  -- "Since" is when it stopped waiting for its payment (paid, cancelled, or its link ran out),
+  -- not updated_at: a reminder or any later edit of the row must not restart the half hour.
   (SELECT 'check_late'::text, b.tenant_id, b.id
      FROM bookings b
     WHERE b.status <> 'pending_payment'
       AND b.payment_link_id IS NOT NULL
-      AND b.updated_at > now() - interval '30 minutes'
+      AND GREATEST(b.paid_at, b.cancelled_at,
+                   CASE WHEN b.status = 'expired' THEN b.hold_expires_at END)
+          > now() - interval '30 minutes'
       AND (p_tenants IS NULL OR b.tenant_id = ANY (p_tenants))
-    ORDER BY b.updated_at
+    ORDER BY GREATEST(b.paid_at, b.cancelled_at,
+                      CASE WHEN b.status = 'expired' THEN b.hold_expires_at END)
     LIMIT p_limit)
   UNION ALL
   (SELECT 'refund'::text, p.tenant_id, p.id
