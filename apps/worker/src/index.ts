@@ -100,11 +100,16 @@ const razorpay =
       })
     : null;
 
+// Bookings' advances (docs/BOOKINGS.md §12) go to each business's own Razorpay, at this API:
+// the real one, or the fake in mock-channels. Each business's keys are in its payment account.
+const razorpayBaseUrl = config.RAZORPAY_API_BASE_URL ?? 'https://api.razorpay.com';
+
 const core = {
   db,
   keyring,
   mailer,
   razorpay,
+  razorpayBaseUrl,
   // Owners' emails link to the dashboard when the worker knows where it is.
   ...(config.DASHBOARD_URL ? { dashboardUrl: config.DASHBOARD_URL } : {}),
   telegramBaseUrl: config.TELEGRAM_API_BASE_URL,
@@ -142,6 +147,8 @@ const core = {
       ...(config.SHOPIFY_API_BASE_URL
         ? { shopify: { baseUrl: (shop: string) => `${config.SHOPIFY_API_BASE_URL}/${shop}` } }
         : {}),
+      // A booking's payment link is made when the customer says yes (bookings' advances).
+      payments: { razorpayBaseUrl },
     },
   }),
   logger,

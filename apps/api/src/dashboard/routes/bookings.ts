@@ -6,22 +6,30 @@ import {
   bookingDayRange,
   bookingToday,
   cancelByTeam,
+  connectPaymentAccount,
   createBlock,
   createResource,
   createService,
   createTeamBooking,
   declineBooking,
+  disconnectPaymentAccount,
+  getBooking,
   getBookingSetup,
   getLiveBot,
   listBookings,
   markBookingStatus,
+  paymentAccountView,
   recordAudit,
+  refundBooking,
   saveBookingSettings,
+  settlePaymentWork,
   teamSlots,
   updateResource,
   updateService,
   type AuditAction,
   type AuditDetails,
+  type PaymentServices,
+  type PaymentWork,
 } from '@replyo/core';
 import { isUuid } from '@replyo/shared';
 import type { Request, Response } from 'express';
@@ -32,11 +40,12 @@ import { HttpError, queryString } from '../http.js';
 import { idParam, readBody } from '../input.js';
 
 /**
- * Bookings in the dashboard (docs/BOOKINGS.md §7): a bot's booking setup (owners and admins),
- * its calendar, and the team's work on it — a booking taken by phone, a block, approving,
+ * Bookings in the dashboard (docs/BOOKINGS.md §7, §14): a bot's booking setup (owners and
+ * admins), its calendar, and the team's work on it — a booking taken by phone, a block, approving,
  * declining, cancelling (the customer is told in their chat when the app allows), marking what
- * happened. The rules all live in core/bookings; here are the routes, who may call them, the
- * audit log (IDs and statuses only, never the customer) and the live hint `booking.updated`.
+ * happened; and the account's own Razorpay for advances, and refunds. The rules all live in
+ * core/bookings; here are the routes, who may call them, the audit log (IDs and statuses only,
+ * never the customer or a key) and the live hint `booking.updated`.
  */
 
 const BASE = '/api/bots/:botId';
@@ -46,12 +55,31 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const CancelBody = z.object({ reason: z.string().trim().max(300).optional() }).strict();
 const StatusBody = z.object({ status: z.enum(['completed', 'no_show']) }).strict();
+/** Nothing to choose: what is left of the advance goes back (§14). */
+const RefundBody = z.object({}).strict();
 
 const realDate = (value: string) =>
   DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 
 export function bookingRoutes(ctx: DashboardContext): RouteSpec[] {
   const { db } = ctx;
+  /** The business's own Razorpay, at the real API or the fake (RAZORPAY_API_BASE_URL). */
+  const payments: PaymentServices = {
+    keyring: ctx.keyring,
+    razorpayBaseUrl: ctx.config.RAZORPAY_API_BASE_URL ?? 'https://api.razorpay.com',
+  };
+  /** Where Razorpay's webhooks reach the api: the account's webhook address starts here. */
+  const apiBaseUrl = ctx.config.APP_BASE_URL;
+
+  /** Refunds owed and links to close, once the change has committed (the worker keeps at it). */
+  async function settle(tenantId: string, work: PaymentWork[]) {
+    try {
+      await settlePaymentWork(db, tenantId, work, payments);
+    } catch (err) {
+      // Written down already: the worker's minute check tries again.
+      ctx.logger.warn({ err }, 'booking payment work failed; the worker will retry');
+    }
+  }
 
   /** The bot in the URL: a live bot of the session's account, else a 404. */
   async function botOf(req: Request, res: Response) {
@@ -281,14 +309,14 @@ export function bookingRoutes(ctx: DashboardContext): RouteSpec[] {
       body: 'json',
       async handler(req, res) {
         const who = await botOf(req, res);
-        const { result, sends } = await createBlock(
-          db,
-          who.tenantId,
-          who.botId,
-          req.body,
-          who.userId,
-        );
+        const {
+          result,
+          sends,
+          payments: work,
+        } = await createBlock(db, who.tenantId, who.botId, req.body, who.userId);
         await send(who.tenantId, sends);
+        // A block cancelling a paid booking refunds its advance in full (§11).
+        await settle(who.tenantId, work);
         await changed(
           who,
           'booking_block.created',
@@ -311,17 +339,27 @@ export function bookingRoutes(ctx: DashboardContext): RouteSpec[] {
         const who = await botOf(req, res);
         const id = idParam(req, 'bookingId', 'That booking');
         const { reason } = readBody(req, CancelBody);
-        const { result, sends } = await cancelByTeam(db, who.tenantId, who.botId, id, {
+        const {
+          result,
+          sends,
+          payments: work,
+        } = await cancelByTeam(db, who.tenantId, who.botId, id, {
           ...(reason ? { reason } : {}),
         });
         await send(who.tenantId, sends);
+        // The team cancelling refunds the advance in full (§11).
+        await settle(who.tenantId, work);
         await changed(
           who,
           'booking.cancelled',
           { type: 'booking', id },
-          { kind: result.kind, customerNotified: result.customerNotified ?? null },
+          {
+            kind: result.kind,
+            customerNotified: result.customerNotified ?? null,
+            refunds: work.filter((w) => w.kind === 'refund').length,
+          },
         );
-        res.json(result);
+        res.json(work.length > 0 ? await getBooking(db, who.tenantId, who.botId, id) : result);
       },
     },
     {
@@ -331,13 +369,14 @@ export function bookingRoutes(ctx: DashboardContext): RouteSpec[] {
       async handler(req, res) {
         const who = await botOf(req, res);
         const id = idParam(req, 'bookingId', 'That booking');
-        const { result, sends } = await approveBooking(db, who.tenantId, who.botId, id);
+        // With an advance not paid yet, approving sends the payment link (§12).
+        const { result, sends } = await approveBooking(db, who.tenantId, who.botId, id, payments);
         await send(who.tenantId, sends);
         await changed(
           who,
           'booking.approved',
           { type: 'booking', id },
-          { customerNotified: result.customerNotified ?? null },
+          { customerNotified: result.customerNotified ?? null, status: result.status },
         );
         res.json(result);
       },
@@ -349,15 +388,20 @@ export function bookingRoutes(ctx: DashboardContext): RouteSpec[] {
       async handler(req, res) {
         const who = await botOf(req, res);
         const id = idParam(req, 'bookingId', 'That booking');
-        const { result, sends } = await declineBooking(db, who.tenantId, who.botId, id);
+        const {
+          result,
+          sends,
+          payments: work,
+        } = await declineBooking(db, who.tenantId, who.botId, id);
         await send(who.tenantId, sends);
+        await settle(who.tenantId, work);
         await changed(
           who,
           'booking.declined',
           { type: 'booking', id },
           { customerNotified: result.customerNotified ?? null },
         );
-        res.json(result);
+        res.json(work.length > 0 ? await getBooking(db, who.tenantId, who.botId, id) : result);
       },
     },
     {
@@ -372,6 +416,85 @@ export function bookingRoutes(ctx: DashboardContext): RouteSpec[] {
         const booking = await markBookingStatus(db, who.tenantId, who.botId, id, status);
         await changed(who, 'booking.marked', { type: 'booking', id }, { status });
         res.json(booking);
+      },
+    },
+    {
+      // What is left of its advance, back through Razorpay (§14): a kept advance (a late
+      // cancellation, a no-show, a goodwill refund), or a refund that failed, tried again.
+      method: 'post',
+      path: `${BASE}/bookings/:bookingId/refund`,
+      access: 'bookings:setup',
+      body: 'json',
+      async handler(req, res) {
+        const who = await botOf(req, res);
+        const id = idParam(req, 'bookingId', 'That booking');
+        readBody(req, RefundBody);
+        const { payments: work } = await refundBooking(db, who.tenantId, who.botId, id);
+        await settle(who.tenantId, work);
+        const booking = await getBooking(db, who.tenantId, who.botId, id);
+        await changed(
+          who,
+          'booking.refunded',
+          { type: 'booking', id },
+          { paymentStatus: booking.paymentStatus },
+        );
+        res.json(booking);
+      },
+    },
+    // ---- The account's own Razorpay, for advances (§11, §14): one per account ----
+    {
+      method: 'get',
+      path: '/api/booking-payments',
+      access: 'bookings:read',
+      async handler(_req, res) {
+        const { tenantId } = member(res);
+        res.json(await paymentAccountView(db, tenantId, apiBaseUrl));
+      },
+    },
+    {
+      // Checked with Razorpay before it is saved; the secrets are sealed and never shown again.
+      method: 'put',
+      path: '/api/booking-payments',
+      access: 'bookings:setup',
+      body: 'json',
+      async handler(req, res) {
+        const { tenantId, user } = member(res);
+        const view = await connectPaymentAccount(db, tenantId, req.body, {
+          services: payments,
+          userId: user.id,
+          apiBaseUrl,
+        });
+        // The masked key id only: never a secret in the audit log.
+        await recordAudit(db, {
+          tenantId,
+          actorUserId: user.id,
+          action: 'booking_payments.connected',
+          targetType: 'booking_payment_account',
+          details: { provider: 'razorpay', keyId: view.keyId, mode: view.mode },
+        });
+        ctx.live.toAccount(tenantId, 'booking.updated', {});
+        res.json(view);
+      },
+    },
+    {
+      method: 'delete',
+      path: '/api/booking-payments',
+      access: 'bookings:setup',
+      async handler(_req, res) {
+        const { tenantId, user } = member(res);
+        const before = await paymentAccountView(db, tenantId, apiBaseUrl);
+        const view = await disconnectPaymentAccount(db, tenantId, apiBaseUrl);
+        if (before.connected) {
+          await recordAudit(db, {
+            tenantId,
+            actorUserId: user.id,
+            action: 'booking_payments.disconnected',
+            targetType: 'booking_payment_account',
+            details: { provider: 'razorpay', keyId: before.keyId },
+          });
+          ctx.live.toAccount(tenantId, 'booking.updated', {});
+        }
+        res.json(view);
       },
     },
   ];

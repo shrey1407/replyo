@@ -38,7 +38,10 @@ export type MaintenanceJobName =
   // Every week: websites read again, a few at a time (apps/worker/src/weekly-reads.ts).
   | 'recrawl-sources'
   // Every minute: holds that ran out, approvals nobody handled, old slot labels (bookings).
-  | 'bookings-sweep';
+  | 'bookings-sweep'
+  // Every minute: advances' payment links asked about at Razorpay, refunds retried (bookings
+  // milestone 2).
+  | 'booking-payments';
 
 export interface SendMessageJob {
   tenantId: string;

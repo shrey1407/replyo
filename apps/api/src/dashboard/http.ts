@@ -6,6 +6,8 @@ import {
   BotError,
   InboxError,
   MediaError,
+  PAYMENT_ACCOUNT_ERROR_STATUS,
+  PaymentAccountError,
   RazorpayError,
   SourceError,
   TelegramConnectError,
@@ -102,6 +104,10 @@ export const dashboardErrors: ErrorRequestHandler = (err: unknown, _req, res, ne
       undefined,
       err.bookings ? { bookings: err.bookings } : undefined,
     );
+  } else if (err instanceof PaymentAccountError) {
+    // The business's own Razorpay for advances (docs/BOOKINGS.md §14): live_keys and
+    // keys_rejected are 422, payments_pending 409.
+    mapped = new HttpError(PAYMENT_ACCOUNT_ERROR_STATUS[err.code], err.code, err.message);
   } else if (err instanceof BillingError) {
     // Plans and billing (D-110, D-111): 402 is "pay for more".
     const status = {

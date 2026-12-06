@@ -11,7 +11,9 @@ import {
   createRazorpayClient,
   createSafeFetcher,
   createSmtpMailer,
+  handleBookingPaymentWebhook,
   handleRazorpayEvent,
+  settlePaymentWork,
   verifyRazorpaySignature,
   dashboardLinks,
   existingAccountMessage,
@@ -396,6 +398,58 @@ export function createDashboard(deps: DashboardDependencies): Dashboard {
       } catch (err) {
         // Razorpay retries anything but a 2xx for a day: nothing is lost.
         logger.warn({ err, event_id: eventId }, 'razorpay webhook failed');
+        res.status(503).end();
+      }
+    },
+  );
+  // A business's own Razorpay, for bookings' advances (docs/BOOKINGS.md §12, §14). The address
+  // names the payment account (its public ID, never the account), whose own webhook secret
+  // checks the signature over the raw body. Then the link it names is fetched from Razorpay
+  // before anything is believed; a repeated event is skipped.
+  const bookingPayments = {
+    keyring: ctx.keyring,
+    razorpayBaseUrl: config.RAZORPAY_API_BASE_URL ?? 'https://api.razorpay.com',
+  };
+  router.post(
+    '/webhooks/razorpay/bookings/:publicId',
+    express.raw({ type: () => true, limit: '256kb' }),
+    async (req, res) => {
+      const publicId = String(req.params.publicId);
+      const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const eventId = req.get('x-razorpay-event-id') ?? '';
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(publicId) || !/^[A-Za-z0-9_-]{1,100}$/.test(eventId)) {
+        res.status(401).end();
+        return;
+      }
+      try {
+        const done = await handleBookingPaymentWebhook(
+          { db, pool, services: bookingPayments },
+          { publicId, rawBody: raw, signature: req.get('x-razorpay-signature'), eventId },
+        );
+        // An unknown address and a bad signature look the same from outside.
+        if (done.result === 'unknown_account' || done.result === 'bad_signature') {
+          res.status(401).end();
+          return;
+        }
+        if (done.result === 'malformed') {
+          res.status(400).end();
+          return;
+        }
+        for (const messageId of done.sends) await ctx.queueSend(done.tenantId!, messageId);
+        if (done.changed && done.botId) {
+          ctx.live.toAccount(done.tenantId!, 'booking.updated', { botId: done.botId });
+        }
+        logger.info({ event_id: eventId, result: done.result }, 'booking payment webhook');
+        res.json({ ok: true });
+        // Refunds owed (a late or double payment): tried now; the worker keeps at it.
+        if (done.work.length > 0) {
+          void settlePaymentWork(db, done.tenantId!, done.work, bookingPayments).catch(
+            (err: unknown) => logger.warn({ err }, 'booking refund will be retried'),
+          );
+        }
+      } catch (err) {
+        // Razorpay retries anything but a 2xx for a day: nothing is lost.
+        logger.warn({ err, event_id: eventId }, 'booking payment webhook failed');
         res.status(503).end();
       }
     },

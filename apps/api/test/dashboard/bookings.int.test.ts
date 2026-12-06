@@ -152,6 +152,8 @@ async function chatBooking(
 }
 
 const BOOKING_KEYS = [
+  // Milestone 2 (§14): the advance and its payment.
+  'advancePaise',
   'blockReason',
   'cancelReason',
   'cancelledAt',
@@ -165,6 +167,8 @@ const BOOKING_KEYS = [
   'id',
   'kind',
   'note',
+  'paidAt',
+  'paymentStatus',
   'phoneVerified',
   'pricePaise',
   'reference',
@@ -182,7 +186,8 @@ describe('the booking setup', () => {
     const setup = await owner.client.get<Setup>(`${base()}/booking-setup`);
     expect(setup.status).toBe(200);
     expect(setup.body).toEqual({
-      settings: { ...SETTINGS, enabled: false, timezone: TZ },
+      // Milestone 2: a cancellation a day ahead gets the advance back, by default.
+      settings: { ...SETTINGS, enabled: false, timezone: TZ, refundDeadlineMinutes: 1_440 },
       // The bot's own hours: a resource without its own uses them.
       botHours: { ...hours('06:00', '22:00'), holidays: [], special: [] },
       resources: [],
@@ -209,7 +214,8 @@ describe('the booking setup', () => {
       timezone: 'Europe/London',
     });
     expect(saved.status).toBe(200);
-    expect(saved.body).toEqual({ ...SETTINGS, timezone: TZ });
+    // A form from before milestone 2 leaves the refund deadline as it was.
+    expect(saved.body).toEqual({ ...SETTINGS, timezone: TZ, refundDeadlineMinutes: 1_440 });
     const bot = await owner.client.get<{ skills: Record<string, boolean> }>(base());
     expect(bot.body.skills.bookings).toBe(true);
   });
@@ -264,7 +270,14 @@ describe('the booking setup', () => {
     }
     const made = await owner.client.post<{ id: string }>(`${base()}/booking-services`, service);
     expect(made.status).toBe(201);
-    expect(made.body).toEqual({ id: made.body.id, ...service, active: true });
+    expect(made.body).toEqual({
+      id: made.body.id,
+      ...service,
+      active: true,
+      // Milestone 2: no advance unless the owner picks one.
+      advance: { kind: 'none', value: null },
+      advancePaise: 0,
+    });
     const changed = await owner.client.patch(`${base()}/booking-services/${made.body.id}`, {
       pricePaise: 60_000,
       description: '',

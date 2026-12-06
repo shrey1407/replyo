@@ -65,6 +65,11 @@ describe('role × route matrix (EC-I12, T-14)', () => {
         'post /api/bots/:botId/bookings/:bookingId/approve bookings:work',
         'post /api/bots/:botId/bookings/:bookingId/decline bookings:work',
         'post /api/bots/:botId/bookings/:bookingId/status bookings:work',
+        // Advances (§14): the account's own Razorpay and refunds are owners' and admins'.
+        'post /api/bots/:botId/bookings/:bookingId/refund bookings:setup',
+        'get /api/booking-payments bookings:read',
+        'put /api/booking-payments bookings:setup',
+        'delete /api/booking-payments bookings:setup',
       ]),
     );
     const mismatches: string[] = [];

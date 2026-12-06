@@ -11,6 +11,7 @@ import {
   runUsageAlerts,
   sendOutboundMessage,
   SendPacedError,
+  sweepBookingPayments,
   sweepBookings,
   WEEKLY_READS,
   type AiTurnDependencies,
@@ -79,6 +80,13 @@ export async function scheduleMaintenance(queues: Pick<Queues, 'maintenance'>): 
     { every: 60_000 },
     { name: 'bookings-sweep' },
   );
+  // Bookings' advances (docs/BOOKINGS.md §12): every waiting payment link asked about at
+  // Razorpay (no public address needed for webhooks), refunds that failed tried again.
+  await maintenance.upsertJobScheduler(
+    'booking-payments',
+    { every: 60_000 },
+    { name: 'booking-payments' },
+  );
 }
 
 /**
@@ -97,6 +105,11 @@ export function startJobWorkers(options: {
       mailer?: AlertMailer;
       /** Razorpay, when its keys are set: a deleted account's subscription is cancelled first. */
       razorpay?: RazorpayClient | null;
+      /**
+       * Where Razorpay's API is, for businesses' own accounts (bookings' advances): the real
+       * one, or the fake. Their keys come from each account's sealed payment account.
+       */
+      razorpayBaseUrl?: string;
       /** DASHBOARD_URL: owners' emails from the worker link to the dashboard when it's set. */
       dashboardUrl?: string;
     };
@@ -262,6 +275,22 @@ export function startJobWorkers(options: {
               declined: swept.declined,
               offersCleared: swept.offersCleared,
             };
+          }
+          // Bookings' advances: links asked about, slots let go, refunds tried (and the owners
+          // emailed, through the outbox, when one keeps failing).
+          if (job.name === 'booking-payments') {
+            const swept = await sweepBookingPayments(
+              {
+                ...deps,
+                services: {
+                  keyring: core.keyring,
+                  ...(core.razorpayBaseUrl ? { razorpayBaseUrl: core.razorpayBaseUrl } : {}),
+                },
+              },
+              { onlyTenants: options.maintenance!.onlyTenants },
+            );
+            for (const send of swept.sends) await enqueueSend(queues, send);
+            return { linksChecked: swept.linksChecked, refunds: swept.refunds };
           }
           // Phase 6: usage emails at 80 % and 100 % (D-113).
           if (job.name === 'usage-alerts') {
