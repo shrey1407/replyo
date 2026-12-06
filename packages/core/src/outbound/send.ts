@@ -6,6 +6,7 @@ import { isTestContact } from '../identity.js';
 import { telegramTokenContext } from '../telegram/connect.js';
 import { whatsAppTokenContext } from '../whatsapp/connect.js';
 import { htmlToWhatsApp } from '../whatsapp/render.js';
+import { templateOf, type MessageTemplate } from './queue.js';
 
 const { channels, contacts, conversations, messages, telegramBots, whatsappAccounts } = schema;
 
@@ -75,6 +76,8 @@ interface Snapshot {
   /** The app's token (Telegram, WhatsApp); the web needs none. */
   token: Buffer | null;
   phoneNumberId?: string;
+  /** WhatsApp after the 24 hours: the message's template goes instead of its text. */
+  template?: MessageTemplate;
 }
 
 /** What the app said when it accepted our message. */
@@ -152,13 +155,15 @@ export async function sendOutboundMessage(
         return stop('failed', 'channel_paused');
       }
       // WhatsApp: free-form replies only within 24 h of the customer's last message (§18.2);
-      // after that only approved templates, which arrive with the inbox (Phase 3).
+      // after that only an approved template — one a booking's message carries (BOOKINGS §15).
+      let template: MessageTemplate | undefined;
       if (
         channel.type === 'whatsapp' &&
         (!conversation.lastInboundAt ||
           Date.now() - conversation.lastInboundAt.getTime() > WHATSAPP_WINDOW_MS)
       ) {
-        return stop('cancelled', 'window_closed');
+        template = templateOf(message.payload);
+        if (!template) return stop('cancelled', 'window_closed');
       }
       return {
         snapshot: {
@@ -171,6 +176,7 @@ export async function sendOutboundMessage(
           conversationId: conversation.id,
           contactId: contact.id,
           token,
+          ...(template ? { template } : {}),
         },
       };
     },
@@ -229,13 +235,17 @@ export async function sendOutboundMessage(
     failure = err;
   }
 
-  // 4. Record what happened.
+  // 4. Record what happened. A template keeps its own words in the chat (what the customer got),
+  // and says it went as one.
   if (sent) {
     await setStatus({
       status: 'sent',
       providerMessageId: sent.providerMessageId,
       sentAt: sent.sentAt,
       errorCode: null,
+      ...(s.template
+        ? { text: s.template.text, payload: { ...s.payload, sent_as: 'template' } }
+        : {}),
     });
     return { status: 'sent' };
   }
@@ -372,6 +382,16 @@ async function sendWhatsApp(s: Snapshot, deps: SendDependencies): Promise<Accept
     phoneNumberId: s.phoneNumberId,
     accessToken: deps.keyring.open(s.token!, whatsAppTokenContext(s.channelId)),
   });
+  // One message, billed as a template; its words are Meta's, its blanks ours.
+  if (s.template) {
+    const { wamid } = await api.sendTemplate({
+      to: s.chatId,
+      name: s.template.name,
+      language: s.template.language,
+      bodyParameters: s.template.parameters,
+    });
+    return { providerMessageId: wamid, sentAt: new Date() };
+  }
   const text = s.payload.parse_mode === 'HTML' ? htmlToWhatsApp(s.text) : s.text;
   const parts = whatsapp
     .splitWhatsAppText(text)

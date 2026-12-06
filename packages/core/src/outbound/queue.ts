@@ -29,6 +29,39 @@ export interface QueueReplyInput {
   aiDraft?: { id: string; changed: number };
   /** A limit stopped the AI and this says so: it goes once while the limit lasts. */
   limitNotice?: 'reply_cap' | 'plan_limit';
+  /**
+   * WhatsApp: an approved template to send when WhatsApp takes nothing else — more than 24
+   * hours since the customer last wrote, by the time it goes out (docs/BOOKINGS.md §15).
+   * Inside the 24 hours the text goes, as usual: it is free, a template is not.
+   */
+  template?: MessageTemplate;
+}
+
+/** A WhatsApp template message: approved at Meta under a name and a language. */
+export interface MessageTemplate {
+  name: string;
+  language: string;
+  /** The body's {{1}}, {{2}}… in order, one line each. */
+  parameters: string[];
+  /** The same words filled in (Telegram HTML): what the chat keeps if the template goes. */
+  text: string;
+}
+
+/** A template kept in a message's payload, if it is a whole one (the payload is JSON). */
+export function templateOf(payload: Record<string, unknown>): MessageTemplate | undefined {
+  const t = payload.template as Partial<MessageTemplate> | undefined;
+  if (
+    typeof t !== 'object' ||
+    t === null ||
+    typeof t.name !== 'string' ||
+    typeof t.language !== 'string' ||
+    typeof t.text !== 'string' ||
+    !Array.isArray(t.parameters) ||
+    !t.parameters.every((p) => typeof p === 'string')
+  ) {
+    return undefined;
+  }
+  return { name: t.name, language: t.language, parameters: t.parameters, text: t.text };
 }
 
 /**
@@ -57,6 +90,7 @@ export async function queueReply(tx: TenantTx, input: QueueReplyInput): Promise<
         ...(input.agent ? { agent: input.agent } : {}),
         ...(input.aiDraft ? { ai_draft: input.aiDraft } : {}),
         ...(input.limitNotice ? { limit_notice: input.limitNotice } : {}),
+        ...(input.template ? { template: input.template } : {}),
       },
       status: 'queued',
       sourceEventId: input.sourceEventId,

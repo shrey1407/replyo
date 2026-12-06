@@ -10,6 +10,7 @@ import {
   parseWhatsAppWebhook,
   renderWhatsAppText,
   splitWhatsAppText,
+  templateParameter,
   toWhatsAppText,
   verifyWhatsAppSignature,
   WHATSAPP_GRAPH_API_VERSION,
@@ -832,6 +833,71 @@ describe('createWhatsAppClient', () => {
       type: 'text',
       text: { body: 'Hi', preview_url: false },
     });
+  });
+
+  it('sends an approved template with its body parameters, in order (docs/BOOKINGS.md §15)', async () => {
+    respond = json(200, { messages: [{ id: 'wamid.TPL1' }] });
+    await expect(
+      client().sendTemplate({
+        to: WA_ID,
+        name: 'booking_reminder',
+        language: 'en_US',
+        bodyParameters: ['5-a-side match', 'tomorrow, Mon 30 Nov, 6–7 pm', 'Turf A', 'BK-UCAZ'],
+      }),
+    ).resolves.toEqual({ wamid: 'wamid.TPL1' });
+    expect(bodyOf(seen[0]!)).toEqual({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: WA_ID,
+      type: 'template',
+      template: {
+        name: 'booking_reminder',
+        language: { code: 'en_US' },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: '5-a-side match' },
+              { type: 'text', text: 'tomorrow, Mon 30 Nov, 6–7 pm' },
+              { type: 'text', text: 'Turf A' },
+              { type: 'text', text: 'BK-UCAZ' },
+            ],
+          },
+        ],
+      },
+    });
+    // No blanks: no components at all.
+    await client().sendTemplate({ to: BSUID, name: 'hello', language: 'hi', bodyParameters: [] });
+    expect(bodyOf(seen[1]!)).toEqual({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      recipient: BSUID,
+      type: 'template',
+      template: { name: 'hello', language: { code: 'hi' } },
+    });
+  });
+
+  it("refuses a template name or language WhatsApp Manager couldn't have, before sending", async () => {
+    for (const [name, language] of [
+      ['Booking Reminder', 'en'],
+      ['booking-reminder', 'en'],
+      ['booking_reminder', 'english'],
+      ['booking_reminder', 'en_us'],
+    ]) {
+      await expect(
+        client().sendTemplate({ to: WA_ID, name: name!, language: language!, bodyParameters: [] }),
+      ).rejects.toThrow(/invalid WhatsApp template/);
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('makes a template parameter one line, never empty, and short enough', () => {
+    expect(templateParameter('  Rain\n\nagain\t     today ')).toBe('Rain again today');
+    expect(templateParameter(' \n ')).toBe('-');
+    const long = templateParameter(`${'word '.repeat(200)}end`, 100);
+    expect(long.length).toBeLessThanOrEqual(100);
+    expect(long.endsWith('…')).toBe(true);
+    expect(long).not.toMatch(/\s{2}|[\n\t]/);
   });
 
   it('marks a message read, with the typing indicator when asked', async () => {

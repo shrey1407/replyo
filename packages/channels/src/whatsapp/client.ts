@@ -13,6 +13,8 @@ import { BSUID_PATTERN } from './parse.js';
  * https://developers.facebook.com/documentation/business-messaging/whatsapp/typing-indicators
  * https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers
  * https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes
+ * Template messages checked 6 Dec 2026 (positional parameters, the default):
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview
  */
 
 export interface WhatsAppClientOptions {
@@ -34,6 +36,20 @@ export interface SendTextParams {
   replyToMessageId?: string;
 }
 
+export interface SendTemplateParams {
+  /** As for sendText: a wa_id or a BSUID. */
+  to: string;
+  /** The template's name in WhatsApp Manager: lowercase letters, digits and underscores. */
+  name: string;
+  /** The language it was approved in: "en", "en_US", "hi". */
+  language: string;
+  /**
+   * The body's {{1}}, {{2}}… in order. Meta refuses an empty one, or one with a line break, a
+   * tab or more than four spaces in a row (#100): make them one line first (templateParameter).
+   */
+  bodyParameters: readonly string[];
+}
+
 export interface PhoneNumberInfo {
   id: string;
   displayPhoneNumber: string;
@@ -43,6 +59,11 @@ export interface PhoneNumberInfo {
 export interface WhatsAppApi {
   /** Resolves with the wamid that status webhooks will refer to. */
   sendText(params: SendTextParams): Promise<{ wamid: string }>;
+  /**
+   * An approved template: the only message WhatsApp allows more than 24 hours after the
+   * customer last wrote. Resolves with the wamid, like sendText.
+   */
+  sendTemplate(params: SendTemplateParams): Promise<{ wamid: string }>;
   /** Blue ticks, plus "typing…" for up to 25 s or until we reply. Best effort (EC-H11). */
   markRead(params: { messageId: string; typing?: boolean }): Promise<void>;
   /** Checks the credentials while connecting a number. */
@@ -96,6 +117,9 @@ interface GraphErrorBody {
 }
 
 const API_VERSION = /^v\d{1,3}\.\d{1,2}$/;
+/** WhatsApp Manager's rules for a template's name, and the language codes it uses. */
+export const TEMPLATE_NAME = /^[a-z0-9_]{1,512}$/;
+export const TEMPLATE_LANGUAGE = /^[a-z]{2,3}(?:_[A-Z]{2})?$/;
 const PHONE_NUMBER_ID = /^\d{1,32}$/;
 /** Meta's media IDs are digits: anything else could reach another Graph object with our token. */
 const MEDIA_ID = /^\d{1,64}$/;
@@ -205,6 +229,41 @@ export function createWhatsAppClient({
       });
       const wamid = (data.messages as { id?: unknown }[] | undefined)?.[0]?.id;
       if (typeof wamid !== 'string' || !wamid) throw unexpected('sendText', status, 'message id');
+      return { wamid };
+    },
+
+    async sendTemplate({ to, name, language, bodyParameters }) {
+      // Checked before anything leaves: a wrong one would only come back as Meta's error.
+      if (!TEMPLATE_NAME.test(name)) throw new Error('invalid WhatsApp template name');
+      if (!TEMPLATE_LANGUAGE.test(language)) throw new Error('invalid WhatsApp template language');
+      const { status, data } = await call('sendTemplate', {
+        verb: 'POST',
+        path: '/messages',
+        body: {
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          ...(BSUID_PATTERN.test(to) ? { recipient: to } : { to }),
+          type: 'template',
+          template: {
+            name,
+            language: { code: language },
+            ...(bodyParameters.length > 0
+              ? {
+                  components: [
+                    {
+                      type: 'body',
+                      parameters: bodyParameters.map((text) => ({ type: 'text', text })),
+                    },
+                  ],
+                }
+              : {}),
+          },
+        },
+      });
+      const wamid = (data.messages as { id?: unknown }[] | undefined)?.[0]?.id;
+      if (typeof wamid !== 'string' || !wamid) {
+        throw unexpected('sendTemplate', status, 'message id');
+      }
       return { wamid };
     },
 

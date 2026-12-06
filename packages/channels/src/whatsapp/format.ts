@@ -75,3 +75,16 @@ export function splitWhatsAppText(text: string, limit: number = MAX_TEXT_LENGTH)
 export function renderWhatsAppText(markdown: string): string[] {
   return splitWhatsAppText(toWhatsAppText(markdown));
 }
+
+/**
+ * A template's parameter as Meta takes it: one line — no line breaks or tabs, never more than
+ * four spaces in a row (#100 otherwise) — and never empty. Cut to `limit` characters on a word.
+ */
+export function templateParameter(text: string, limit = 400): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  if (!line) return '-';
+  if (line.length <= limit) return line;
+  const space = line.lastIndexOf(' ', limit - 1);
+  const at = space > limit * 0.8 ? space : safeIndex(line, limit - 1);
+  return `${line.slice(0, at).trimEnd()}…`;
+}

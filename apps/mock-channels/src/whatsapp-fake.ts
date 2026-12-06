@@ -7,6 +7,12 @@ import express, { Router, type NextFunction, type Request, type Response } from 
  * signed webhook deliveries with retries, automatic delivery receipts, the 24-hour window and
  * injectable failures. Control endpoints let tests (and you) play the customer.
  *
+ * Template messages (docs/BOOKINGS.md §15) go out at any time, as on Meta, and are checked the
+ * way Meta checks them: a name and a language, body parameters that are one line each. Once a
+ * number has templates approved through the control API, only those go, with their own number of
+ * parameters (#132001, #132000); a number with none approved takes any well-formed template, so
+ * the local stack needs no setup.
+ *
  * Shapes follow Meta's docs as checked on 24 Nov 2026 (links in packages/channels/src/whatsapp).
  * Graph API: `/graph/<version>/<phone number id>[/messages]`, so a client's base URL is
  * `<mock-channels>/graph`.
@@ -111,6 +117,16 @@ interface FakeNumber {
   inbound: Map<string, string>;
   /** Free-form messages delivered so far. Meta's first 1,000 a month are free (D-021). */
   serviceDeliveries: number;
+  /** Approved templates, "name:language" → how many body parameters; none: any template goes. */
+  templates: Map<string, number>;
+}
+
+/** A template approved for a number, as a test sets it up (Meta: WhatsApp Manager's review). */
+export interface WhatsAppApprovedTemplate {
+  name: string;
+  language: string;
+  /** How many {{n}} its body has. */
+  bodyParameters: number;
 }
 
 type GraphReply = readonly [number, Record<string, unknown>];
@@ -128,6 +144,10 @@ const API_VERSION = /^v\d{1,3}\.\d{1,2}$/;
 const WA_ID = /^\d{6,15}$/;
 const BSUID = /^[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}$/;
 const BEARER = /^Bearer\s+\S+$/i;
+const TEMPLATE_NAME = /^[a-z0-9_]{1,512}$/;
+const TEMPLATE_LANGUAGE = /^[a-z]{2,3}(?:_[A-Z]{2})?$/;
+/** Meta's own words for a parameter that isn't one line (error #100). */
+const ONE_LINE = 'Param text cannot have new-line/tab characters or more than 4 consecutive spaces';
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const FREE_TIER = 1000;
 const MESSAGE_TYPES = new Set([
@@ -223,6 +243,7 @@ export class FakeWhatsApp {
         customers: new Map(),
         inbound: new Map(),
         serviceDeliveries: 0,
+        templates: new Map(),
       };
       this.numbers.set(phoneNumberId, n);
     }
@@ -249,6 +270,20 @@ export class FakeWhatsApp {
 
   injectFailure(phoneNumberId: string, failure: WhatsAppInjectedFailure): void {
     this.number(phoneNumberId).failures.push({ ...failure, remaining: failure.times ?? 1 });
+  }
+
+  /** Approves a template for this number: from then on, only approved templates go out. */
+  approveTemplate(phoneNumberId: string, template: WhatsAppApprovedTemplate): void {
+    if (!TEMPLATE_NAME.test(template.name) || !TEMPLATE_LANGUAGE.test(template.language)) {
+      throw new FakeWhatsAppInputError('name: a-z, 0-9 and _; language: like en or en_US');
+    }
+    if (!Number.isInteger(template.bodyParameters) || template.bodyParameters < 0) {
+      throw new FakeWhatsAppInputError('bodyParameters must be a whole number');
+    }
+    this.number(phoneNumberId).templates.set(
+      `${template.name}:${template.language}`,
+      template.bodyParameters,
+    );
   }
 
   setStatuses(phoneNumberId: string, enabled: boolean): void {
@@ -510,6 +545,10 @@ export class FakeWhatsApp {
         return invalidParameter('context.message_id must be a wamid');
       }
     }
+    if (type === 'template') {
+      const problem = this.templateProblem(n, body.template);
+      if (problem) return problem;
+    }
     // Free-form messages only within 24 h of the customer's last message (EC-H01).
     const template = type === 'template';
     if (!template && (!customer || Date.now() - customer.lastInboundAt > WINDOW_MS)) {
@@ -519,6 +558,53 @@ export class FakeWhatsApp {
       });
     }
     return { wamid: `wamid.${randomBytes(30).toString('base64')}`, customer, viaBsuid, template };
+  }
+
+  /** What Meta would say about a template message, or nothing when it would send it. */
+  private templateProblem(n: FakeNumber, template: unknown): GraphReply | undefined {
+    if (!isRecord(template)) {
+      return graphError(400, 100, "(#100) The parameter template['name'] is required.");
+    }
+    const { name, language, components } = template;
+    if (typeof name !== 'string' || !TEMPLATE_NAME.test(name)) {
+      return invalidParameter('template.name must be lowercase letters, digits and underscores');
+    }
+    const code = isRecord(language) ? language.code : undefined;
+    if (typeof code !== 'string' || !TEMPLATE_LANGUAGE.test(code)) {
+      return graphError(400, 100, "(#100) The parameter template['language']['code'] is required.");
+    }
+    if (components !== undefined && !Array.isArray(components)) {
+      return invalidParameter('template.components must be an array');
+    }
+    const body = ((components ?? []) as unknown[]).find((c) => isRecord(c) && c.type === 'body') as
+      Record<string, unknown> | undefined;
+    const parameters = body?.parameters ?? [];
+    if (!Array.isArray(parameters)) return invalidParameter('parameters must be an array');
+    for (const parameter of parameters as unknown[]) {
+      if (!isRecord(parameter) || parameter.type !== 'text' || typeof parameter.text !== 'string') {
+        return invalidParameter('a body parameter is {"type": "text", "text": "…"}');
+      }
+      if (!parameter.text.trim()) return invalidParameter('Param text cannot be empty');
+      if (/[\n\r\t]| {5}/.test(parameter.text)) return invalidParameter(ONE_LINE);
+    }
+    if (n.templates.size === 0) return undefined;
+    const expected = n.templates.get(`${name}:${code}`);
+    if (expected === undefined) {
+      return graphError(400, 132001, '(#132001) Template name does not exist in the translation', {
+        details: `template name (${name}) does not exist in ${code}`,
+      });
+    }
+    if (expected !== parameters.length) {
+      return graphError(
+        400,
+        132000,
+        '(#132000) Number of parameters does not match the expected number of params',
+        {
+          details: `body: number of localizable_params (${parameters.length}) does not match the expected number of params (${expected})`,
+        },
+      );
+    }
+    return undefined;
   }
 
   // ---- Webhooks ----
@@ -855,6 +941,19 @@ export function whatsAppFakeRouter(fake: FakeWhatsApp): Router {
     if (id === undefined) return;
     const input = bodyOf(req) as WhatsAppInboundInput;
     res.status(201).json(await fake.injectInbound(id, input));
+  });
+
+  // Approves a template (Meta: WhatsApp Manager's review): { name, language, bodyParameters }.
+  router.post('/_control/whatsapp/:phoneNumberId/templates', json, (req, res) => {
+    const id = phoneNumberIdOf(req, res);
+    if (id === undefined) return;
+    const body = bodyOf(req);
+    fake.approveTemplate(id, {
+      name: field(body, 'name') ?? '',
+      language: field(body, 'language') ?? '',
+      bodyParameters: typeof body.bodyParameters === 'number' ? body.bodyParameters : -1,
+    });
+    res.status(204).end();
   });
 
   router.post('/_control/whatsapp/:phoneNumberId/statuses', json, (req, res) => {

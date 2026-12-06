@@ -1,8 +1,11 @@
 export {
   createWhatsAppClient,
+  TEMPLATE_LANGUAGE,
+  TEMPLATE_NAME,
   WhatsAppApiError,
   WhatsAppNetworkError,
   type PhoneNumberInfo,
+  type SendTemplateParams,
   type SendTextParams,
   type WhatsAppApi,
   type WhatsAppClientOptions,
@@ -12,7 +15,12 @@ export {
   classifyWhatsAppErrorCode,
   WHATSAPP_RETRY_SECONDS,
 } from './errors.js';
-export { renderWhatsAppText, splitWhatsAppText, toWhatsAppText } from './format.js';
+export {
+  renderWhatsAppText,
+  splitWhatsAppText,
+  templateParameter,
+  toWhatsAppText,
+} from './format.js';
 export {
   BSUID_PATTERN,
   parseWhatsAppWebhook,

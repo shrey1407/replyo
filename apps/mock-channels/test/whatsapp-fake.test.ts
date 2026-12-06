@@ -319,7 +319,10 @@ describe('fake WhatsApp: Graph API', () => {
     await say({ text: 'an old message', timestamp: Math.floor(Date.now() / 1000) - 25 * 3600 });
     expect(graphBody(await send()).error?.code).toBe(131047);
 
-    const template = await send({ type: 'template', template: { name: 'order_update' } });
+    const template = await send({
+      type: 'template',
+      template: { name: 'order_update', language: { code: 'en' } },
+    });
     expect(template.status).toBe(200);
 
     await say({ text: 'hello again' });
@@ -341,6 +344,73 @@ describe('fake WhatsApp: Graph API', () => {
       .send('{"messaging_product":');
     expect(badJson.status).toBe(400);
     expect(graphBody(badJson).error?.code).toBe(100);
+  });
+
+  it('checks a template message the way Meta does (docs/BOOKINGS.md §15)', async () => {
+    const template = (fields: Record<string, unknown>) =>
+      send({
+        type: 'template',
+        template: {
+          name: 'booking_reminder',
+          language: { code: 'en' },
+          components: [{ type: 'body', parameters: [{ type: 'text', text: '5-a-side match' }] }],
+          ...fields,
+        },
+      });
+    // Any time: no 24-hour window for templates.
+    expect((await template({})).status).toBe(200);
+    expect(graphBody(await template({ language: undefined })).error?.code).toBe(100);
+    expect(graphBody(await template({ name: 'Booking Reminder' })).error?.code).toBe(100);
+    const twoLines = await template({
+      components: [{ type: 'body', parameters: [{ type: 'text', text: 'Rain\nagain' }] }],
+    });
+    expect(graphBody(twoLines).error).toMatchObject({
+      code: 100,
+      error_data: {
+        details: 'Param text cannot have new-line/tab characters or more than 4 consecutive spaces',
+      },
+    });
+    const spaced = await template({
+      components: [{ type: 'body', parameters: [{ type: 'text', text: 'a     b' }] }],
+    });
+    expect(graphBody(spaced).error?.code).toBe(100);
+    const empty = await template({
+      components: [{ type: 'body', parameters: [{ type: 'text', text: ' ' }] }],
+    });
+    expect(graphBody(empty).error?.code).toBe(100);
+  });
+
+  it('once templates are approved, sends only those, with their own number of blanks', async () => {
+    const approve = await request(app)
+      .post(control('templates'))
+      .send({ name: 'booking_reminder', language: 'en', bodyParameters: 2 });
+    expect(approve.status).toBe(204);
+    expect(
+      (await request(app).post(control('templates')).send({ name: 'Bad Name', language: 'en' }))
+        .status,
+    ).toBe(400);
+    const parameters = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ type: 'text', text: `p${i + 1}` }));
+    const template = (name: string, code: string, n: number) =>
+      send({
+        type: 'template',
+        template: {
+          name,
+          language: { code },
+          components: [{ type: 'body', parameters: parameters(n) }],
+        },
+      });
+    expect((await template('booking_reminder', 'en', 2)).status).toBe(200);
+    expect(graphBody(await template('booking_reminder', 'hi', 2)).error?.code).toBe(132001);
+    expect(graphBody(await template('booking_update', 'en', 2)).error?.code).toBe(132001);
+    expect(graphBody(await template('booking_reminder', 'en', 3)).error).toMatchObject({
+      code: 132000,
+      error_data: { details: expect.stringContaining('(3) does not match') as unknown },
+    });
+    expect(classifyWhatsAppErrorCode(132001)).toEqual({
+      action: 'give_up',
+      reason: 'template_error',
+    });
   });
 
   it('sends sent, delivered and read receipts, with pricing on delivered', async () => {
@@ -549,5 +619,38 @@ describe('fake WhatsApp with the real client (contract)', () => {
     fake.injectFailure(PHONE_NUMBER_ID, { method: 'sendMessage', httpStatus: 400, code: 131056 });
     const paced = await client.sendText({ to: WA_ID, text: 'x' }).catch((e: unknown) => e);
     expect(classifyWhatsAppError(paced)).toEqual({ action: 'retry_after', seconds: 30 });
+  });
+
+  it('sends a template outside the 24 hours, billed as a utility message', async () => {
+    await register();
+    // They never wrote: only a template can reach them.
+    const { wamid } = await client.sendTemplate({
+      to: WA_ID,
+      name: 'booking_reminder',
+      language: 'en',
+      bodyParameters: ['5-a-side match', 'tomorrow, Mon 30 Nov, 6–7 pm', 'Turf A', 'BK-UCAZ'],
+    });
+    expect(wamid).toMatch(/^wamid\./);
+    await fake.settled();
+    expect(received.map(eventOf)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'wa_status',
+          providerMessageId: wamid,
+          status: 'delivered',
+          pricing: expect.objectContaining({ category: 'utility', billable: true }) as unknown,
+        }),
+      ]),
+    );
+
+    fake.approveTemplate(PHONE_NUMBER_ID, {
+      name: 'booking_update',
+      language: 'en',
+      bodyParameters: 4,
+    });
+    const unknown = await client
+      .sendTemplate({ to: WA_ID, name: 'booking_reminder', language: 'en', bodyParameters: [] })
+      .catch((e: unknown) => e);
+    expect(classifyWhatsAppError(unknown)).toEqual({ action: 'give_up', reason: 'template_error' });
   });
 });
