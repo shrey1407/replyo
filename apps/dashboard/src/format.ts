@@ -135,6 +135,7 @@ const ACTION_WORDS: Record<string, string> = {
   'booking.refunded': "refunded a booking's advance",
   'booking_payments.connected': 'connected Razorpay for bookings',
   'booking_payments.disconnected': 'disconnected Razorpay for bookings',
+  'booking_templates.updated': 'changed the WhatsApp templates for bookings',
 };
 export const actionWords = (action: string) => ACTION_WORDS[action] ?? action;
 

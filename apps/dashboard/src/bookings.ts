@@ -23,6 +23,7 @@ import {
   minutesInWords,
   minutesIntoDay,
   minutesOf,
+  momentLabel,
   paiseOf,
   rupees,
   rupeesInput,
@@ -33,11 +34,13 @@ import type {
   Booking,
   BookingErrorCode,
   BookingPayments,
+  BookingReminder,
   BookingService,
   BookingSettings,
   BookingSetup,
   BookingSlot,
   BookingStatus,
+  BookingTemplates,
   HoursInterval,
   OpeningHours,
   PaymentStatus,
@@ -117,6 +120,8 @@ export const DEFAULT_SETTINGS: BookingSettings = {
   refundDeadlineMinutes: 1440,
   maxActivePerCustomer: 2,
   approvalRequired: false,
+  remindDayBefore: true,
+  remindHoursBefore: 2,
   timezone: 'Asia/Kolkata',
 };
 
@@ -606,4 +611,145 @@ export function gridRange(spans: Span[], placed: { start: number; end: number }[
     from = Math.max(0, to - 240);
   }
   return [from, to];
+}
+
+/* ───────────── Reminders and WhatsApp templates (§15) ───────────── */
+
+/** The account's WhatsApp templates for bookings (refreshed by the live hint `booking.updated`). */
+export function useBookingTemplates() {
+  return useQuery({
+    queryKey: ['booking-templates'],
+    queryFn: () => get<BookingTemplates>('/api/booking-templates'),
+  });
+}
+
+/** The hours-before reminder's range, as the API checks it (0: none). */
+export const REMINDER_HOURS = { min: 0, max: 12 } as const;
+
+const HOUR_MS = 3_600_000;
+
+/** "A day before", "2 hours before". */
+export const reminderName = (kind: BookingReminder['kind'], hours: number) =>
+  kind === 'day' ? 'A day before' : `${hours} ${hours === 1 ? 'hour' : 'hours'} before`;
+
+/** One reminder of a booking, as the side panel says it. */
+export interface ReminderLine {
+  kind: BookingReminder['kind'] | 'none';
+  /** sent: in their chat; failed: sent, not delivered; skipped: dealt with, not sent; planned: to come; none: won't come. */
+  state: 'sent' | 'failed' | 'skipped' | 'planned' | 'none';
+  /** "A day before" */
+  name: string;
+  /** What happened, or will, in a few words. */
+  text: string;
+}
+
+/** Why a reminder's message didn't arrive, from the send queue's code. */
+function undelivered(error: string | null): string {
+  switch (error) {
+    case 'template_error':
+      return 'WhatsApp refused the template. Check its name and language in the bot’s Bookings tab.';
+    case 'window_closed':
+      return 'WhatsApp’s 24 hours had run out, and no template went with it.';
+    case 'blocked':
+      return 'They blocked the bot.';
+    case 'opted_out':
+      return 'They turned automated messages off.';
+    case 'channel_paused':
+    case 'channel_disconnected':
+      return 'The app wasn’t connected.';
+    default:
+      return 'The app didn’t take it.';
+  }
+}
+
+/**
+ * Each reminder of a booking, for the side panel (docs/BOOKINGS.md §15, the same rules as
+ * packages/core's reminders.ts): the ones dealt with — reminded (and whether it arrived), or not
+ * and why — then, for a confirmed booking still ahead, the ones to come, or why one won't.
+ */
+export function reminderLines(
+  booking: Booking,
+  settings: Pick<BookingSettings, 'remindDayBefore' | 'remindHoursBefore' | 'timezone'>,
+  now: number,
+): ReminderLine[] {
+  if (booking.kind !== 'booking') return [];
+  const hours = settings.remindHoursBefore;
+  const lines: ReminderLine[] = [];
+  for (const done of booking.reminders ?? []) {
+    const name = reminderName(done.kind, hours);
+    const when = momentLabel(done.at, settings.timezone);
+    if (done.outcome === 'sent') {
+      const failed = done.delivery?.status === 'failed' || done.delivery?.status === 'cancelled';
+      lines.push(
+        failed
+          ? {
+              kind: done.kind,
+              state: 'failed',
+              name,
+              text: `Not delivered. ${undelivered(done.delivery?.error ?? null)}`,
+            }
+          : {
+              kind: done.kind,
+              state: 'sent',
+              name,
+              text: `Reminded ${when}${done.delivery?.template ? ', with the WhatsApp template' : ''}${done.delivery?.status === 'read' ? '. Read.' : done.delivery?.status === 'delivered' ? '. Delivered.' : '.'}`,
+            },
+      );
+    } else {
+      lines.push({
+        kind: done.kind,
+        state: 'skipped',
+        name,
+        text:
+          done.outcome === 'no_template'
+            ? 'Not reminded: on WhatsApp, more than 24 hours after they last wrote only an approved template can go, and none is set.'
+            : 'Not reminded: their chat couldn’t take a message then (they blocked the bot or turned messages off, or the app wasn’t connected).',
+      });
+    }
+  }
+  const start = Date.parse(booking.startsAt);
+  if (booking.status !== 'confirmed' || now >= start) return lines;
+  const dealt = new Set((booking.reminders ?? []).map((r) => r.kind));
+  const wanted = (['day', 'hours'] as const).filter(
+    (kind) => !dealt.has(kind) && (kind === 'day' ? settings.remindDayBefore : hours > 0),
+  );
+  if (wanted.length === 0) return lines;
+  if (booking.conversationId === null) {
+    return [
+      ...lines,
+      {
+        kind: 'none',
+        state: 'none',
+        name: 'No reminders',
+        text: 'There’s no chat to send them in: let them know yourself if you need to.',
+      },
+    ];
+  }
+  const made = Date.parse(booking.createdAt);
+  const hoursAt = hours > 0 ? start - hours * HOUR_MS : null;
+  for (const kind of wanted) {
+    const at = kind === 'day' ? start - 24 * HOUR_MS : hoursAt!;
+    const name = reminderName(kind, hours);
+    if (made > at - HOUR_MS) {
+      lines.push({
+        kind,
+        state: 'none',
+        name,
+        text: 'None: it was booked less than an hour before then, so the confirmation does.',
+      });
+    } else if (kind === 'day' && hoursAt !== null && now >= hoursAt) {
+      lines.push({ kind, state: 'none', name, text: 'None: the closer one goes instead.' });
+    } else {
+      lines.push({
+        kind,
+        state: 'planned',
+        name,
+        text:
+          now >= at
+            ? 'Going out in the next few minutes.'
+            : `${momentLabel(new Date(at).toISOString(), settings.timezone)}.`,
+      });
+    }
+  }
+  return lines;
 }

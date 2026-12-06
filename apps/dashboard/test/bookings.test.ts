@@ -25,6 +25,7 @@ import {
   paymentsProblem,
   placeBookings,
   problemText,
+  reminderLines,
   waitingOnPayments,
   weeklySummary,
   type AdvanceForm,
@@ -503,5 +504,96 @@ describe('advances', () => {
     expect(actionWords('booking.refunded')).toBe("refunded a booking's advance");
     expect(actionWords('booking_payments.connected')).toBe('connected Razorpay for bookings');
     expect(actionWords('booking_payments.disconnected')).toBe('disconnected Razorpay for bookings');
+  });
+});
+
+describe('reminders on the side panel (docs/BOOKINGS.md §15)', () => {
+  const settings = { remindDayBefore: true, remindHoursBefore: 2, timezone: IST };
+  // Mon 30 Nov, 6–7 pm, from a chat, booked on Friday.
+  const fromChat = (change: Partial<Booking> = {}) =>
+    booking({
+      source: 'chat',
+      conversationId: 'c1',
+      startsAt: ist('2026-11-30T18:00'),
+      endsAt: ist('2026-11-30T19:00'),
+      createdAt: ist('2026-11-27T10:00'),
+      ...change,
+    });
+  const at = (local: string) => Date.parse(ist(local));
+  const states = (lines: ReturnType<typeof reminderLines>) =>
+    lines.map((l) => [l.kind, l.state, l.text]);
+
+  it('says when each one will go', () => {
+    expect(states(reminderLines(fromChat(), settings, at('2026-11-28T12:00')))).toEqual([
+      ['day', 'planned', 'Sun 29 Nov, 6 pm.'],
+      ['hours', 'planned', 'Mon 30 Nov, 4 pm.'],
+    ]);
+    const lines = reminderLines(fromChat(), { ...settings, remindHoursBefore: 1 }, 0);
+    expect(lines.map((l) => l.name)).toEqual(['A day before', '1 hour before']);
+  });
+
+  it('says how the ones sent went, and why one wasn’t', () => {
+    const sent = fromChat({
+      reminders: [
+        {
+          kind: 'day',
+          at: ist('2026-11-29T18:02'),
+          outcome: 'sent',
+          delivery: { status: 'read', error: null, template: true },
+        },
+      ],
+    });
+    expect(states(reminderLines(sent, settings, at('2026-11-30T10:00')))).toEqual([
+      ['day', 'sent', 'Reminded Sun 29 Nov, 6:02 pm, with the WhatsApp template. Read.'],
+      ['hours', 'planned', 'Mon 30 Nov, 4 pm.'],
+    ]);
+    const refused = fromChat({
+      reminders: [
+        {
+          kind: 'hours',
+          at: ist('2026-11-30T16:01'),
+          outcome: 'sent',
+          delivery: { status: 'failed', error: 'template_error', template: false },
+        },
+        { kind: 'day', at: ist('2026-11-29T18:01'), outcome: 'no_template' },
+      ],
+    });
+    const lines = reminderLines(refused, settings, at('2026-11-30T17:00'));
+    expect(lines.map((l) => [l.kind, l.state])).toEqual([
+      ['hours', 'failed'],
+      ['day', 'skipped'],
+    ]);
+    expect(lines[0]!.text).toContain('WhatsApp refused the template');
+    expect(lines[1]!.text).toContain('none is set');
+  });
+
+  it('says why one won’t come: booked late, the closer one instead, no chat', () => {
+    const late = fromChat({ createdAt: ist('2026-11-29T17:30') });
+    expect(states(reminderLines(late, settings, at('2026-11-29T17:31')))).toEqual([
+      [
+        'day',
+        'none',
+        'None: it was booked less than an hour before then, so the confirmation does.',
+      ],
+      ['hours', 'planned', 'Mon 30 Nov, 4 pm.'],
+    ]);
+    // The worker was away the whole day before: only the closer one goes.
+    expect(states(reminderLines(fromChat(), settings, at('2026-11-30T16:30')))).toEqual([
+      ['day', 'none', 'None: the closer one goes instead.'],
+      ['hours', 'planned', 'Going out in the next few minutes.'],
+    ]);
+    const byPhone = booking({ startsAt: ist('2026-11-30T18:00'), conversationId: null });
+    expect(reminderLines(byPhone, settings, at('2026-11-28T12:00'))).toEqual([
+      expect.objectContaining({ kind: 'none', state: 'none', name: 'No reminders' }),
+    ]);
+  });
+
+  it('says nothing for blocks, switched-off reminders, or what is over or cancelled', () => {
+    const now = at('2026-11-28T12:00');
+    expect(reminderLines(fromChat({ kind: 'block' }), settings, now)).toEqual([]);
+    const off = { ...settings, remindDayBefore: false, remindHoursBefore: 0 };
+    expect(reminderLines(fromChat(), off, now)).toEqual([]);
+    expect(reminderLines(fromChat({ status: 'cancelled' }), settings, now)).toEqual([]);
+    expect(reminderLines(fromChat(), settings, at('2026-11-30T18:30'))).toEqual([]);
   });
 });

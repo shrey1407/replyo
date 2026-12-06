@@ -18,8 +18,15 @@ const REFRESH: Record<string, string[]> = {
   'saved-reply.updated': ['saved-replies'],
   // A booking made, held, approved, cancelled or blocked, or the setup changed: the day grid,
   // the Bookings tab, and the free times "Add booking" offers. Also sent when Razorpay is
-  // connected or disconnected for advances: the Payments card, and the warnings on services.
-  'booking.updated': ['bookings', 'booking-setup', 'booking-slots', 'booking-payments'],
+  // connected or disconnected for advances (the Payments card, and the warnings on services),
+  // and when the account's WhatsApp templates for bookings change (every bot's Bookings tab).
+  'booking.updated': [
+    'bookings',
+    'booking-setup',
+    'booking-slots',
+    'booking-payments',
+    'booking-templates',
+  ],
 };
 
 export function connectLive(

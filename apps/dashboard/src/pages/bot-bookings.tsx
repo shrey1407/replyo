@@ -67,6 +67,7 @@ import type {
 } from '../types';
 import { Badge, ConfirmDialog, CopyButton, ErrorNotice, Field, Loading, NOT_A_LOGIN } from '../ui';
 import { CardHead, useBotId, useFirstTab } from './bot';
+import { RemindersCard } from './bot-reminders';
 
 /**
  * The bot's Bookings tab (docs/BOOKINGS.md): the switch, the rules (§2), the account's Razorpay
@@ -103,6 +104,7 @@ function BookingSetupView(props: { botId: string }) {
       <BookingSwitch botId={botId} setup={data} settings={settings} canSetup={canSetup} />
       <RulesCard botId={botId} settings={settings} canSetup={canSetup} />
       <PaymentsCard canSetup={canSetup} />
+      <RemindersCard botId={botId} settings={settings} canSetup={canSetup} />
       <ResourcesCard
         botId={botId}
         resources={data.resources}

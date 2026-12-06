@@ -1184,3 +1184,124 @@ label.check.bk-gone-toggle input {
   gap: 8px;
   margin-top: 4px;
 }
+
+/* Milestone 3 (§15): reminders, in the Bookings tab and on a booking's side panel. */
+.bk-reminder-how {
+  margin: 14px 0 0;
+}
+.bk-templates {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.bk-templates h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.bk-templates h3 svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.bk-template {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.bk-template p {
+  margin: 4px 0 10px;
+}
+.bk-template-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.bk-template-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 0 14px;
+}
+@media (max-width: 560px) {
+  .bk-template-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.bk-template-guide summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--accent);
+}
+.bk-template-guide[open] summary {
+  margin-bottom: 10px;
+}
+.bk-template-guide code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bk-template-sample {
+  display: block;
+}
+.bk-template + .bk-form-foot {
+  margin-top: 14px;
+}
+.bk-reminders {
+  margin: 0 0 14px;
+}
+.bk-reminders h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.bk-reminders ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.bk-reminders li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.bk-reminders li > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.bk-reminders li.is-sent > svg {
+  color: var(--ok);
+}
+.bk-reminders li.is-failed > svg,
+.bk-reminders li.is-skipped > svg {
+  color: var(--warn);
+}
+.bk-reminder-text {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.bk-template-guide summary {
+  list-style: none;
+}
+.bk-template-guide summary::-webkit-details-marker {
+  display: none;
+}
+.bk-template-guide summary svg {
+  width: 15px;
+  height: 15px;
+}

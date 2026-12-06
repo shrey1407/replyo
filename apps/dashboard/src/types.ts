@@ -384,6 +384,10 @@ export interface BookingSettings {
   refundDeadlineMinutes: number;
   maxActivePerCustomer: number;
   approvalRequired: boolean;
+  /** Milestone 3 (§15): a reminder 24 hours before. */
+  remindDayBefore: boolean;
+  /** Milestone 3 (§15): a reminder this many hours before (0–12; 0: none). */
+  remindHoursBefore: number;
   /** Read-only: the bot's hours' time zone (Asia/Kolkata unless set). */
   timezone: string;
 }
@@ -509,6 +513,81 @@ export interface Booking {
   cancelledBy: 'customer' | 'team' | 'system' | null;
   /** false: the team approved, declined or cancelled, and the app didn't allow telling them. */
   customerNotified?: boolean;
+  /** Milestone 3 (§15): the reminders dealt with so far (none yet: left out). */
+  reminders?: BookingReminder[];
+}
+
+/** A reminder before a booking, dealt with: sent in their chat, or why it couldn't be. */
+export interface BookingReminder {
+  /** day: 24 hours before; hours: the bot's hours before. */
+  kind: 'day' | 'hours';
+  at: string;
+  outcome: 'sent' | 'no_template' | 'not_allowed';
+  /** A sent one's message as it is now (when it still exists). */
+  delivery?: {
+    status: 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'cancelled';
+    /** Why it failed or was cancelled: the send queue's code (template_error, window_closed…). */
+    error: string | null;
+    /** It went as a WhatsApp template. */
+    template: boolean;
+  };
+}
+
+/** One WhatsApp template an account set up: its name and language in WhatsApp Manager. */
+export interface WhatsAppTemplate {
+  name: string;
+  language: string;
+}
+
+/** GET /api/booking-templates: the account's templates for bookings, and how to make them. */
+export interface BookingTemplates {
+  reminder: WhatsAppTemplate | null;
+  update: WhatsAppTemplate | null;
+  guide: Record<
+    'reminder' | 'update',
+    {
+      suggestedName: string;
+      category: string;
+      /** Its words per language, with {{1}}… where Replyo fills in. */
+      body: Record<'en' | 'hi', string>;
+      samples: Record<'en' | 'hi', string[]>;
+    }
+  >;
+}
+
+/** GET /api/insights/bookings (§16). */
+export interface BookingsReport {
+  timezone: string;
+  days: number;
+  from: string;
+  to: string;
+  made: { chat: number; team: number };
+  cancelled: { customer: number; team: number; system: number };
+  noShows: number;
+  completed: number;
+  notMarked: number;
+  openMinutes: number;
+  bookedMinutes: number;
+  resources: {
+    resourceId: string;
+    name: string;
+    botId: string;
+    openMinutes: number;
+    bookedMinutes: number;
+    blockedMinutes: number;
+    madeInChat: number;
+    madeByTeam: number;
+    cancelledByCustomer: number;
+    cancelledByTeam: number;
+    cancelledBySystem: number;
+    noShows: number;
+    completed: number;
+    notMarked: number;
+  }[];
+  byHour: { hour: number; openMinutes: number; bookedMinutes: number; bookings: number }[];
+  /** Milestone 2 (advance payments) fills this in; null until then. */
+  advance: { collectedPaise: number; refundedPaise: number } | null;
+  definitions: Record<string, string>;
 }
 
 /** A free start for "Add booking" (GET /booking-slots). */

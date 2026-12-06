@@ -88,6 +88,7 @@ import {
   PageHeader,
 } from '../ui';
 import { BookingsInTheWay, priceLabel } from './bot-bookings';
+import { ReminderList } from './bot-reminders';
 import { useBots } from './bots';
 import { useNow } from './conversations';
 
@@ -1334,6 +1335,7 @@ function BookingPanel(props: {
           </div>
         ))}
       </dl>
+      <ReminderList booking={b} settings={props.settings} now={props.now} />
       {actions.length > 0 ? <div className="bk-panel-actions">{actions}</div> : null}
       {b.kind === 'booking' && b.status === 'confirmed' && started && !ended ? (
         <p className="small muted">It has started: mark it once you know how it went.</p>

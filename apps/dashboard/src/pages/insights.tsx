@@ -28,6 +28,7 @@ import { ColumnChart, type Point } from '../charts';
 import type { BotSummary, ChannelType } from '../types';
 import { Badge, BotAvatar, ChannelIcon, Empty, ErrorNotice, Loading, PageHeader } from '../ui';
 import { useBots } from './bots';
+import { BookingsInsights } from './insights-bookings';
 
 /**
  * Insights (Phase 6, D-112): how the bots are doing in a period, per bot and app, with what
@@ -221,7 +222,7 @@ export function DayChartCard(props: {
   );
 }
 
-function StatTile(props: {
+export function StatTile(props: {
   icon: LucideIcon;
   label: string;
   value: string;
@@ -363,6 +364,8 @@ export function Insights() {
       ) : insights.isPending ? (
         <Loading what="insights" />
       ) : null}
+      {/* Bookings (docs/BOOKINGS.md §16): per bot and period; shown once a bot takes bookings. */}
+      <BookingsInsights days={days} botId={botId} botOf={botOf} nameOf={nameOf} />
     </div>
   );
 }
