@@ -337,23 +337,55 @@ link, and makes refunds fail.
 
 ## 15. Reminders
 
-- Per bot: `remindDayBefore` (default on) and `remindHoursBefore` (default 2; 0 = off).
+- Per bot: `remindDayBefore` (default on: 24 hours before the start) and `remindHoursBefore`
+  (default 2; 0–12, 0 = off). Both are optional in `PUT /booking-setup/settings`: left out, they
+  stay as they were.
 - The worker, every five minutes, finds confirmed bookings entering each window and sends one
   reminder each in the customer's chat: "Reminder: 5-a-side match tomorrow, Mon 30 Nov, 6–7 pm ·
-  Turf A (BK-UCAZ). To cancel or move it, reply here." Sent once (a timestamp per reminder on the
-  booking), never for a booking made less than an hour before the window, never after the start.
+  Turf A (BK-UCAZ). To cancel or move it, reply here." ("today" when it is today.) Sent once (a
+  timestamp per reminder on the booking, with how it went), never for a booking made less than
+  an hour before the window, never after the start. Once the second window has opened, the first
+  reminder is no longer sent (a worker back from an outage sends one reminder, the closer one).
+  A booking with no chat (taken by phone) has none.
 - **Channels:** Telegram any time. Web chat: the reminder is saved in the chat and seen when they
   open it (no push; a known limit). WhatsApp: a normal message inside the 24-hour window;
   outside it, a **template message** (`booking_reminder`), the only kind WhatsApp allows. The
   WhatsApp adapter gains template sending; the fake accepts it. Template names and language are
   set per account (they need Meta's approval in real life). With no template set, the reminder is
-  skipped and the dashboard shows "not reminded".
+  skipped and the dashboard shows "not reminded". A message queued inside the 24 hours carries the
+  template too, and the send queue sends the template if the 24 hours ran out before it went.
 - The same template path (`booking_update`) lets the team's approve / decline / cancel reach a
   WhatsApp customer outside the 24-hour window, instead of "customer not told — call them".
-- An owner email when a request has waited 30 minutes for approval (once).
+- **The templates' words** (category Utility; positional blanks, filled in the language the
+  template was approved in, one line each, as Meta requires; the dashboard shows these with
+  sample values):
+  - `booking_reminder`: "Reminder: {{1}} {{2}} · {{3}} ({{4}}). To cancel or move it, reply
+    here." — service, when ("tomorrow, Mon 30 Nov, 6–7 pm"), resource, reference.
+  - `booking_update`: "Your booking {{1}} ({{2}}, {{3}}) has been {{4}}. Reply here if you have
+    any questions." — reference, service, when, what happened ("confirmed", "declined",
+    "cancelled. Reason: …").
+- An owner email when a request has waited 30 minutes for approval (once), counted from when it
+  was made (the hold).
+- API: `GET /api/booking-templates` (bookings:read) → `{ reminder, update, guide }` (each
+  `{ name, language } | null`; `guide`: the words and samples above); `PUT /api/booking-templates`
+  (bookings:setup) `{ reminder?, update? }`, null takes one away. `Booking` gains
+  `reminders?: { kind: 'day' | 'hours', at, outcome: 'sent' | 'no_template' | 'not_allowed',
+  delivery? }[]`, there once one was dealt with.
 
 ## 16. Reports
 
 Insights gains a Bookings section, per bot and period like the rest: bookings made (chat and
 team), cancellations by who cancelled, no-shows, completed, how full each resource was (busy
 minutes over open minutes), the busiest hours, and advance collected and refunded. CSV download.
+
+- **Made** and **cancelled** count what happened in the period (made: confirmed in a chat, a
+  request waiting for approval too, or added by the team; a move is neither a new booking nor a
+  cancellation). **No-shows** and **completed** count bookings starting in the period.
+- **How full:** booked time (confirmed, completed, no-show; not the buffer) inside open time
+  (the resource's opening hours in the period, from when it was added until it was removed, less
+  blocks), worked out by a pure function on the opening-hours code. **Busiest hours:** the same
+  by hour of the day on each bot's clock, with the bookings started in each hour.
+- The period's days are the account's, as for the rest of Insights; the app filter doesn't apply.
+- `GET /api/insights/bookings` and `GET /api/insights/bookings.csv` (insights:read; `days`,
+  `botId`): the CSV has a row per resource. Advance collected and refunded: `advance`, null until
+  milestone 2 fills it in.
