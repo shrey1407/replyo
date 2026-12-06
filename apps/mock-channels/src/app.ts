@@ -72,6 +72,12 @@ export { FakeShopify, type FakeShopifyOrder, type ShopSetup } from './shopify-fa
 export { SampleStore, type SampleOrder, type SampleStoreMode } from './sample-store.js';
 export {
   FakeRazorpay,
+  FakeRazorpayRefusal,
+  PAYMENT_LINK_RULES,
+  type FakeLinkPayment,
+  type FakePaymentLink,
+  type FakeRazorpayAccount,
+  type FakeRefund,
   type FakeSubscription,
   type RazorpayWebhookTarget,
 } from './razorpay-fake.js';
