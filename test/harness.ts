@@ -111,6 +111,8 @@ export function skillServices(
     fetcher: createSafeFetcher({ allowAddress: (a) => a === '127.0.0.1', allowPorts: [port] }),
     shopify: { baseUrl: (shop) => `${fakes.root}/shopify/${shop}` },
     allowHttpOrderApi: true,
+    // Bookings' advances: each business's own account on the fake Razorpay.
+    payments: { razorpayBaseUrl: `${fakes.root}/razorpay` },
   };
 }
 

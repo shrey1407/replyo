@@ -5,7 +5,7 @@ import { formatRupees } from '../skills/csv-table.js';
 import { getSkillSettings } from '../skills/settings.js';
 import { whenText } from './time.js';
 
-const { bookingResources, bookings, bots } = schema;
+const { bookingPayments, bookingResources, bookings, bots } = schema;
 
 /**
  * What an owner's email about a booking says (docs/BOOKINGS.md §8), read when it is sent, from
@@ -33,6 +33,13 @@ export async function bookingEmailFacts(
         .from(bookings)
         .where(eq(bookings.id, booking.movedFrom))
     : [];
+  // Milestone 2: refunds that kept failing, for the owners' "refund failed" email.
+  const failed = await tx
+    .select({ amount: bookingPayments.amountPaise, error: bookingPayments.lastError })
+    .from(bookingPayments)
+    .where(
+      and(eq(bookingPayments.bookingId, booking.id), eq(bookingPayments.status, 'refund_failed')),
+    );
   return {
     botName: row.bot.name,
     customer: booking.customerName,
@@ -45,5 +52,14 @@ export async function bookingEmailFacts(
     ...(booking.pricePaise ? { price: formatRupees(booking.pricePaise) } : {}),
     waiting: booking.status === 'pending_approval',
     ...(previous ? { movedFrom: when(previous) } : {}),
+    ...(booking.advancePaise > 0 ? { advance: formatRupees(booking.advancePaise) } : {}),
+    ...(failed.length > 0
+      ? {
+          refundFailed: {
+            amount: formatRupees(failed.reduce((sum, p) => sum + p.amount, 0)),
+            reason: failed.find((p) => p.error)?.error ?? null,
+          },
+        }
+      : {}),
   };
 }

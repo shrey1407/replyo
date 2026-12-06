@@ -40,9 +40,13 @@ export interface TurnEffects {
   used: string[];
 }
 
-/** A booking a tool held, confirmed (or sent for approval) or moved in this turn. */
+/**
+ * A booking a tool held, confirmed (or sent for approval, or sent a payment link for) or moved
+ * in this turn; and, with an advance (milestone 2), one the customer cancelled (code says what
+ * happens to the money) or was warned about first (cancelling now keeps the advance).
+ */
 export interface BookingNotice {
-  kind: 'held' | 'confirmed' | 'moved';
+  kind: 'held' | 'confirmed' | 'moved' | 'cancelled' | 'cancel_warning';
   bookingId: string;
 }
 
@@ -72,6 +76,11 @@ export interface ToolServices {
   shopify?: { baseUrl?: (shop: string) => string; apiVersion?: string };
   /** Local development and tests only: an order API on plain http (the sample store). */
   allowHttpOrderApi?: boolean;
+  /**
+   * Bookings' advances (docs/BOOKINGS.md §12): where Razorpay's API is (the real one, or the
+   * fake). The business's own keys come from its payment account, opened with `keyring`.
+   */
+  payments?: { razorpayBaseUrl: string };
 }
 
 export interface CoreToolContext extends ToolContext {

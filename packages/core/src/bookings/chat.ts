@@ -15,9 +15,13 @@ import {
   holdSlot,
   moveBooking,
   myBookings,
+  refundDeadline,
+  serviceAdvance,
   type Bookable,
 } from './bookings.js';
 import { offerSlots } from './offers.js';
+import { paymentsReady } from './payment-account.js';
+import { paymentServicesOf, settlePaymentWork } from './payment-links.js';
 import { bookingRules } from './setup.js';
 import { dayLabel, daysBetween, localTime, momentText, timeRange } from './time.js';
 
@@ -106,12 +110,33 @@ async function liveServices(tx: TenantTx, ctx: CoreToolContext): Promise<Bookabl
   return found;
 }
 
-const serviceFacts = (b: Bookable) => ({
-  name: b.service.name,
-  ...(b.service.description ? { about: b.service.description } : {}),
-  duration_minutes: b.service.durationMinutes,
-  price: priceText(b.service.pricePaise),
-});
+const serviceFacts = (b: Bookable) => {
+  const advance = serviceAdvance(b);
+  return {
+    name: b.service.name,
+    ...(b.service.description ? { about: b.service.description } : {}),
+    duration_minutes: b.service.durationMinutes,
+    price: priceText(b.service.pricePaise),
+    // Milestone 2 (§11): paid online to confirm; the link comes after their yes.
+    ...(advance > 0 ? { advance_to_pay_online: formatRupees(advance) } : {}),
+  };
+};
+
+/** A Razorpay call from a tool must leave room in the tool's own 5 seconds. */
+const PAYMENT_TIMEOUT_MS = 4_000;
+
+/** Refunds and closed links after a customer's change: tried now, in the background (the worker keeps at it). */
+function settleLater(ctx: CoreToolContext, work: Parameters<typeof settlePaymentWork>[2]) {
+  if (work.length === 0) return;
+  void settlePaymentWork(
+    ctx.db,
+    ctx.tenantId,
+    work,
+    paymentServicesOf(ctx.services, { timeoutMs: PAYMENT_TIMEOUT_MS }),
+  ).catch(() => {
+    // Written down already: the worker's minute check tries again.
+  });
+}
 
 /** How the business can be reached, for what can't be done in the chat. */
 async function reachThem(ctx: CoreToolContext): Promise<string> {
@@ -175,6 +200,13 @@ export const findBookingSlotsTool = defineCoreTool({
         };
       }
       const picked = matches[0]!;
+      // An advance is paid online (§11): not while the business has no Razorpay connected.
+      if (serviceAdvance(picked) > 0 && !(await paymentsReady(tx))) {
+        return {
+          status: 'payments_unavailable',
+          details: `${picked.service.name} takes an advance paid online, which can't be taken right now, so it can't be booked here. ${await reachThem(ctx)}`,
+        };
+      }
       let resources = picked.resources;
       if (input.resource) {
         resources = bestMatch(picked.resources, (r) => r.name, input.resource);
@@ -313,6 +345,12 @@ export const holdBookingSlotTool = defineCoreTool({
         details: `They already have ${result.max} booking${result.max === 1 ? '' : 's'} coming up, the most one chat may have. They can cancel one first (list_my_bookings).`,
       };
     }
+    if (result.status === 'payments_unavailable') {
+      return {
+        status: 'payments_unavailable',
+        details: `It takes an advance paid online, which can't be taken right now, so it can't be booked here. ${await reachThem(ctx)}`,
+      };
+    }
     return { status: result.status, details: HOLD_NOTES[result.status] };
   },
 });
@@ -321,8 +359,9 @@ export const confirmBookingTool = defineCoreTool({
   name: 'confirm_booking',
   description:
     'Confirms a held booking by its reference (BK-…), only after the person said yes to its ' +
-    'summary. Depending on the business it is then booked, or waits for the business to approve ' +
-    'it; the confirmation is added under your reply for you.',
+    'summary. Depending on the business it is then booked, waits for the business to approve ' +
+    'it, or waits for an advance paid online; the confirmation (or the payment link) is added ' +
+    'under your reply for you.',
   input: z.object({ reference: Reference }),
   skills: ['bookings'],
   limit: CHANGES,
@@ -334,8 +373,19 @@ export const confirmBookingTool = defineCoreTool({
       chat: ctx.session,
       reference: input.reference,
       now: ctx.now,
+      payments: paymentServicesOf(ctx.services, { timeoutMs: PAYMENT_TIMEOUT_MS }),
+      signal: ctx.signal,
     });
     switch (result.status) {
+      case 'pending_payment':
+        // The link again, under the reply, when they ask twice: it is code's text, not the AI's.
+        (ctx.effects.bookings ??= []).push({ kind: 'confirmed', bookingId: result.booking.id });
+        return {
+          status: result.already ? 'already_waiting_for_payment' : 'waiting_for_payment',
+          reference: result.booking.reference,
+          details:
+            'The payment link for the advance, and until when the slot is held, are added under your reply for you: never write a link yourself. It is booked once they pay.',
+        };
       case 'confirmed':
       case 'pending_approval':
         if (!result.already) {
@@ -347,6 +397,17 @@ export const confirmBookingTool = defineCoreTool({
           details: result.already
             ? `It was already ${result.status === 'confirmed' ? 'confirmed' : 'sent for approval'}: say so.`
             : 'Done. The confirmation is added under your reply: thank them, briefly.',
+        };
+      case 'payments_unavailable':
+        return {
+          status: 'payments_unavailable',
+          details: `It takes an advance paid online, which can't be taken right now. ${await reachThem(ctx)}`,
+        };
+      case 'payment_failed':
+        return {
+          status: 'payment_link_failed',
+          details:
+            'The payment link could not be made just now; the slot is still held. Ask them to say yes again in a minute.',
         };
       case 'waiting_for_yes':
         return {
@@ -372,8 +433,18 @@ export const confirmBookingTool = defineCoreTool({
   },
 });
 
+const ADVANCE_WORDS: Record<string, string> = {
+  awaiting: 'not paid yet',
+  paid: 'paid',
+  refund_pending: 'being refunded',
+  refunded: 'refunded',
+  refund_failed: 'paid; its refund is with the business',
+  kept: 'kept by the business',
+};
+
 const STATUS_WORDS: Record<string, string> = {
   held: 'held, not confirmed yet',
+  pending_payment: 'waiting for the advance to be paid online',
   pending_approval: 'waiting for the business to approve it',
   confirmed: 'confirmed',
 };
@@ -414,6 +485,27 @@ export const listMyBookingsTool = defineCoreTool({
             : deadline > ctx.now
               ? { can_change_until: momentText('en', deadline, timezone) }
               : { can_change_until: 'no longer: it starts too soon' }),
+          // Milestone 2: what they paid, or the link still to pay (code's own address).
+          ...(booking.advancePaise > 0
+            ? {
+                advance: `${formatRupees(booking.advancePaise)}, ${ADVANCE_WORDS[booking.paymentStatus] ?? 'not paid'}`,
+                ...(booking.status === 'pending_payment' && booking.paymentLinkUrl
+                  ? {
+                      payment_link: booking.paymentLinkUrl,
+                      pay_by: momentText('en', booking.holdExpiresAt ?? booking.startsAt, timezone),
+                    }
+                  : {}),
+                ...(booking.paymentStatus === 'paid' && refundDeadline(booking, rules) > ctx.now
+                  ? {
+                      refunded_if_cancelled_by: momentText(
+                        'en',
+                        refundDeadline(booking, rules),
+                        timezone,
+                      ),
+                    }
+                  : {}),
+              }
+            : {}),
         };
       }),
       details: rows.length > 0 ? 'Their bookings still ahead.' : 'They have no bookings coming up.',
@@ -426,7 +518,8 @@ export const cancelMyBookingTool = defineCoreTool({
   description:
     'Cancels one of the person’s own bookings by its reference, once they clearly asked to. ' +
     'Too close to its start it can’t be done here: the result then says how to reach the ' +
-    'business.',
+    'business. When cancelling would keep an advance they paid, it first says so (added under ' +
+    'your reply) and cancels only when called again after they said yes to that.',
   input: z.object({ reference: Reference }),
   skills: ['bookings'],
   limit: CHANGES,
@@ -440,11 +533,30 @@ export const cancelMyBookingTool = defineCoreTool({
       now: ctx.now,
     });
     switch (result.status) {
-      case 'cancelled':
+      case 'cancelled': {
+        settleLater(ctx, result.payments ?? []);
+        const money = result.refundPaise !== undefined || result.keptPaise !== undefined;
+        // What happens to the advance is code's own text, under the reply (§11).
+        if (money) {
+          (ctx.effects.bookings ??= []).push({ kind: 'cancelled', bookingId: result.booking.id });
+        }
         return {
           status: 'cancelled',
           reference: result.booking.reference,
-          details: 'Cancelled. Tell them, in a sentence.',
+          details: money
+            ? 'Cancelled. What happens to their advance is added under your reply for you: just say it is cancelled.'
+            : 'Cancelled. Tell them, in a sentence.',
+        };
+      }
+      case 'keeps_advance':
+        (ctx.effects.bookings ??= []).push({
+          kind: 'cancel_warning',
+          bookingId: result.booking.id,
+        });
+        return {
+          status: 'not_cancelled_yet',
+          details:
+            'Not cancelled: cancelling now keeps the advance they paid. That is added under your reply for you; ask whether they still want to cancel. Only if they say yes, call cancel_my_booking again.',
         };
       case 'already_cancelled':
         return { status: 'already_cancelled', details: 'It was already cancelled.' };
@@ -469,6 +581,8 @@ export const cancelMyBookingTool = defineCoreTool({
 const MOVE_NOTES: Record<string, string> = {
   not_found: 'No booking of theirs with that reference. list_my_bookings shows their bookings.',
   not_active: 'Only a confirmed booking, or one waiting for approval, can be moved.',
+  payment_pending:
+    'It is waiting for its advance: once they pay with the link, it can be moved (the advance goes with it). Or they can cancel it and book the other time.',
   slot_unknown:
     'That label is old or was never shown in this chat: search again with find_booking_slots.',
   other_service:

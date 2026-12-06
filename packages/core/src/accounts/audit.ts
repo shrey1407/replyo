@@ -62,7 +62,11 @@ export type AuditAction =
   | 'booking.cancelled'
   | 'booking.approved'
   | 'booking.declined'
-  | 'booking.marked';
+  | 'booking.marked'
+  // Milestone 2 (§14): the account's own Razorpay (the masked key id only), and refunds.
+  | 'booking_payments.connected'
+  | 'booking_payments.disconnected'
+  | 'booking.refunded';
 
 /** Small, flat facts: IDs, field names, counts. */
 export type AuditDetails = Record<string, string | number | boolean | null | string[]>;

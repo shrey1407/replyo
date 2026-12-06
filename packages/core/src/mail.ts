@@ -417,6 +417,10 @@ export interface BookingEmailFacts {
   waiting: boolean;
   /** It replaced a booking the customer moved: that one's time. */
   movedFrom?: string;
+  /** Milestone 2: its advance ("₹500"), when it takes one. */
+  advance?: string;
+  /** Refunds that kept failing at Razorpay: how much, and Razorpay's last word. */
+  refundFailed?: { amount: string; reason: string | null };
 }
 
 /**
@@ -473,6 +477,29 @@ export function bookingCancelledMessage(
       `Hi ${input.name}, ${who} cancelled their booking with ${input.botName} in the chat.`,
       `It was: ${input.service}, ${input.when}, ${input.resource} (${input.reference}).`,
       'The slot is free again: the bot can offer it to someone else.',
+    ],
+    input.bookingsLink ? { label: 'Open bookings', url: input.bookingsLink } : undefined,
+  );
+}
+
+/**
+ * A refund owed to a customer kept failing at Razorpay (docs/BOOKINGS.md §12): the owners hear
+ * once, and what to do — refund it from Razorpay's own dashboard, or try again from Replyo's.
+ */
+export function bookingRefundFailedMessage(
+  input: BookingEmailFacts & { to: string; name: string; bookingsLink?: string },
+): MailMessage {
+  const who = input.customer ?? 'a customer';
+  const amount = input.refundFailed?.amount ?? input.advance ?? 'the advance';
+  return notice(
+    input.to,
+    `${input.botName}: a refund for booking ${input.reference} failed`,
+    [
+      `Hi ${input.name}, Replyo tried several times to refund ${amount} to ${who} for booking ${input.reference} (${input.service}, ${input.when}), and Razorpay didn't take it.`,
+      ...(input.refundFailed?.reason
+        ? [`Razorpay's last answer: ${input.refundFailed.reason}`]
+        : []),
+      'Refund it from your Razorpay dashboard (Transactions → Payments), or press "Refund advance" on the booking in Replyo to try again. The customer was told the refund is on its way.',
     ],
     input.bookingsLink ? { label: 'Open bookings', url: input.bookingsLink } : undefined,
   );

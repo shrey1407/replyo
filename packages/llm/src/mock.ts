@@ -203,6 +203,15 @@ function mockToolCalls(request: LlmRequest): MockToolCall[] | undefined {
       .filter((m) => m.role === 'assistant')
       .map((m) => m.content)
       .join('\n');
+    // A yes to "cancelling now keeps the advance" (bookings' advances): cancel it after all.
+    const lastSaid = request.messages.filter((m) => m.role === 'assistant').at(-1)?.content ?? '';
+    const keepsAdvance = /YES to cancel|रद्द करने के लिए YES/.test(lastSaid)
+      ? REFERENCE.exec(lastSaid)?.[0]
+      : undefined;
+    const cancelled = keepsAdvance
+      ? call('cancel_my_booking', { reference: keepsAdvance.toUpperCase() })
+      : undefined;
+    if (cancelled) return cancelled;
     const held = [...said.matchAll(/Ref: (BK-[2-9A-HJ-NP-Z]{4})/g)].at(-1)?.[1];
     const found = held ? call('confirm_booking', { reference: held }) : undefined;
     if (found) return found;

@@ -21,8 +21,21 @@ import {
   type BusyBooking,
   type SlotResource,
 } from './availability.js';
+import { advanceOf, advancePaise } from './advance.js';
 import { BookingError } from './errors.js';
 import { offeredSlot } from './offers.js';
+import { paymentsReady, type PaymentServices } from './payment-account.js';
+import {
+  APPROVED_LINK_MAX_MS,
+  cancelLinkQuietly,
+  keptPayments,
+  makePaymentLink,
+  owedRefunds,
+  paymentHoldMinutes,
+  queueRefunds,
+  refreshPaymentStatus,
+  type PaymentWork,
+} from './payment-links.js';
 import { newReference, normalizeReference } from './references.js';
 import { bookingRules, type BookingRules } from './setup.js';
 import { tellCustomer, type CustomerNotice } from './notices.js';
@@ -116,6 +129,10 @@ export async function bookableService(
     })),
   };
 }
+
+/** What a chat booking of this service pays online to be confirmed (§11); 0 for none. */
+export const serviceAdvance = (bookable: Pick<Bookable, 'service'>) =>
+  advancePaise(bookable.service.pricePaise, advanceOf(bookable.service));
 
 /** Bookings and blocks that may keep these resources busy between two instants. */
 export async function busyBetween(
@@ -213,7 +230,7 @@ async function checkStart(
 }
 
 /** Holds on this resource whose time has passed and that overlap [from, to): no longer held. */
-async function expirePassedHolds(
+export async function expirePassedHolds(
   tx: TenantTx,
   resourceId: string,
   from: Date,
@@ -381,7 +398,9 @@ export type HoldResult =
         | 'slot_taken'
         | 'too_soon'
         | 'too_far'
-        | 'outside_hours';
+        | 'outside_hours'
+        // Milestone 2 (§11): it takes an advance, and no Razorpay account is connected.
+        | 'payments_unavailable';
     };
 
 /**
@@ -420,6 +439,10 @@ export async function holdSlot(db: Db, input: HoldInput): Promise<HoldResult> {
       offer.resourceIds,
     );
     if (!bookable) return { status: 'service_unavailable' };
+    // An advance is paid online (§11): not while the business has no Razorpay connected.
+    if (serviceAdvance(bookable) > 0 && !(await paymentsReady(tx))) {
+      return { status: 'payments_unavailable' };
+    }
     try {
       return await tx.transaction(async (savepoint) => {
         const sp = savepoint as unknown as TenantTx;
@@ -469,6 +492,8 @@ async function holdIn(
         busyUntil: check.busyUntil,
         holdExpiresAt: new Date(now.getTime() + rules.holdMinutes * MINUTE_MS),
         pricePaise: bookable.service.pricePaise,
+        // Worked out now and kept, like the price (§11).
+        advancePaise: serviceAdvance(bookable),
         conversationId: chat.conversationId,
         contactId: chat.contactId,
         ...customer,
@@ -506,7 +531,7 @@ async function ownBooking(
 }
 
 /** The owners hear about it by email, through the outbox (§8): once per booking. */
-async function notifyOwners(
+export async function notifyOwners(
   tx: TenantTx,
   booking: Booking,
   kind: 'booking_new' | 'booking_cancelled',
@@ -518,70 +543,180 @@ async function notifyOwners(
 }
 
 export type ConfirmResult =
-  | { status: 'confirmed' | 'pending_approval'; booking: Booking; already: boolean }
-  | { status: 'hold_expired' | 'waiting_for_yes' | 'not_active'; booking: Booking }
+  | {
+      status: 'confirmed' | 'pending_approval' | 'pending_payment';
+      booking: Booking;
+      already: boolean;
+    }
+  | {
+      status:
+        | 'hold_expired'
+        | 'waiting_for_yes'
+        | 'not_active'
+        // Milestone 2: no Razorpay to take the advance; or Razorpay didn't make the link (the
+        // hold stands, so saying yes again in a minute can work).
+        | 'payments_unavailable'
+        | 'payment_failed';
+      booking: Booking;
+    }
   | { status: 'not_found' };
+
+/** Has the person written anything in this chat since `since`? (A yes, an answer to a question.) */
+async function answeredSince(tx: TenantTx, conversationId: string, since: Date) {
+  const [answered] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.direction, 'inbound'),
+        gt(messages.createdAt, since),
+      ),
+    )
+    .limit(1);
+  return answered !== undefined;
+}
 
 /**
  * The person said yes to the summary: the hold becomes a booking — confirmed, or waiting for the
  * owner when the bot asks for approval. Only after they wrote something since the hold: a yes
  * can't come in the same turn as the summary it answers.
+ *
+ * With an advance (milestone 2, §12) and no approval: a Razorpay payment link for it, made
+ * outside the transaction; the booking then waits for the payment (pending_payment), the slot
+ * held until the link runs out — the longer of Razorpay's minimum and the bot's hold time.
  */
 export async function confirmHold(
   db: Db,
-  input: { tenantId: string; botId: string; chat: ToolChat; reference: string; now?: Date },
+  input: {
+    tenantId: string;
+    botId: string;
+    chat: ToolChat;
+    reference: string;
+    now?: Date;
+    /** Razorpay, for a service with an advance. */
+    payments?: PaymentServices;
+    /** The tool's own time limit: a slow Razorpay is given up on. */
+    signal?: AbortSignal;
+  },
 ): Promise<ConfirmResult> {
   const now = input.now ?? new Date();
-  return withTenant(db, input.tenantId, async (tx): Promise<ConfirmResult> => {
-    const booking = await ownBooking(tx, input.botId, input.chat.contactId, input.reference);
-    if (!booking) return { status: 'not_found' };
-    if (booking.status === 'confirmed' || booking.status === 'pending_approval') {
-      return { status: booking.status, booking, already: true };
-    }
-    if (booking.status !== 'held') return { status: 'not_active', booking };
-    if ((booking.holdExpiresAt?.getTime() ?? 0) <= now.getTime()) {
-      const [expired] = await tx
+  const first = await withTenant(
+    db,
+    input.tenantId,
+    async (
+      tx,
+    ): Promise<ConfirmResult | { status: 'needs_link'; booking: Booking; rules: BookingRules }> => {
+      const booking = await ownBooking(tx, input.botId, input.chat.contactId, input.reference);
+      if (!booking) return { status: 'not_found' };
+      if (
+        booking.status === 'confirmed' ||
+        booking.status === 'pending_approval' ||
+        booking.status === 'pending_payment'
+      ) {
+        return { status: booking.status, booking, already: true };
+      }
+      if (booking.status !== 'held') return { status: 'not_active', booking };
+      if ((booking.holdExpiresAt?.getTime() ?? 0) <= now.getTime()) {
+        const [expired] = await tx
+          .update(bookings)
+          .set({ status: 'expired' })
+          .where(eq(bookings.id, booking.id))
+          .returning();
+        return { status: 'hold_expired', booking: expired! };
+      }
+      if (!(await answeredSince(tx, input.chat.conversationId, booking.createdAt))) {
+        return { status: 'waiting_for_yes', booking };
+      }
+      const rules = await bookingRules(tx, input.botId);
+      // With approval on, the link waits for the owner's yes (§12).
+      if (booking.advancePaise > 0 && !rules.approvalRequired) {
+        return { status: 'needs_link', booking, rules };
+      }
+      const status = rules.approvalRequired ? 'pending_approval' : 'confirmed';
+      const [confirmed] = await tx
         .update(bookings)
-        .set({ status: 'expired' })
+        .set({ status, holdExpiresAt: null })
         .where(eq(bookings.id, booking.id))
         .returning();
-      return { status: 'hold_expired', booking: expired! };
+      await notifyOwners(tx, confirmed!, 'booking_new');
+      return { status, booking: confirmed!, already: false };
+    },
+  );
+  if (first.status !== 'needs_link') return first;
+  const { booking, rules } = first;
+  const expiresAt = new Date(now.getTime() + paymentHoldMinutes(rules.holdMinutes) * MINUTE_MS);
+  const attempt = input.payments
+    ? await makePaymentLink(db, input.tenantId, booking, expiresAt, input.payments, input.signal)
+    : ({ status: 'payments_unavailable' } as const);
+  if (attempt.status !== 'made') return { status: attempt.status, booking };
+  const { link } = attempt;
+  const done = await withTenant(db, input.tenantId, async (tx): Promise<ConfirmResult> => {
+    const [current] = await tx
+      .select()
+      .from(bookings)
+      .where(eq(bookings.id, booking.id))
+      .for('update');
+    if (current?.status === 'pending_payment') {
+      return { status: 'pending_payment', booking: current, already: true };
     }
-    const [answered] = await tx
-      .select({ id: messages.id })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.conversationId, input.chat.conversationId),
-          eq(messages.direction, 'inbound'),
-          gt(messages.createdAt, booking.createdAt),
-        ),
-      )
-      .limit(1);
-    if (!answered) return { status: 'waiting_for_yes', booking };
-    const rules = await bookingRules(tx, input.botId);
-    const status = rules.approvalRequired ? 'pending_approval' : 'confirmed';
-    const [confirmed] = await tx
+    // The hold went while the link was being made (a newer hold in the chat, say): the link is
+    // closed again below, and nothing is booked.
+    if (current?.status !== 'held') {
+      return { status: 'hold_expired', booking: current ?? booking };
+    }
+    const [waiting] = await tx
       .update(bookings)
-      .set({ status, holdExpiresAt: null })
+      .set({
+        status: 'pending_payment',
+        paymentStatus: 'awaiting',
+        paymentLinkId: link.id,
+        paymentLinkUrl: link.short_url,
+        holdExpiresAt: expiresAt,
+      })
       .where(eq(bookings.id, booking.id))
       .returning();
-    await notifyOwners(tx, confirmed!, 'booking_new');
-    return { status, booking: confirmed!, already: false };
+    return { status: 'pending_payment', booking: waiting!, already: false };
   });
+  if (done.status !== 'pending_payment' && input.payments) {
+    await cancelLinkQuietly(db, input.tenantId, link.id, input.payments);
+  }
+  return done;
 }
 
 /** Until when a customer may still cancel or move a booking. */
 export const changeDeadline = (booking: Pick<Booking, 'startsAt'>, rules: BookingRules) =>
   new Date(booking.startsAt.getTime() - rules.cancelDeadlineMinutes * MINUTE_MS);
 
+/** Until when a customer's cancellation gets the advance back (§11). */
+export const refundDeadline = (booking: Pick<Booking, 'startsAt'>, rules: BookingRules) =>
+  new Date(booking.startsAt.getTime() - rules.refundDeadlineMinutes * MINUTE_MS);
+
+/** A warning that cancelling keeps the advance holds this long for their answer. */
+const CANCEL_WARNING_MS = 30 * MINUTE_MS;
+
 export type CustomerCancelResult =
-  | { status: 'cancelled' | 'already_cancelled'; booking: Booking }
+  | {
+      status: 'cancelled' | 'already_cancelled';
+      booking: Booking;
+      /** Milestone 2: the advance being refunded (before the refund deadline), or kept. */
+      refundPaise?: number;
+      keptPaise?: number;
+      /** For after the transaction: refunds to try, a link to close. */
+      payments?: PaymentWork[];
+    }
+  // Cancelling now keeps the advance: they were told, and nothing changes until they answer.
+  | { status: 'keeps_advance'; booking: Booking; advancePaise: number; refundDeadline: Date }
   | { status: 'past_deadline'; booking: Booking; deadline: Date }
   | { status: 'not_active'; booking: Booking }
   | { status: 'not_found' };
 
-/** The person cancels their own booking, up to the deadline (§2); a hold just lets go. */
+/**
+ * The person cancels their own booking, up to the deadline (§2); a hold just lets go. With an
+ * advance paid (milestone 2, §11): refunded in full at least `refundDeadlineMinutes` before the
+ * start; later, kept — and the bot says so first: the cancellation goes ahead only once they
+ * answered that warning (within half an hour), the way a yes follows a summary.
+ */
 export async function cancelByCustomer(
   db: Db,
   input: { tenantId: string; botId: string; chat: ToolChat; reference: string; now?: Date },
@@ -599,19 +734,61 @@ export async function cancelByCustomer(
         .returning();
       return { status: 'cancelled', booking: released! };
     }
-    if (booking.status !== 'confirmed' && booking.status !== 'pending_approval') {
+    if (
+      booking.status !== 'confirmed' &&
+      booking.status !== 'pending_approval' &&
+      booking.status !== 'pending_payment'
+    ) {
       return { status: 'not_active', booking };
     }
     const rules = await bookingRules(tx, input.botId);
     const deadline = changeDeadline(booking, rules);
     if (now > deadline) return { status: 'past_deadline', booking, deadline };
+    const kept = await keptPayments(tx, booking.id);
+    const paid = kept.reduce((sum, p) => sum + p.amountPaise, 0);
+    const refundBy = refundDeadline(booking, rules);
+    const keepsAdvance = paid > 0 && now > refundBy;
+    if (keepsAdvance) {
+      const warned =
+        booking.cancelWarnedAt !== null &&
+        now.getTime() - booking.cancelWarnedAt.getTime() < CANCEL_WARNING_MS &&
+        (await answeredSince(tx, input.chat.conversationId, booking.cancelWarnedAt));
+      if (!warned) {
+        const [told] = await tx
+          .update(bookings)
+          // The database's clock, like the messages it is compared with.
+          .set({ cancelWarnedAt: sql`now()` })
+          .where(eq(bookings.id, booking.id))
+          .returning();
+        return {
+          status: 'keeps_advance',
+          booking: told!,
+          advancePaise: paid,
+          refundDeadline: refundBy,
+        };
+      }
+    }
     const [cancelled] = await tx
       .update(bookings)
       .set({ status: 'cancelled', cancelledAt: now, cancelledBy: 'customer' })
       .where(eq(bookings.id, booking.id))
       .returning();
-    await notifyOwners(tx, cancelled!, 'booking_cancelled');
-    return { status: 'cancelled', booking: cancelled! };
+    const payments: PaymentWork[] = [];
+    // A link not paid yet: nobody should pay it now (a payment that still comes is refunded).
+    if (booking.status === 'pending_payment' && booking.paymentLinkId) {
+      payments.push({ kind: 'cancel_link', linkId: booking.paymentLinkId });
+    }
+    if (paid > 0 && !keepsAdvance) {
+      payments.push(...(await queueRefunds(tx, kept, 'customer_cancelled', now)));
+    }
+    const updated = await refreshPaymentStatus(tx, cancelled!);
+    await notifyOwners(tx, updated, 'booking_cancelled');
+    return {
+      status: 'cancelled',
+      booking: updated,
+      ...(paid > 0 ? (keepsAdvance ? { keptPaise: paid } : { refundPaise: paid }) : {}),
+      payments,
+    };
   });
 }
 
@@ -622,6 +799,8 @@ export type MoveResult =
       status:
         | 'not_found'
         | 'not_active'
+        // Milestone 2: waiting for its advance; paid first, it can move (the advance goes too).
+        | 'payment_pending'
         | 'slot_unknown'
         | 'other_service'
         | 'same_slot'
@@ -638,6 +817,8 @@ export type MoveResult =
  * first — moving 30 minutes later on the same court must not clash with itself — and if no
  * resource can take the new slot, everything rolls back. The new booking keeps the price and
  * name the customer agreed to, and needs the owner's approval again when the bot asks for it.
+ * An advance already paid goes with it (milestone 2): the payment now belongs to the new
+ * booking, and nothing is paid twice. One still waiting for its payment can't move until paid.
  */
 export async function moveBooking(
   db: Db,
@@ -654,6 +835,7 @@ export async function moveBooking(
   const outcome = await withTenant(db, input.tenantId, async (tx): Promise<MoveResult> => {
     const old = await ownBooking(tx, input.botId, input.chat.contactId, input.reference);
     if (!old) return { status: 'not_found' };
+    if (old.status === 'pending_payment') return { status: 'payment_pending' };
     if (old.status !== 'confirmed' && old.status !== 'pending_approval') {
       return { status: 'not_active' };
     }
@@ -693,6 +875,9 @@ export async function moveBooking(
           endsAt: check.endsAt,
           busyUntil: check.busyUntil,
           pricePaise: old.pricePaise,
+          // The advance agreed to, and paid: it goes with the booking.
+          advancePaise: old.advancePaise,
+          paidAt: old.paidAt,
           conversationId: old.conversationId,
           contactId: old.contactId,
           customerName: old.customerName,
@@ -705,14 +890,21 @@ export async function moveBooking(
         now,
       );
       if (moved) {
+        // The payment is the new booking's now: refunds and "paid" follow it there.
+        await tx
+          .update(schema.bookingPayments)
+          .set({ bookingId: moved.id })
+          .where(eq(schema.bookingPayments.bookingId, old.id));
         const [old2] = await tx
           .update(bookings)
           .set({ cancelReason: `Moved to ${moved.reference}` })
           .where(eq(bookings.id, cancelled!.id))
           .returning();
+        const movedNow = await refreshPaymentStatus(tx, moved);
+        const oldNow = await refreshPaymentStatus(tx, old2!);
         // One email for the move: the new booking's, which says where it moved from.
-        await notifyOwners(tx, moved, 'booking_new');
-        return { status: 'moved', booking: moved, old: old2! };
+        await notifyOwners(tx, movedNow, 'booking_new');
+        return { status: 'moved', booking: movedNow, old: oldNow };
       }
     }
     throw new MoveRefused('slot_taken');
@@ -933,6 +1125,11 @@ export interface TeamChange<T> {
   result: T;
   /** Customer messages queued in the transaction: the caller hands them to the send queue. */
   sends: string[];
+  /**
+   * Milestone 2: refunds owed and links to close, written down in the transaction; the caller
+   * tries them once it commits (settlePaymentWork), and the worker keeps trying the refunds.
+   */
+  payments: PaymentWork[];
 }
 
 /**
@@ -971,10 +1168,12 @@ export async function createBlock(
       );
     }
     const sends: string[] = [];
+    const payments: PaymentWork[] = [];
     const cancelled: BookingView[] = [];
     for (const booking of inTheWay) {
       const done = await cancelInTx(tx, booking, { reason: data.reason, now });
       sends.push(...done.sends);
+      payments.push(...done.payments);
       cancelled.push(bookingView(done.booking, resource.name));
     }
     const block = await insertBooking(
@@ -1000,7 +1199,7 @@ export async function createBlock(
         `${resource.name} is already blocked, or was just booked, for part of that time.`,
       );
     }
-    return { result: { block: bookingView(block, resource.name), cancelled }, sends };
+    return { result: { block: bookingView(block, resource.name), cancelled }, sends, payments };
   });
 }
 
@@ -1015,14 +1214,26 @@ async function teamBooking(tx: TenantTx, botId: string, bookingId: string): Prom
   return row;
 }
 
-/** Cancels inside a transaction and, for a booking still ahead, tells its customer. */
+/**
+ * Cancels inside a transaction and, for a booking still ahead, tells its customer. An advance it
+ * had paid is refunded in full (§11: the team cancelling or declining, a block, the clock — never
+ * the customer's own late cancellation); a link it was waiting on is closed.
+ */
 async function cancelInTx(
   tx: TenantTx,
   booking: Booking,
-  input: { reason?: string; now: Date; by?: 'team' | 'system'; notice?: CustomerNotice },
-): Promise<{ booking: Booking; sends: string[] }> {
+  input: {
+    reason?: string;
+    now: Date;
+    by?: 'team' | 'system';
+    notice?: { kind: 'declined' } | { kind: 'cancelled' };
+  },
+): Promise<{ booking: Booking; sends: string[]; payments: PaymentWork[] }> {
   const reason = input.reason?.trim().slice(0, 300) || null;
-  const wasBooked = booking.status === 'confirmed' || booking.status === 'pending_approval';
+  const wasBooked =
+    booking.status === 'confirmed' ||
+    booking.status === 'pending_approval' ||
+    booking.status === 'pending_payment';
   const [cancelled] = await tx
     .update(bookings)
     .set({
@@ -1033,16 +1244,25 @@ async function cancelInTx(
     })
     .where(eq(bookings.id, booking.id))
     .returning();
+  const payments: PaymentWork[] = [];
+  if (booking.status === 'pending_payment' && booking.paymentLinkId) {
+    payments.push({ kind: 'cancel_link', linkId: booking.paymentLinkId });
+  }
+  const kept = booking.kind === 'booking' ? await keptPayments(tx, booking.id) : [];
+  const refundPaise = kept.reduce((sum, p) => sum + p.amountPaise, 0);
+  payments.push(...(await queueRefunds(tx, kept, 'team_cancelled', input.now)));
+  const current = await refreshPaymentStatus(tx, cancelled!);
   // Nothing to tell about a block, a hold, or a booking that is already over.
   if (booking.kind !== 'booking' || !wasBooked || booking.endsAt <= input.now) {
-    return { booking: cancelled!, sends: [] };
+    return { booking: current, sends: [], payments };
   }
-  const told = await tellCustomer(
-    tx,
-    cancelled!,
-    input.notice ?? { kind: 'cancelled', ...(reason ? { reason } : {}) },
-  );
-  return { booking: told.booking, sends: told.messageId ? [told.messageId] : [] };
+  const refund = refundPaise ? { refundPaise } : {};
+  const notice: CustomerNotice =
+    input.notice?.kind === 'declined'
+      ? { kind: 'declined', ...refund }
+      : { kind: 'cancelled', ...(reason ? { reason } : {}), ...refund };
+  const told = await tellCustomer(tx, current, notice);
+  return { booking: told.booking, sends: told.messageId ? [told.messageId] : [], payments };
 }
 
 /** The team cancels a booking (the customer is told) or lifts a block. Twice is fine. */
@@ -1056,7 +1276,9 @@ export async function cancelByTeam(
 ): Promise<TeamChange<BookingView>> {
   return withTenant(db, tenantId, async (tx) => {
     const booking = await teamBooking(tx, botId, bookingId);
-    if (booking.status === 'cancelled') return { result: await viewOf(tx, booking), sends: [] };
+    if (booking.status === 'cancelled') {
+      return { result: await viewOf(tx, booking), sends: [], payments: [] };
+    }
     if (!(BUSY as string[]).includes(booking.status)) {
       throw new BookingError(
         'invalid_input',
@@ -1067,40 +1289,103 @@ export async function cancelByTeam(
       ...(input.reason ? { reason: input.reason } : {}),
       now,
     });
-    return { result: await viewOf(tx, done.booking), sends: done.sends };
+    return { result: await viewOf(tx, done.booking), sends: done.sends, payments: done.payments };
   });
 }
 
-/** The owner accepts a booking that was waiting for approval; the customer is told. */
+/**
+ * The owner accepts a booking that was waiting for approval; the customer is told. With an
+ * advance not paid yet (milestone 2, §12), accepting sends the payment link instead: it lives
+ * until the start minus the minimum notice (at most a day, at least Razorpay's minimum), and the
+ * booking waits for the payment.
+ */
 export async function approveBooking(
   db: Db,
   tenantId: string,
   botId: string,
   bookingId: string,
+  payments: PaymentServices = {},
+  now: Date = new Date(),
 ): Promise<TeamChange<BookingView>> {
-  return withTenant(db, tenantId, async (tx) => {
-    const booking = await teamBooking(tx, botId, bookingId);
-    // A second tap, or someone else was quicker: it is done.
-    if (booking.status === 'confirmed' && booking.kind === 'booking') {
-      return { result: await viewOf(tx, booking), sends: [] };
+  const first = await withTenant(
+    db,
+    tenantId,
+    async (tx): Promise<TeamChange<BookingView> | { booking: Booking; rules: BookingRules }> => {
+      const booking = await teamBooking(tx, botId, bookingId);
+      // A second tap, or someone else was quicker: it is done (or waiting for its payment).
+      if (
+        (booking.status === 'confirmed' || booking.status === 'pending_payment') &&
+        booking.kind === 'booking'
+      ) {
+        return { result: await viewOf(tx, booking), sends: [], payments: [] };
+      }
+      if (booking.status !== 'pending_approval') {
+        throw new BookingError('invalid_input', "This booking isn't waiting for approval.");
+      }
+      const paid = (await keptPayments(tx, booking.id)).length > 0;
+      if (booking.advancePaise > 0 && !paid) {
+        return { booking, rules: await bookingRules(tx, botId) };
+      }
+      const [approved] = await tx
+        .update(bookings)
+        .set({ status: 'confirmed' })
+        .where(eq(bookings.id, booking.id))
+        .returning();
+      const told = await tellCustomer(tx, approved!, { kind: 'approved' });
+      return {
+        result: await viewOf(tx, told.booking),
+        sends: told.messageId ? [told.messageId] : [],
+        payments: [],
+      };
+    },
+  );
+  if ('result' in first) return first;
+  const { booking, rules } = first;
+  const minimum = now.getTime() + paymentHoldMinutes(rules.holdMinutes) * MINUTE_MS;
+  const latest = booking.startsAt.getTime() - rules.minNoticeMinutes * MINUTE_MS;
+  const expiresAt = new Date(
+    Math.max(minimum, Math.min(latest, now.getTime() + APPROVED_LINK_MAX_MS)),
+  );
+  const attempt = await makePaymentLink(db, tenantId, booking, expiresAt, payments);
+  if (attempt.status === 'payments_unavailable') {
+    throw new BookingError(
+      'payments_unavailable',
+      'This booking takes an advance, but no Razorpay account is connected (or Razorpay refused its keys). Connect it under Payments on the bot’s Bookings tab, then approve again.',
+    );
+  }
+  if (attempt.status === 'payment_failed') throw attempt.error;
+  const { link } = attempt;
+  const done = await withTenant(db, tenantId, async (tx) => {
+    const current = await teamBooking(tx, botId, bookingId);
+    // Declined (or approved) by someone else meanwhile: the link is closed again below.
+    if (current.status !== 'pending_approval') {
+      return { result: await viewOf(tx, current), sends: [], payments: [], made: false };
     }
-    if (booking.status !== 'pending_approval') {
-      throw new BookingError('invalid_input', "This booking isn't waiting for approval.");
-    }
-    const [approved] = await tx
+    const [waiting] = await tx
       .update(bookings)
-      .set({ status: 'confirmed' })
+      .set({
+        status: 'pending_payment',
+        paymentStatus: 'awaiting',
+        paymentLinkId: link.id,
+        paymentLinkUrl: link.short_url,
+        holdExpiresAt: expiresAt,
+      })
       .where(eq(bookings.id, booking.id))
       .returning();
-    const told = await tellCustomer(tx, approved!, { kind: 'approved' });
+    const told = await tellCustomer(tx, waiting!, { kind: 'approved' });
     return {
       result: await viewOf(tx, told.booking),
       sends: told.messageId ? [told.messageId] : [],
+      payments: [],
+      made: true,
     };
   });
+  const { made, ...change } = done;
+  if (!made) await cancelLinkQuietly(db, tenantId, link.id, payments);
+  return change;
 }
 
-/** The owner turns a waiting booking down; the customer is told. */
+/** The owner turns a waiting booking down; the customer is told (and refunded, if it paid). */
 export async function declineBooking(
   db: Db,
   tenantId: string,
@@ -1110,7 +1395,9 @@ export async function declineBooking(
 ): Promise<TeamChange<BookingView>> {
   return withTenant(db, tenantId, async (tx) => {
     const booking = await teamBooking(tx, botId, bookingId);
-    if (booking.status === 'cancelled') return { result: await viewOf(tx, booking), sends: [] };
+    if (booking.status === 'cancelled') {
+      return { result: await viewOf(tx, booking), sends: [], payments: [] };
+    }
     if (booking.status !== 'pending_approval') {
       throw new BookingError('invalid_input', "This booking isn't waiting for approval.");
     }
@@ -1119,7 +1406,61 @@ export async function declineBooking(
       now,
       notice: { kind: 'declined' },
     });
-    return { result: await viewOf(tx, done.booking), sends: done.sends };
+    return { result: await viewOf(tx, done.booking), sends: done.sends, payments: done.payments };
+  });
+}
+
+/** One booking of this bot, as the dashboard shows it (after a refund was tried, say). */
+export async function getBooking(
+  db: Db,
+  tenantId: string,
+  botId: string,
+  bookingId: string,
+): Promise<BookingView> {
+  return withTenant(db, tenantId, async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(bookings)
+      .where(and(eq(bookings.id, bookingId), eq(bookings.botId, botId)));
+    if (!row) throw new BookingError('not_found', 'That booking was not found.');
+    return viewOf(tx, row);
+  });
+}
+
+/**
+ * The team gives back what is left of a booking's advance (§14: owners and admins): a payment
+ * the business kept, or a refund that failed, tried again. Refunded through Razorpay at once
+ * when it answers (settlePaymentWork), else by the worker.
+ */
+export async function refundBooking(
+  db: Db,
+  tenantId: string,
+  botId: string,
+  bookingId: string,
+  now: Date = new Date(),
+): Promise<TeamChange<BookingView>> {
+  return withTenant(db, tenantId, async (tx) => {
+    const booking = await teamBooking(tx, botId, bookingId);
+    const kept = await keptPayments(tx, booking.id);
+    const owed = (await owedRefunds(tx, booking.id)).filter((p) => p.status === 'refund_failed');
+    if (kept.length === 0 && owed.length === 0) {
+      throw new BookingError(
+        'nothing_to_refund',
+        booking.paymentStatus === 'refund_pending'
+          ? 'Its refund is already on its way through Razorpay.'
+          : 'Nothing of its advance is left to refund.',
+      );
+    }
+    const payments = await queueRefunds(tx, [...kept, ...owed], 'manual', now);
+    // A failed refund tried again keeps the reason it had; a kept payment is the team's call.
+    for (const payment of owed) {
+      await tx
+        .update(schema.bookingPayments)
+        .set({ refundReason: payment.refundReason ?? 'manual' })
+        .where(eq(schema.bookingPayments.id, payment.id));
+    }
+    const updated = await refreshPaymentStatus(tx, booking);
+    return { result: await viewOf(tx, updated), sends: [], payments };
   });
 }
 
@@ -1216,13 +1557,15 @@ export async function markBookingStatus(
       .set({ status })
       .where(eq(bookings.id, booking.id))
       .returning();
-    return viewOf(tx, marked!);
+    // A no-show keeps the advance (§11); marked as taking place after all, it is paid again.
+    return viewOf(tx, await refreshPaymentStatus(tx, marked!));
   });
 }
 
 /**
  * The calendar: a bot's bookings and blocks overlapping [from, to), soonest first. Holds that
- * ran out are left out; everything else is in, cancelled ones too.
+ * ran out are left out — unless money moved on one (a payment that came late and was refunded,
+ * milestone 2): the team must be able to see it. Everything else is in, cancelled ones too.
  */
 export async function listBookings(
   db: Db,
@@ -1238,7 +1581,7 @@ export async function listBookings(
       .where(
         and(
           eq(bookings.botId, botId),
-          ne(bookings.status, 'expired'),
+          or(ne(bookings.status, 'expired'), ne(bookings.paymentStatus, 'none')),
           lt(bookings.startsAt, range.to),
           gt(bookings.endsAt, range.from),
         ),

@@ -71,6 +71,63 @@ const rendered = (lang: texts.Lang): [string, string][] => [
     texts.bookingCancelledByBusiness(lang, booking(lang), 'Rain <again>\n\n\n& flooding.  '),
   ],
   ['bookingCancelledByBusiness', texts.bookingCancelledByBusiness(lang, booking(lang))],
+  ...paymentTexts(lang),
+];
+
+/** Bookings' advances (docs/BOOKINGS.md §11, §12), with a link and amounts to escape. */
+const link = 'https://rzp.example/i/AbC?x=1&y=<2>';
+const ask = (lang: texts.Lang) => ({
+  advance: '₹500',
+  link,
+  until: lang === 'hi' ? 'शनि 28 नवंबर, शाम 5:26 बजे' : 'Sat 28 Nov, 5:26 pm',
+});
+const paymentTexts = (lang: texts.Lang): [string, string][] => [
+  ['bookingHeld with an advance', texts.bookingHeld(lang, booking(lang), 10, { advance: '₹500' })],
+  ['bookingPaymentLink', texts.bookingPaymentLink(lang, booking(lang), ask(lang))],
+  ['bookingApprovedPay', texts.bookingApprovedPay(lang, booking(lang), ask(lang))],
+  [
+    'bookingPaid',
+    texts.bookingPaid(lang, booking(lang), {
+      amount: '₹500',
+      changeUntil: 'Sat 28 Nov, 4 pm',
+      refundUntil: 'Fri 27 Nov, 6 pm',
+    }),
+  ],
+  ['bookingPaid, past both deadlines', texts.bookingPaid(lang, booking(lang), { amount: '₹500' })],
+  ['bookingPaymentExpired', texts.bookingPaymentExpired(lang, booking(lang))],
+  [
+    'bookingRefundedSlotTaken with free times',
+    texts.bookingRefundedSlotTaken(lang, booking(lang), {
+      amount: '₹500',
+      freeTimes: 'Sun 29 Nov, 6–7 pm · Mon 30 Nov, 7–8 pm',
+    }),
+  ],
+  [
+    'bookingRefundedSlotTaken, nothing free',
+    texts.bookingRefundedSlotTaken(lang, booking(lang), { amount: '₹500' }),
+  ],
+  ['bookingRefundedDouble', texts.bookingRefundedDouble(lang, booking(lang), '₹500')],
+  ['bookingRefundedCancelled', texts.bookingRefundedCancelled(lang, booking(lang), '₹500')],
+  [
+    'bookingCancelledByCustomer, refunded',
+    texts.bookingCancelledByCustomer(lang, booking(lang), { refund: '₹500' }),
+  ],
+  [
+    'bookingCancelledByCustomer, kept',
+    texts.bookingCancelledByCustomer(lang, booking(lang), { kept: '₹500' }),
+  ],
+  [
+    'bookingCancelKeepsAdvance',
+    texts.bookingCancelKeepsAdvance(lang, booking(lang), {
+      advance: '₹500',
+      refundUntil: 'Fri 27 Nov, 6 pm',
+    }),
+  ],
+  [
+    'bookingCancelledByBusiness with a refund',
+    texts.bookingCancelledByBusiness(lang, booking(lang), 'Rain', { refund: '₹500' }),
+  ],
+  ['bookingDeclined with a refund', texts.bookingDeclined(lang, booking(lang), { refund: '₹500' })],
 ];
 
 describe.each(['en', 'hi'] as const)('fixed customer texts (%s)', (lang) => {
@@ -121,6 +178,51 @@ describe('booking texts (docs/BOOKINGS.md §6)', () => {
     ).toContain('You can cancel or move it here until Sat 28 Nov, 4 pm.');
     expect(texts.bookingConfirmed('en', booking('en'))).not.toContain('until');
     expect(texts.bookingConfirmed('en', booking('en'), { moved: true })).toMatch(/^<b>Moved!<\/b>/);
+  });
+
+  it.each(['en', 'hi'] as const)(
+    '(%s) the summary for an advance says the price, the advance, and that YES brings the link',
+    (lang) => {
+      const text = texts.bookingHeld(lang, booking(lang), 10, { advance: '₹500' });
+      expect(text).toContain('₹1,200');
+      expect(text).toContain('₹500');
+      expect(text).toContain('YES');
+      expect(text).toContain('10');
+      // The reference stays on its own line: the mock AI (and people) find it there.
+      expect(text).toContain(lang === 'hi' ? 'संदर्भ: BK-7KQ2' : 'Ref: BK-7KQ2');
+      if (lang === 'en') expect(text).toContain('Reply YES to get the payment link');
+    },
+  );
+
+  it.each(['en', 'hi'] as const)(
+    '(%s) the payment link message carries the link, the advance and until when it is held',
+    (lang) => {
+      const text = texts.bookingPaymentLink(lang, booking(lang), ask(lang));
+      expect(text).toContain(telegram.escapeHtml(link));
+      expect(text).toContain('₹500');
+      expect(text).toContain(ask(lang).until);
+      expect(text).toContain('BK-7KQ2');
+    },
+  );
+
+  it('says "Paid ₹500. Booked!", and the refund deadline only while it is ahead', () => {
+    const paid = texts.bookingPaid('en', booking('en'), {
+      amount: '₹500',
+      refundUntil: 'Fri 27 Nov, 6 pm',
+    });
+    expect(paid).toMatch(/^<b>Paid ₹500\. Booked!<\/b>/);
+    expect(paid).toContain('Cancel by Fri 27 Nov, 6 pm to get the advance back.');
+    expect(texts.bookingPaid('en', booking('en'), { amount: '₹500' })).not.toContain('Cancel by');
+  });
+
+  it('warns before a cancellation keeps the advance, and asks for a YES to go ahead', () => {
+    const warning = texts.bookingCancelKeepsAdvance('en', booking('en'), {
+      advance: '₹500',
+      refundUntil: 'Fri 27 Nov, 6 pm',
+    });
+    expect(warning).toContain('the advance of ₹500 is not refunded');
+    expect(warning).toContain('Reply YES to cancel anyway');
+    expect(warning).toContain('BK-7KQ2');
   });
 
   it("keeps the team's reason on one line, without doubled full stops", () => {

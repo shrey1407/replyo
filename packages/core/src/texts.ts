@@ -347,17 +347,29 @@ export interface BookingFacts {
   phone?: string;
 }
 
-/** Under the AI's words once a slot is held: the summary the person says yes to. */
-export function bookingHeld(lang: Lang, f: BookingFacts, minutes: number): string {
+/**
+ * Under the AI's words once a slot is held: the summary the person says yes to. With an advance
+ * (milestone 2, §12) it says how much is paid online, and the yes brings the payment link.
+ */
+export function bookingHeld(
+  lang: Lang,
+  f: BookingFacts,
+  minutes: number,
+  options: { advance?: string } = {},
+): string {
   const who = [f.name, f.phone].filter(Boolean).join(' · ');
+  const { advance } = options;
   if (lang === 'hi') {
     return [
       html`<b>${f.service}</b>`,
       html`${f.when} · ${f.resource}`,
-      f.price ? html`${f.price}` : '',
+      f.price && advance ? html`${f.price} · अग्रिम ${advance} ऑनलाइन देना होगा` : '',
+      f.price && !advance ? html`${f.price}` : '',
       who ? html`नाम: ${who}` : '',
       html`संदर्भ: ${f.reference}`,
-      html`पक्का करने के लिए YES लिखें (यह स्लॉट ${minutes} मिनट तक आपके लिए रुका है)।`,
+      advance
+        ? html`पेमेंट लिंक पाने के लिए YES लिखें (यह स्लॉट ${minutes} मिनट तक आपके लिए रुका है)।`
+        : html`पक्का करने के लिए YES लिखें (यह स्लॉट ${minutes} मिनट तक आपके लिए रुका है)।`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -365,10 +377,13 @@ export function bookingHeld(lang: Lang, f: BookingFacts, minutes: number): strin
   return [
     html`<b>${f.service}</b>`,
     html`${f.when} · ${f.resource}`,
-    f.price ? html`${f.price}` : '',
+    f.price && advance ? html`${f.price} · advance ${advance} to pay online` : '',
+    f.price && !advance ? html`${f.price}` : '',
     who ? html`For: ${who}` : '',
     html`Ref: ${f.reference}`,
-    html`Reply YES to confirm (held for ${minutes} minutes).`,
+    advance
+      ? html`Reply YES to get the payment link (held for ${minutes} minutes).`
+      : html`Reply YES to confirm (held for ${minutes} minutes).`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -416,14 +431,31 @@ export const bookingApproved = (lang: Lang, f: BookingFacts) =>
     ? html`<b>पक्का!</b> ${f.business} ने आपकी बुकिंग ${f.reference} स्वीकार कर ली: ${f.service}, ${f.when} · ${f.resource}।`
     : html`<b>Confirmed!</b> ${f.business} accepted your booking ${f.reference}: ${f.service}, ${f.when} · ${f.resource}.`;
 
-/** The business turned a waiting booking down (or didn't answer in time). */
-export const bookingDeclined = (lang: Lang, f: BookingFacts) =>
-  lang === 'hi'
-    ? html`माफ़ कीजिए, ${f.business} आपका बुकिंग अनुरोध ${f.reference} (${f.service}, ${f.when}) स्वीकार नहीं कर सका। आप यहीं कोई और समय पूछ सकते हैं।`
-    : html`Sorry, ${f.business} couldn't accept your booking request ${f.reference} (${f.service}, ${f.when}). You can ask for another time here.`;
+/**
+ * The business turned a waiting booking down (or didn't answer in time). `refund`: an advance it
+ * had paid (a booking moved with approval on), now refunded in full.
+ */
+export const bookingDeclined = (lang: Lang, f: BookingFacts, options: { refund?: string } = {}) =>
+  [
+    lang === 'hi'
+      ? html`माफ़ कीजिए, ${f.business} आपका बुकिंग अनुरोध ${f.reference} (${f.service}, ${f.when}) स्वीकार नहीं कर सका।`
+      : html`Sorry, ${f.business} couldn't accept your booking request ${f.reference} (${f.service}, ${f.when}).`,
+    options.refund ? advanceRefunded(lang, options.refund) : '',
+    lang === 'hi' ? 'आप यहीं कोई और समय पूछ सकते हैं।' : 'You can ask for another time here.',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
-/** The business cancelled a booking; the team's reason, if they gave one, in one line. */
-export function bookingCancelledByBusiness(lang: Lang, f: BookingFacts, reason?: string): string {
+/**
+ * The business cancelled a booking; the team's reason, if they gave one, in one line. `refund`:
+ * the advance it had paid, refunded in full (§11: the team cancelling always refunds).
+ */
+export function bookingCancelledByBusiness(
+  lang: Lang,
+  f: BookingFacts,
+  reason?: string,
+  options: { refund?: string } = {},
+): string {
   const why = reason
     ?.replace(/\s+/g, ' ')
     .replace(/[\s.!?।]+$/u, '')
@@ -432,6 +464,7 @@ export function bookingCancelledByBusiness(lang: Lang, f: BookingFacts, reason?:
     return [
       html`${f.business} को आपकी बुकिंग ${f.reference} (${f.service}, ${f.when}) रद्द करनी पड़ी।`,
       why ? html`कारण: ${why}।` : '',
+      options.refund ? advanceRefunded(lang, options.refund) : '',
       'असुविधा के लिए माफ़ी। आप यहीं कोई और समय पूछ सकते हैं।',
     ]
       .filter(Boolean)
@@ -440,8 +473,176 @@ export function bookingCancelledByBusiness(lang: Lang, f: BookingFacts, reason?:
   return [
     html`${f.business} had to cancel your booking ${f.reference} (${f.service}, ${f.when}).`,
     why ? html`Reason: ${why}.` : '',
+    options.refund ? advanceRefunded(lang, options.refund) : '',
     'Sorry about that. You can ask for another time here.',
   ]
     .filter(Boolean)
     .join(' ');
 }
+
+// ---- Bookings: the advance (docs/BOOKINGS.md §11, §12) ----
+
+/** "Your advance of ₹500 is being refunded in full …": one sentence, said the same everywhere. */
+function advanceRefunded(lang: Lang, amount: string): string {
+  return lang === 'hi'
+    ? html`आपका ${amount} अग्रिम पूरा वापस किया जा रहा है (बैंक 5–7 कामकाजी दिन लेते हैं)।`
+    : html`Your advance of ${amount} is being refunded in full (banks take 5–7 working days).`;
+}
+
+/** What paying the advance asks for: how much, where, and until when the slot waits. */
+interface PaymentAsk {
+  /** "₹500". */
+  advance: string;
+  /** The payment link, Razorpay's own page. */
+  link: string;
+  /** Until when the slot is held for the payment: "Sat 30 Nov, 5:26 pm". */
+  until: string;
+}
+
+function payHere(lang: Lang, ask: PaymentAsk): string[] {
+  return lang === 'hi'
+    ? [
+        html`बुकिंग पक्की करने के लिए ${ask.advance} अग्रिम यहाँ चुकाएँ: ${ask.link}`,
+        html`यह स्लॉट ${ask.until} तक आपके लिए रुका है।`,
+      ]
+    : [
+        html`Pay the advance of ${ask.advance} here to confirm it: ${ask.link}`,
+        html`The slot is held for you until ${ask.until}.`,
+      ];
+}
+
+/** After their yes (§12): code's message with the payment link, never the AI's. */
+export function bookingPaymentLink(lang: Lang, f: BookingFacts, ask: PaymentAsk): string {
+  return [
+    lang === 'hi'
+      ? html`<b>बस एक कदम बाकी!</b> ${f.service}, ${f.when} · ${f.resource}। संदर्भ: ${f.reference}`
+      : html`<b>Almost done!</b> ${f.service}, ${f.when} · ${f.resource}. Ref: ${f.reference}`,
+    ...payHere(lang, ask),
+  ].join('\n');
+}
+
+/** The business approved a booking that takes an advance: now the link (§12). */
+export function bookingApprovedPay(lang: Lang, f: BookingFacts, ask: PaymentAsk): string {
+  return [
+    lang === 'hi'
+      ? html`<b>स्वीकार!</b> ${f.business} ने आपकी बुकिंग ${f.reference} स्वीकार कर ली: ${f.service}, ${f.when} · ${f.resource}।`
+      : html`<b>Accepted!</b> ${f.business} accepted your booking ${f.reference}: ${f.service}, ${f.when} · ${f.resource}.`,
+    ...payHere(lang, ask),
+  ].join('\n');
+}
+
+/**
+ * The advance arrived: booked (§12, "Paid ₹500. Booked!"). `changeUntil`: until when they can
+ * cancel or move it here; `refundUntil`: until when a cancellation gets the advance back.
+ */
+export function bookingPaid(
+  lang: Lang,
+  f: BookingFacts,
+  options: { amount: string; changeUntil?: string; refundUntil?: string },
+): string {
+  if (lang === 'hi') {
+    return [
+      html`<b>${options.amount} मिल गए। बुकिंग पक्की!</b> ${f.service}, ${f.when} · ${f.resource}। संदर्भ: ${f.reference}`,
+      options.changeUntil
+        ? html`${options.changeUntil} तक आप इसे यहीं रद्द कर सकते हैं या बदल सकते हैं।`
+        : '',
+      options.refundUntil ? html`अग्रिम वापस पाने के लिए ${options.refundUntil} तक रद्द करें।` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+  return [
+    html`<b>Paid ${options.amount}. Booked!</b> ${f.service}, ${f.when} · ${f.resource}. Ref: ${f.reference}`,
+    options.changeUntil ? html`You can cancel or move it here until ${options.changeUntil}.` : '',
+    options.refundUntil ? html`Cancel by ${options.refundUntil} to get the advance back.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** The link ran out unpaid: the slot was let go (§12). */
+export const bookingPaymentExpired = (lang: Lang, f: BookingFacts) =>
+  lang === 'hi'
+    ? html`${f.reference} (${f.service}, ${f.when}) का अग्रिम चुकाने का समय निकल गया, इसलिए स्लॉट छोड़ दिया गया। फिर से बुक करना हो तो यहीं लिखें।`
+    : html`The time to pay the advance for ${f.reference} (${f.service}, ${f.when}) ran out, so the slot was let go. Reply here if you'd like to book again.`;
+
+/**
+ * A payment came after the slot had gone to someone else (§12): refunded in full, with other
+ * free times of the same service when there are any ("Sun 1 Dec, 6–7 pm · …").
+ */
+export function bookingRefundedSlotTaken(
+  lang: Lang,
+  f: BookingFacts,
+  options: { amount: string; freeTimes?: string },
+): string {
+  if (lang === 'hi') {
+    return [
+      html`${f.reference} (${f.service}, ${f.when}) के लिए आपका ${options.amount} का पेमेंट तब आया जब स्लॉट किसी और को मिल चुका था, इसलिए पूरी रकम वापस की जा रही है (बैंक 5–7 कामकाजी दिन लेते हैं)।`,
+      options.freeTimes
+        ? html`खाली समय: ${options.freeTimes}। इनमें से कोई बुक करना हो तो यहीं लिखें।`
+        : 'कोई और समय चाहिए तो यहीं लिखें।',
+    ].join(' ');
+  }
+  return [
+    html`Your payment of ${options.amount} for ${f.reference} (${f.service}, ${f.when}) came after the slot had gone to someone else, so it is being refunded in full (banks take 5–7 working days).`,
+    options.freeTimes
+      ? html`Free times: ${options.freeTimes}. Reply here to book one.`
+      : 'Reply here to pick another time.',
+  ].join(' ');
+}
+
+/** A second payment for a booking already paid (§12): refunded in full. */
+export const bookingRefundedDouble = (lang: Lang, f: BookingFacts, amount: string) =>
+  lang === 'hi'
+    ? html`${f.reference} का पेमेंट पहले ही हो चुका था, इसलिए आपका दूसरा ${amount} का पेमेंट पूरा वापस किया जा रहा है (बैंक 5–7 कामकाजी दिन लेते हैं)।`
+    : html`${f.reference} was already paid, so your second payment of ${amount} is being refunded in full (banks take 5–7 working days).`;
+
+/** A payment for a booking cancelled meanwhile: refunded in full, never booked again. */
+export const bookingRefundedCancelled = (lang: Lang, f: BookingFacts, amount: string) =>
+  lang === 'hi'
+    ? html`${f.reference} के लिए आपका ${amount} का पेमेंट बुकिंग रद्द होने के बाद आया, इसलिए पूरी रकम वापस की जा रही है (बैंक 5–7 कामकाजी दिन लेते हैं)। फिर से बुक करना हो तो यहीं लिखें।`
+    : html`Your payment of ${amount} for ${f.reference} came after the booking was cancelled, so it is being refunded in full (banks take 5–7 working days). Reply here if you'd like to book again.`;
+
+/**
+ * The customer cancelled in the chat, a booking with an advance (§11): refunded in full before
+ * the refund deadline, kept after it.
+ */
+export function bookingCancelledByCustomer(
+  lang: Lang,
+  f: BookingFacts,
+  options: { refund?: string; kept?: string },
+): string {
+  if (lang === 'hi') {
+    return [
+      html`<b>रद्द हो गई।</b> ${f.service}, ${f.when} · ${f.resource}। संदर्भ: ${f.reference}`,
+      options.refund ? advanceRefunded(lang, options.refund) : '',
+      options.kept
+        ? html`${options.kept} अग्रिम वापस नहीं होगा, क्योंकि बुकिंग रिफ़ंड की समय-सीमा के बाद रद्द की गई।`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+  return [
+    html`<b>Cancelled.</b> ${f.service}, ${f.when} · ${f.resource}. Ref: ${f.reference}`,
+    options.refund ? advanceRefunded(lang, options.refund) : '',
+    options.kept
+      ? html`The advance of ${options.kept} is kept, as it was cancelled after the refund deadline.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Before a cancellation that keeps the advance (§11: "the bot says so before they confirm"):
+ * nothing is cancelled until they answer this.
+ */
+export const bookingCancelKeepsAdvance = (
+  lang: Lang,
+  f: BookingFacts,
+  options: { advance: string; refundUntil: string },
+) =>
+  lang === 'hi'
+    ? html`अगर आप ${f.reference} (${f.service}, ${f.when}) अभी रद्द करते हैं, तो ${options.advance} अग्रिम वापस नहीं होगा: रिफ़ंड ${options.refundUntil} तक ही मिल सकता था। फिर भी रद्द करने के लिए YES लिखें।`
+    : html`If you cancel ${f.reference} (${f.service}, ${f.when}) now, the advance of ${options.advance} is not refunded: refunds were possible until ${options.refundUntil}. Reply YES to cancel anyway.`;

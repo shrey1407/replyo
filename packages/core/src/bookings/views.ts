@@ -1,5 +1,6 @@
 import type { schema } from '@replyo/db';
 import { OpeningHours } from '../skills/hours.js';
+import { advanceOf, advancePaise, type Advance } from './advance.js';
 
 /**
  * What the dashboard's API answers with (docs/BOOKINGS.md §7, "Shapes"): the contract the
@@ -40,6 +41,10 @@ export interface BookingView {
    * chat. False: the app didn't allow a message then ("customer not told — call them").
    */
   customerNotified?: boolean;
+  /** Milestone 2 (§13, §14): the advance worked out when it was held; 0 for none. */
+  advancePaise: number;
+  paymentStatus: Booking['paymentStatus'];
+  paidAt: Date | null;
 }
 
 export function bookingView(row: Booking, resourceName: string): BookingView {
@@ -68,6 +73,9 @@ export function bookingView(row: Booking, resourceName: string): BookingView {
     cancelReason: row.cancelReason,
     cancelledBy: row.cancelledBy,
     ...(row.customerNotified === null ? {} : { customerNotified: row.customerNotified }),
+    advancePaise: row.advancePaise,
+    paymentStatus: row.paymentStatus,
+    paidAt: row.paidAt,
   };
 }
 
@@ -107,9 +115,14 @@ export interface ServiceView {
   pricePaise: number;
   resourceIds: string[];
   active: boolean;
+  /** Milestone 2 (§11): what a chat booking pays online to be confirmed. */
+  advance: Advance;
+  /** The advance worked out from today's price (read-only: the dashboard shows it). */
+  advancePaise: number;
 }
 
 export function serviceView(row: BookingService, resourceIds: string[]): ServiceView {
+  const advance = advanceOf(row);
   return {
     id: row.id,
     name: row.name,
@@ -120,5 +133,7 @@ export function serviceView(row: BookingService, resourceIds: string[]): Service
     pricePaise: row.pricePaise,
     resourceIds,
     active: row.active,
+    advance,
+    advancePaise: advancePaise(row.pricePaise, advance),
   };
 }

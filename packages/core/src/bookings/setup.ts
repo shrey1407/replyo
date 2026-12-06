@@ -3,6 +3,7 @@ import { and, asc, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { OpeningHours } from '../skills/hours.js';
 import { getSkillSettings } from '../skills/settings.js';
+import { AdvanceInput, advanceOf, advanceProblem, NO_ADVANCE, type Advance } from './advance.js';
 import { BookingError } from './errors.js';
 import {
   bookingView,
@@ -39,6 +40,11 @@ export interface BookingRules {
   cancelDeadlineMinutes: number;
   maxActivePerCustomer: number;
   approvalRequired: boolean;
+  /**
+   * Milestone 2 (§11): a customer who cancels at least this long before the start gets the
+   * whole advance back; later, it is kept.
+   */
+  refundDeadlineMinutes: number;
 }
 
 export const DEFAULT_BOOKING_RULES: Readonly<BookingRules> = {
@@ -48,6 +54,7 @@ export const DEFAULT_BOOKING_RULES: Readonly<BookingRules> = {
   cancelDeadlineMinutes: 120,
   maxActivePerCustomer: 2,
   approvalRequired: false,
+  refundDeadlineMinutes: 1_440,
 };
 
 /** Keeps a bot's setup a size its slots can be worked out from quickly. */
@@ -85,6 +92,7 @@ export async function bookingRules(tx: TenantTx, botId: string): Promise<Booking
     cancelDeadlineMinutes: row.cancelDeadlineMinutes,
     maxActivePerCustomer: row.maxActivePerCustomer,
     approvalRequired: row.approvalRequired,
+    refundDeadlineMinutes: row.refundDeadlineMinutes,
   };
 }
 
@@ -179,6 +187,8 @@ export const BookingSettingsInput = z
     cancelDeadlineMinutes: minutes(0, 10_080),
     maxActivePerCustomer: minutes(1, 10),
     approvalRequired: z.boolean(),
+    // Milestone 2 (§11). Optional, so a form from before it keeps the bot's value.
+    refundDeadlineMinutes: minutes(0, 10_080).optional(),
     // Read-only (it comes from the bot's opening hours): a form may send back what it was given;
     // it is never saved from here.
     timezone: z.string().max(64).optional(),
@@ -195,7 +205,16 @@ export async function saveBookingSettings(
   botId: string,
   input: unknown,
 ): Promise<BookingSettingsView> {
-  const { enabled, timezone: _readOnly, ...rules } = parse(BookingSettingsInput, input);
+  const {
+    enabled,
+    timezone: _readOnly,
+    refundDeadlineMinutes,
+    ...given
+  } = parse(BookingSettingsInput, input);
+  const rules = {
+    ...given,
+    ...(refundDeadlineMinutes === undefined ? {} : { refundDeadlineMinutes }),
+  };
   return withTenant(db, tenantId, async (tx) => {
     const bot = await liveBot(tx, botId, true);
     await tx
@@ -322,7 +341,7 @@ export async function archiveResource(
         and(
           eq(bookings.resourceId, resourceId),
           eq(bookings.kind, 'booking'),
-          inArray(bookings.status, ['pending_approval', 'confirmed', 'held']),
+          inArray(bookings.status, ['pending_approval', 'pending_payment', 'confirmed', 'held']),
           gt(bookings.busyUntil, now),
           // A hold whose time has passed holds nothing.
           sql`(${bookings.status} <> 'held' OR ${bookings.holdExpiresAt} > ${now})`,
@@ -362,10 +381,15 @@ const Fields = {
     .min(1, 'pick at least one resource that can do it')
     .max(BOOKING_SETUP_LIMITS.resourcesPerService),
   active: z.boolean(),
+  // Milestone 2 (§11): what a chat booking pays online to be confirmed. Default none.
+  advance: AdvanceInput,
 };
 
 /** POST /booking-services. */
-export const ServiceInput = z.object(Fields).partial({ description: true, active: true }).strict();
+export const ServiceInput = z
+  .object(Fields)
+  .partial({ description: true, active: true, advance: true })
+  .strict();
 /** PATCH /booking-services/:id: any of the same fields. */
 export const ServiceChange = z
   .object(Fields)
@@ -399,13 +423,21 @@ async function linkResources(
     .values(resourceIds.map((resourceId) => ({ tenantId, botId, serviceId, resourceId })));
 }
 
+/** The advance as stored, after checking it suits the price (Razorpay takes nothing under ₹1). */
+function advanceColumns(pricePaise: number, advance: Advance) {
+  const problem = advanceProblem(pricePaise, advance);
+  if (problem) throw new BookingError('invalid_input', problem);
+  return { advanceKind: advance.kind, advanceValue: advance.value };
+}
+
 export async function createService(
   db: Db,
   tenantId: string,
   botId: string,
   input: unknown,
 ): Promise<ServiceView> {
-  const { resourceIds, ...data } = parse(ServiceInput, input);
+  const { resourceIds, advance, ...fields } = parse(ServiceInput, input);
+  const data = { ...fields, ...advanceColumns(fields.pricePaise, advance ?? NO_ADVANCE) };
   return withTenant(db, tenantId, async (tx) => {
     await liveBot(tx, botId, true);
     const [existing] = await tx
@@ -446,9 +478,20 @@ export async function updateService(
   serviceId: string,
   input: unknown,
 ): Promise<ServiceView> {
-  const { resourceIds, ...data } = parse(ServiceChange, input);
+  const { resourceIds, advance, ...fields } = parse(ServiceChange, input);
   return withTenant(db, tenantId, async (tx) => {
-    await serviceOf(tx, botId, serviceId);
+    const current = await serviceOf(tx, botId, serviceId);
+    // A new price, a new advance, or both: the advance must still suit the price.
+    const data =
+      advance !== undefined || fields.pricePaise !== undefined
+        ? {
+            ...fields,
+            ...advanceColumns(
+              fields.pricePaise ?? current.pricePaise,
+              advance ?? advanceOf(current),
+            ),
+          }
+        : fields;
     if (resourceIds) {
       await linkResources(
         tx,

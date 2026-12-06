@@ -13,6 +13,7 @@ import { gonePagesNotice, type GonePagesEmail } from '../knowledge/pages.js';
 import {
   bookingCancelledMessage,
   bookingNewMessage,
+  bookingRefundFailedMessage,
   dashboardLinks,
   pagesGoneMessage,
   type BookingEmailFacts,
@@ -361,7 +362,7 @@ async function gonePagesEmails(
 function bookingEmails(
   deps: HousekeepingDependencies,
   owners: { name: string; email: string }[],
-  kind: 'booking_new' | 'booking_cancelled',
+  kind: BookingEmailKind,
   facts: BookingEmailFacts,
 ) {
   const bookingsLink = deps.dashboardUrl ? dashboardLinks(deps.dashboardUrl).bookings() : undefined;
@@ -373,12 +374,22 @@ function bookingEmails(
       ...(bookingsLink ? { bookingsLink } : {}),
     };
     const message =
-      kind === 'booking_new' ? bookingNewMessage(input) : bookingCancelledMessage(input);
+      kind === 'booking_new'
+        ? bookingNewMessage(input)
+        : kind === 'booking_cancelled'
+          ? bookingCancelledMessage(input)
+          : bookingRefundFailedMessage(input);
     return { ...message, subject: oneLine(message.subject) };
   });
 }
 
-const BOOKING_KINDS = new Set<string>(['booking_new', 'booking_cancelled']);
+/** Booking emails to the owners; booking_refund_failed: a refund kept failing (milestone 2). */
+type BookingEmailKind = 'booking_new' | 'booking_cancelled' | 'booking_refund_failed';
+const BOOKING_KINDS = new Set<string>([
+  'booking_new',
+  'booking_cancelled',
+  'booking_refund_failed',
+]);
 
 interface Prepared {
   notification: typeof notifications.$inferSelect;
@@ -443,7 +454,7 @@ async function deliver(deps: HousekeepingDependencies, tenantId: string, notific
     messages = bookingEmails(
       deps,
       await ownersOf(deps.db, tenantId),
-      prepared.notification.kind as 'booking_new' | 'booking_cancelled',
+      prepared.notification.kind as BookingEmailKind,
       prepared.booking,
     );
     if (messages.length === 0) return (fail('the account has no owner'), false);

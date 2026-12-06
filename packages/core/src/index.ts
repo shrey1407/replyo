@@ -274,10 +274,19 @@ export {
 } from './billing/billing.js';
 export {
   createRazorpayClient,
+  createRazorpayPaymentsClient,
+  PAYMENT_LINK_STATUSES,
+  RAZORPAY_MAX_LINK_DAYS,
+  RAZORPAY_MIN_AMOUNT_PAISE,
+  RAZORPAY_MIN_LINK_MINUTES,
   RazorpayError,
   SUBSCRIPTION_STATUSES,
   verifyRazorpaySignature,
+  type PaymentLinkStatus,
   type RazorpayClient,
+  type RazorpayPaymentLink,
+  type RazorpayPaymentsClient,
+  type RazorpayRefund,
   type RazorpaySubscription,
   type SubscriptionStatus,
 } from './billing/razorpay.js';
@@ -651,6 +660,53 @@ export {
   type BookingSweepDependencies,
   type BookingSweepResult,
 } from './bookings/sweep.js';
+// Bookings milestone 2: the advance, through the business's own Razorpay (§11–§14).
+export {
+  AdvanceInput,
+  advancePaise,
+  advanceProblem,
+  NO_ADVANCE,
+  type Advance,
+  type AdvanceKind,
+} from './bookings/advance.js';
+export {
+  connectPaymentAccount,
+  disconnectPaymentAccount,
+  maskKeyId,
+  openPaymentAccount,
+  PAYMENT_ACCOUNT_ERROR_STATUS,
+  PaymentAccountError,
+  PaymentAccountInput,
+  paymentAccountView,
+  paymentsReady,
+  paymentSecretContext,
+  paymentWebhookUrl,
+  type PaymentAccountErrorCode,
+  type PaymentAccountView,
+  type PaymentServices,
+} from './bookings/payment-account.js';
+export {
+  paymentHoldMinutes,
+  paymentServicesOf,
+  paymentStatusOf,
+  REFUND_RETRY_MINUTES,
+  runRefund,
+  settlePaymentWork,
+  type PaymentWork,
+  type RefundOutcome,
+} from './bookings/payment-links.js';
+export {
+  applyPaymentLink,
+  checkPaymentLink,
+  handleBookingPaymentWebhook,
+  paymentsOf,
+  sweepBookingPayments,
+  type PaymentCheck,
+  type PaymentSweepDependencies,
+  type PaymentSweepResult,
+} from './bookings/payments.js';
+export { getBooking, refundBooking, refundDeadline, serviceAdvance } from './bookings/bookings.js';
+export { tellAboutPayment, type PaymentNotice } from './bookings/notices.js';
 
 // ---- The team inbox (Phase 5's screens on Phase 4's dashboard) ----
 export {
