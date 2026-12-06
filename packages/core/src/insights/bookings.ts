@@ -38,7 +38,7 @@ export const BOOKING_INSIGHT_DEFINITIONS = {
   noShows: 'Bookings in the period (by their start) your team marked as a no-show.',
   completed:
     'Bookings in the period (by their start) your team marked as completed. Not marked: confirmed bookings that have started and nobody marked yet.',
-  full: "Booked time over open time, for each resource: its opening hours in the period less the blocks, and the confirmed, completed and no-show bookings inside them. A booking outside the hours doesn't count; the buffer after a booking isn't booked time.",
+  full: "Booked time over open time, for each resource: its opening hours in the period (from when it was added, until it was removed) less the blocks, and the confirmed, completed and no-show bookings inside them. A booking outside the hours doesn't count; the buffer after a booking isn't booked time.",
   busiestHours:
     "The same by the hour of the day, on each bot's clock, across resources; and how many bookings started in each hour.",
 } as const;
@@ -206,12 +206,14 @@ export async function bookingsReport(
     for (const resource of resources) {
       const clock = clocks.get(resource.botId)!;
       const mine = busy.filter((b) => b.resourceId === resource.id);
-      // Removed during the period: open until then.
+      // Added during the period: open from then (it couldn't be booked before it existed).
+      // Removed during it: open until then.
+      const since = resource.createdAt > from ? resource.createdAt : from;
       const until = resource.archivedAt && resource.archivedAt < end ? resource.archivedAt : end;
       const full = occupancy({
         timeZone: clock.timezone,
         hours: resourceHours(resource) ?? clock.hours,
-        from,
+        from: since,
         to: until,
         booked: mine.filter((b) => b.kind === 'booking'),
         blocked: mine.filter((b) => b.kind === 'block'),

@@ -6,7 +6,7 @@
  * never matters. The maths on its own: bookings-occupancy.test.ts.
  */
 import { addDays, instantOf, localTime } from '@replyo/core';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, schema, type Harness } from '../../../test/harness.js';
 import { createTestBot } from '../../../test/tenants.js';
@@ -20,7 +20,7 @@ import {
   setOpeningHours,
 } from '../src/index.js';
 
-const { bookings } = schema;
+const { bookingResources, bookings } = schema;
 const TZ = 'Asia/Kolkata';
 const daily = (from: string, to: string) => ({
   timezone: TZ,
@@ -69,6 +69,13 @@ describe('the Bookings section of Insights (§16)', () => {
       pricePaise: 50_000,
       resourceIds: [court1.id, court2.id],
     });
+    // Both courts were there long before the period.
+    await shop.query((tx) =>
+      tx
+        .update(bookingResources)
+        .set({ createdAt: on(-40, '00:00') })
+        .where(inArray(bookingResources.id, [court1.id, court2.id])),
+    );
 
     const add = (
       fields: Partial<typeof bookings.$inferInsert> & { startsAt: Date; endsAt: Date },
@@ -301,5 +308,20 @@ describe('the Bookings section of Insights (§16)', () => {
       tx.select().from(bookings).where(eq(bookings.botId, shop.replyoBotId)),
     );
     expect(unused).toEqual([]);
+  });
+
+  it('counts a resource’s open time from when it was added', async () => {
+    const shop = await h.business('Report New Court');
+    await setOpeningHours(h.db, shop.tenantId, shop.replyoBotId, daily('06:00', '22:00'));
+    const minute = localTime(new Date(), TZ).minutes;
+    await createResource(h.db, shop.tenantId, shop.replyoBotId, { name: 'New', hours: null });
+    const report = await bookingsReport(h.db, shop.tenantId, {
+      days: 30,
+      botId: shop.replyoBotId,
+    });
+    // Only what is left of today's hours, not 30 days of them.
+    const left = Math.max(0, 22 * 60 - Math.max(minute, 6 * 60));
+    expect(report.resources[0]!.openMinutes).toBeLessThanOrEqual(left);
+    expect(report.resources[0]!.openMinutes).toBeGreaterThanOrEqual(Math.max(0, left - 1));
   });
 });
