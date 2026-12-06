@@ -70,6 +70,11 @@ describe('role × route matrix (EC-I12, T-14)', () => {
         'get /api/booking-payments bookings:read',
         'put /api/booking-payments bookings:setup',
         'delete /api/booking-payments bookings:setup',
+        // Milestone 3 (§15–§16): the account's WhatsApp templates, and Insights' bookings.
+        'get /api/booking-templates bookings:read',
+        'put /api/booking-templates bookings:setup',
+        'get /api/insights/bookings insights:read',
+        'get /api/insights/bookings.csv insights:read',
       ]),
     );
     const mismatches: string[] = [];

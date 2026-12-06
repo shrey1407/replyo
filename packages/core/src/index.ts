@@ -743,6 +743,21 @@ export {
 } from './bookings/templates.js';
 export { reachOf, type Reach } from './bookings/notices.js';
 export type { ReminderView } from './bookings/views.js';
+export {
+  occupancy,
+  type HourOccupancy,
+  type Occupancy,
+  type OccupancyInput,
+  type TimeRange,
+} from './bookings/occupancy.js';
+export {
+  BOOKING_INSIGHT_DEFINITIONS,
+  bookingsCsv,
+  bookingsReport,
+  type BookingsReport,
+  type BookingsReportQuery,
+  type ResourceReport,
+} from './insights/bookings.js';
 
 // ---- The team inbox (Phase 5's screens on Phase 4's dashboard) ----
 export {

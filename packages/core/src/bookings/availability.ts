@@ -97,9 +97,10 @@ export function keepsBusy(
 
 /**
  * A resource's open spans from `first` to `last` (dates, both included), in minutes after
- * midnight of `base`, sorted, with spans that overlap or touch made one.
+ * midnight of `base`, sorted, with spans that overlap or touch made one. (Reports use it too:
+ * occupancy.ts.)
  */
-function openSpans(
+export function openSpans(
   hours: OpeningHours,
   base: string,
   first: string,
